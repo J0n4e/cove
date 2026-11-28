@@ -40,8 +40,6 @@ struct GlassSlider: View {
     var onEditing: (Bool) -> Void = { _ in }
     @AppStorage("accent") private var accentName = "red"
     @State private var hover = false
-    /// Where the Subtitles button is (window coordinates): its panel opens right above it (owner)
-    @State private var subsButton: CGRect = .zero
     @State private var dragging = false
     typealias S = Glass3DTokens.Scrubber
 
@@ -94,6 +92,8 @@ struct InfoSurface: ViewModifier {
 // MARK: - Player (inside the main window)
 
 struct ClassicPlayerView: View {
+    /// Where the Subtitles button is (window coordinates): its panel opens right above it (owner)
+    @State var subsButton: CGRect = .zero
     @EnvironmentObject var emby: Emby
     @StateObject private var ui = PlayerUIModel(style: .classic)
     /// The playback engine (owned by `ui`, which passes its changes on).
