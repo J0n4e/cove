@@ -561,7 +561,7 @@ struct ClassicPlayerView: View {
                     .padding(.top, 84).padding(.bottom, 196).padding(.trailing, Glass3DTokens.Space.xxl)
                     .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
             } else {
-                HStack { Spacer(); mediaPanel }
+                HStack { Spacer(); mediaPanel.closesWhenPointerLeaves { ui.panel = nil } }
                     .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -571,18 +571,18 @@ struct ClassicPlayerView: View {
                     .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
-                HStack { Spacer(); appearancePanel }.transition(.move(edge: .trailing))
+                HStack { Spacer(); appearancePanel.closesWhenPointerLeaves { ui.panel = nil } }.transition(.move(edge: .trailing))
             }
         case .episodes:
-            HStack { Spacer(); if ui.inCollection { collectionPanel } else { classicEpisodesPanel } }
+            HStack { Spacer(); Group { if ui.inCollection { collectionPanel } else { classicEpisodesPanel } }.closesWhenPointerLeaves { ui.panel = nil } }
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case .chapters:
-            HStack { Spacer(); classicChaptersPanel }
+            HStack { Spacer(); classicChaptersPanel.closesWhenPointerLeaves { ui.panel = nil } }
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case .syncPlay:
-            HStack { Spacer(); ClassicSyncPlayPanel(group: emby.syncPlay.group, classic: classic) { ui.panel = nil } }
+            HStack { Spacer(); ClassicSyncPlayPanel(group: emby.syncPlay.group, classic: classic) { ui.panel = nil }.closesWhenPointerLeaves { ui.panel = nil } }
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case nil: EmptyView()
