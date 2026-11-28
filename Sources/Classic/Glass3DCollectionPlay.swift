@@ -12,7 +12,8 @@ struct CollectionPlayButtons: View {
     let films: [Item]
 
     var body: some View {
-        let resume = CollectionPlay.resumeIndex(films: films, position: { emby.resumeAt($0) }, played: { emby.isPlayed($0) })
+        // The Resume button's rule everywhere (#328): a saved position counts even if the film is also marked watched
+        let resume = CollectionPlay.resumeIndex(films: films, position: { emby.showsResume($0) ? emby.resumeAt($0) : 0 }, played: { _ in false })
         HStack(spacing: Glass3DTokens.Space.m) {
             Button { start(at: 0, from: 0) } label: {
                 Label("Play collection", systemImage: "play.fill").classicGlassPill(size: 44, iconOnly: false)
