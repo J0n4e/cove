@@ -312,6 +312,7 @@ struct ClassicDetailView: View {
                     streamsRow.frame(width: 900, alignment: .leading)
                 }
                 buttons
+                resumeProgress
                 if !item.isSeries, let tag = model.full?.Taglines?.first { Text(tag).cvFont(13, weight: .bold) }
                 Text(item.Overview ?? "").cvFont(15).lineLimit(3)
                     .foregroundColor(.white.opacity(0.85)).frame(maxWidth: 520, alignment: .leading)
@@ -390,6 +391,7 @@ struct ClassicDetailView: View {
                 meta
                 if !model.simple { streamsRow }
                 buttons
+                resumeProgress
                 if let tag = model.full?.Taglines?.first { Text(tag).cvFont(13, weight: .bold) }
                 Text(item.Overview ?? "").frame(maxWidth: 760, alignment: .leading)
                 let directors = (model.full?.People ?? []).filter { $0.`Type` == "Director" }.map { $0.Name }
@@ -460,6 +462,34 @@ struct ClassicDetailView: View {
             Text(title).foregroundColor(.secondary)
             content()
         }
+    }
+
+    /// Under the buttons when there is a resume point (owner's example): a thin bar of how far you got and
+    /// "1h 4m remaining" (for a show: the episode Play/Resume starts).
+    @ViewBuilder var resumeProgress: some View {
+        if !item.isBox, let t = model.playTarget, model.resumePoint > 0 {
+            let f = emby.progressFraction(t)
+            let total = Double(t.RunTimeTicks ?? 0) / 10_000_000
+            if f > 0 && f < 1 && total > 0 {
+                HStack(spacing: Glass3DTokens.Space.m) {
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.25))
+                        Capsule().fill(Theme.accent(accentName)).frame(width: Self.progressWidth * f)
+                    }
+                    .frame(width: Self.progressWidth, height: 4)
+                    Text(Self.remainingText(seconds: total - model.resumePoint)).cvFont(13, weight: .medium)
+                        .foregroundColor(Glass3DTokens.Grey.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+    static let progressWidth: CGFloat = 210
+    /// "1h 4m remaining", "23m remaining", "<1m remaining"
+    static func remainingText(seconds: Double) -> String {
+        let m = Int(max(0, seconds) / 60), h = m / 60
+        if m < 1 { return "<1m remaining" }
+        return h > 0 ? "\(h)h \(m % 60)m remaining" : "\(m)m remaining"
     }
 
     var buttons: some View {
