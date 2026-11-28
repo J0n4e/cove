@@ -59,9 +59,6 @@ struct CoveApp: App {
                 .focusEffectDisabled()
                 .overlay { RemoteMessageToast() }   // SyncPlay phase 4: Dashboard → Send message
                 .frame(minWidth: 1000, minHeight: 650)
-                // Full screen: the window's toolbar (and with it the menu bar) only slides in when the pointer goes to
-                // the top edge. Left to SwiftUI it could stay on screen for good (owner: menu bar at the top)
-                .modifier(FullScreenToolbarOnHover())
                 .sessionExpiredAlert(emby)
                 // New movies / episodes as macOS notifications (Sources/Notifications)
                 .task { NewMediaService.shared.attach(to: emby) }
@@ -163,12 +160,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
-    }
-}
-
-
-struct FullScreenToolbarOnHover: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 15, *) { content.windowToolbarFullScreenVisibility(.onHover) } else { content }
     }
 }
