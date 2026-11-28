@@ -444,6 +444,10 @@ struct Glass3DControlBar: View {
                 }
                 if it.id == "airplay" { Glass3DAirPlayButton(player: it.routePlayer, help: it.help) }
                 else if it.id == "cast" { Glass3DCastBarButton { open in Glass3DBarButton(item: it, poke: poke, hideTip: open) } }
+                else if it.id == "subtitles" {
+                    Glass3DBarButton(item: it, poke: poke)
+                        .background(GeometryReader { Color.clear.preference(key: SubtitlesButtonFrameKey.self, value: $0.frame(in: .global)) })
+                }
                 else { Glass3DBarButton(item: it, poke: poke) }
             }
         }
@@ -548,5 +552,14 @@ private struct Glass3DBarButton: View {
                 .onAppear { frame = g.frame(in: .named("dropdownLayer")) }
                 .onChange(of: g.frame(in: .named("dropdownLayer"))) { _, f in frame = f }
         })
+    }
+}
+
+
+/// The Subtitles bar button's frame (global), so its panel can open right above it.
+struct SubtitlesButtonFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let n = nextValue(); if n != .zero { value = n }
     }
 }
