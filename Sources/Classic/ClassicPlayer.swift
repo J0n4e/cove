@@ -596,11 +596,11 @@ struct ClassicPlayerView: View {
                     // Directly above the Subtitles button, centred on it, growing from it (owner)
                     GeometryReader { g in
                         let o = g.frame(in: .global)
-                        let cx = subsButton.midX - o.minX
-                        let bottom = subsButton.minY - o.minY - Glass3DTokens.Space.m
+                        let bottom = subsButton.minY - o.minY - Glass3DTokens.Space.xs - 2
                         let edge = Glass3DTokens.Space.l
                         // Offsets from the bottom-left corner (alignment guides of a lone ZStack child don't move it)
-                        let x = min(max(edge, cx - subsPanelWidth / 2), max(edge, g.size.width - subsPanelWidth - edge))
+                        // Placed like the bar's own menus (Audio, Quality): left edge on the button's left edge, 6 pt above it
+                        let x = min(max(edge, subsButton.minX - o.minX), max(edge, g.size.width - subsPanelWidth - edge))
                         ZStack(alignment: .bottomLeading) {
                             Color.clear
                             mediaPanel.closesWhenPointerLeaves { ui.panel = nil }
