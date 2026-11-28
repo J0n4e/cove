@@ -220,6 +220,20 @@ enum HelpTopics {
                                   "Play the next episode and Skip intros can both happen by themselves."]),
                         .place("Settings → Playback → Automatically"),
                     ]),
+                    HelpSection(heading: "Are you still watching?", blocks: [
+                        .text("When episodes keep playing one after another, Cove can pause and ask \u{201C}Are you still watching?\u{201D} after a number of episodes in a row (2 to 5) or after 1 to 3 hours of playing, counted from your last key press or click in the player. Both are off by default. Movies are never interrupted."),
+                        .bullets(["Continue watching (Space or Return) plays on and starts the count over.",
+                                  "Stop (Esc) closes the player."]),
+                        .place("Settings → Playback → Are you still watching?"),
+                    ]),
+                    HelpSection(heading: "Cinema mode", blocks: [
+                        .text("With Play intros before a movie on, a movie you start from the beginning first plays the trailers and pre-rolls your server sets up for it, one after another. Skip intros jumps straight to the movie. A resumed movie, an episode, or a server with no intros starts directly."),
+                        .place("Settings → Playback → Cinema mode"),
+                    ]),
+                    HelpSection(heading: "MKV files", blocks: [
+                        .text("By default the server repackages MKV files into a stream without converting the video and audio, so they start quickly. If an MKV file doesn't play right, turn off Start MKV files as a stream: the server then converts it fully (slower to start)."),
+                        .place("Settings → Playback → MKV files"),
+                    ]),
                     HelpSection(heading: "AirPlay", blocks: [
                         .text("While AirPlay is on, the picture is on the TV. The player shows \u{201C}Playing on\u{201D} with the device name."),
                     ]),
@@ -317,7 +331,7 @@ enum HelpTopics {
                                   "Home: the banner, the layout of rows, which rows show, and notifications.",
                                   "Libraries: order and visibility of your libraries, each library's view and sort, Favorites, and the movie and show pages.",
                                   "Subtitles: your subtitle language and how subtitles look.",
-                                  "Playback: clicking the video, starting quality and speed, skip length, autoplay, skip intros, Play on a TV with, the live connection and the debug log.",
+                                  "Playback: clicking the video, starting quality and speed, skip length, autoplay, skip intros, Are you still watching?, Cinema mode (intros before a movie), MKV files, Play on a TV with, the live connection and the debug log.",
                                   "Connect: your current and saved servers, Trakt, and for admins nexcrate and Nexview.",
                                   "Trakt: your Trakt numbers (only while Trakt is connected).",
                                   "The full list of keyboard shortcuts is here in Help, under Keyboard shortcuts.",

@@ -331,7 +331,7 @@ final class PlayerModel: ObservableObject {
                         }
                     }
                     guard gen == self.startGen else { return }
-                    if !self.reportedStart, let ps = self.session {
+                    if !self.reportedStart, let ps = self.session, self.req?.cinema == nil {   // intros: no reports
                         self.reportedStart = true
                         await self.emby?.reportStart(ps, self.now)
                         self.confirmMethod(gen: gen)

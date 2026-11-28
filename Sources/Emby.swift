@@ -83,6 +83,11 @@ struct PlayRequest: Identifiable {
     /// Play collection: the collection's films and where this one is (collection mode, CollectionPlay.swift).
     /// Nil for every other way of playing a film, which then behaves as before.
     var collection: CollectionQueue? = nil
+    /// Cinema mode: this request is one of the server's intros before `cinema.movie` (PlaybackOptions.swift).
+    /// Intros are not reported to the server (no resume point, never marked watched).
+    var cinema: CinemaIntros? = nil
+    /// Cinema mode: the movie's intros were already played or skipped.
+    var introsDone = false
     var id: String { item.id }
     var transcode: Bool { audio != nil || sub != nil || maxBitrate != nil }
 }
@@ -1295,6 +1300,12 @@ final class Emby: ObservableObject {
         } else { playing = PlayRequest(item: it, start: resumeAt(it)) }
     }
 
+    /// Cinema mode: the trailers / pre-rolls the server plays before a movie (Emby and Jellyfin). Empty on failure.
+    func intros(_ id: String) async -> [Item] {
+        let r: ItemList? = try? await get("/Users/\(userId)/Items/\(id)/Intros")
+        return r?.Items ?? []
+    }
+
     func full(_ id: String) async -> Full? {
         try? await get("/Users/\(userId)/Items/\(id)", ["Fields": "Overview,People,Genres,Studios,MediaSources,MediaStreams,Taglines,DateCreated,ExternalUrls,RemoteTrailers,Chapters,ProviderIds"])
     }
@@ -1653,7 +1664,9 @@ final class Emby: ObservableObject {
                 let forced = convert || reencode || req.sub != nil || req.burnIn
                 let capped = Self.capIfWanted(Self.subtitleURL(t, req), maxWidth: hevc ? nil : maxWidth,
                                               maxBitrate: req.maxBitrate, forcedConversion: forced)
-                return absolute(Self.burnInIfNeeded(capped, req), noCopy: reencode)
+                // "Start MKV files as a stream" off: a full conversion for MKV/WebM/AVI (PlaybackOptions.swift)
+                let mkv = MKVStream.apply(Self.burnInIfNeeded(capped, req), containers: cont, asStream: MKVStream.asStream)
+                return absolute(mkv, noCopy: reencode)
             }
             if let t = src["DirectStreamUrl"] as? String {
                 let withSub = req.hlsSub != nil || req.sub != nil ? Self.subtitleURL(t, req) : t

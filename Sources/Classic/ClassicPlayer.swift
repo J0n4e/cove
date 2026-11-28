@@ -207,7 +207,8 @@ struct ClassicPlayerView: View {
     }
 
     /// Plays a neighbouring episode, keeping the current subtitle language.
-    func play(_ ep: Item) {
+    func play(_ ep: Item, auto: Bool = false) {
+        StillWatchingSession.shared.pendingAuto = auto   // counted for "Are you still watching?"
         PlayerUIModel.quietNextStart = true   // the next episode opens without the controls
         if emby.syncPlay.group.pick(ep.Id) { return }   // SyncPlay phase 4: in a group, everyone switches
         guard !ui.switching else { return }
@@ -226,6 +227,33 @@ struct ClassicPlayerView: View {
             emby.playing = PlayRequest(item: ep, sourceId: src?.Id, sub: pick, maxBitrate: q > 0 ? q : nil,
                                        start: emby.resumeAt(ep), collection: ui.queue(for: ep))
         }
+    }
+
+    /// "Are you still watching?": Continue (button, Space, Return) resumes and starts the count over.
+    func continueWatching() {
+        StillWatchingSession.shared.counter.reset()
+        ui.stillWatchingAsk = false
+        if !model.playing { model.togglePlay() }
+    }
+
+    /// Cinema mode: a movie started from the beginning plays the server's intros first. Returns true when the
+    /// player was handed the first intro instead (the movie follows it; a failed or empty call plays the movie).
+    func playIntrosFirst() async -> Bool {
+        guard CinemaMode.wantsIntros(req) else { return false }
+        let list = await emby.intros(item.id)
+        guard !list.isEmpty, !Task.isCancelled else { return false }
+        var movie = req; movie.introsDone = true
+        PlayerUIModel.quietNextStart = true
+        emby.playing = CinemaIntros.request(list, 0, movie: movie)
+        return true
+    }
+
+    /// Cinema mode: "Skip intros" goes straight to the movie.
+    func skipCinemaIntros() {
+        guard let c = req.cinema else { return }
+        PlayerUIModel.quietNextStart = true
+        model.stop()
+        emby.playing = c.movie
     }
 
     /// SyncPlay phase 4: Jellyfin Dashboard remote control acts on this player (RemoteControl.swift).
@@ -291,15 +319,18 @@ struct ClassicPlayerView: View {
             .onTapGesture { ui.tap(clickToPause: clickToPause) }
         }
         .foregroundColor(.white)
+        .modifier(StillWatchingHook(model: model, ui: ui, item: item, stop: { close() }))   // Are you still watching?
         .onContinuousHover { ui.pointer($0) }   // real mouse moves only (not a card appearing)
         .focusable().focused($focused).focusEffectDisabled()
         .onKeyPress(.space) {
+            if ui.stillWatchingAsk { continueWatching(); return .handled }
             if classicShowUpNext, let n = nextEp { play(n); return .handled }   // next episode: no controls
             if model.skippedIntro { model.watchIntro(); poke(); return .handled }   // 'Watch intro' pill showing: Space plays the intro (owner)
             model.togglePlay()
             poke(); return .handled
         }
         .onKeyPress(.return) {
+            if ui.stillWatchingAsk { continueWatching(); return .handled }
             if classicShowUpNext, let n = nextEp { play(n); return .handled }
             return .ignored
         }
@@ -359,7 +390,7 @@ struct ClassicPlayerView: View {
             if PlayerUIModel.takeQuietStart() { ui.startQuiet() } else { poke() }   // next episode: no controls
             await ui.loadEpisodes(emby, item)
         }
-        .task { await model.start(emby, req) }
+        .task { if await playIntrosFirst() { return }; await model.start(emby, req) }
         .onDisappear { model.stop(); if emby.playing == nil { RemoteControls.detach() } }   // keep keys when switching episodes
         // Closing the player window (red button or ⌘W) stops playback, like Esc (the Glass player does the same)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { n in
@@ -372,7 +403,8 @@ struct ClassicPlayerView: View {
         .onChange(of: Int(model.time / 10)) { RemoteControls.update(item, model) }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { _ in
             if emby.syncPlay.group.itemEnded() { return }   // SyncPlay phase 4: the group's next item
-            if let n = ui.shouldAutoPlayNext(autoNext: autoNext, item) { play(n) } else { close() }
+            if let c = req.cinema { PlayerUIModel.quietNextStart = true; model.stop(); emby.playing = c.next; return }   // Cinema mode
+            if let n = ui.shouldAutoPlayNext(autoNext: autoNext, item) { play(n, auto: true) } else { close() }
         }
     }
 
@@ -961,6 +993,14 @@ extension ClassicPlayerView {
     var classicCornerCards: some View {
         VStack(alignment: .trailing, spacing: 12) {
             Spacer()
+            if req.cinema != nil {
+                Button { skipCinemaIntros() } label: {
+                    Label("Skip intros", systemImage: "forward.end.fill").cvFont(16, weight: .semibold)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, Glass3DTokens.Space.xl).frame(height: 44)
+                        .searchGlass()
+                }.buttonStyle(HoverButton()).introPillConsumesClicks()
+            }
             if model.skippedIntro {
                 HStack(spacing: 12) {
                     Image(systemName: "forward.fill")
