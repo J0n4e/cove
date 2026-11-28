@@ -557,7 +557,7 @@ struct ClassicPlayerView: View {
         case .subtitles:
             if classic {
                 // Right above its button (top right of the controls), growing from it
-                VStack { Spacer(); HStack { Spacer(); mediaPanel } }
+                VStack { Spacer(); HStack { Spacer(); mediaPanel.closesWhenPointerLeaves { ui.panel = nil } } }
                     .padding(.top, 84).padding(.bottom, 196).padding(.trailing, Glass3DTokens.Space.xxl)
                     .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
             } else {
@@ -567,7 +567,7 @@ struct ClassicPlayerView: View {
             }
         case .appearance:
             if classic {   // placed and faded like the other panels
-                HStack { Spacer(); appearancePanel }
+                HStack { Spacer(); appearancePanel.closesWhenPointerLeaves { ui.panel = nil } }
                     .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
@@ -1193,4 +1193,37 @@ extension ClassicPlayerView {
 
 extension ClassicPlayerView {
     var collectionPanel: some View { CollectionPanel(ui: ui, current: item, classic: classic) { play($0) } }
+}
+
+
+/// A player panel closes by itself once the pointer has left it (owner: it stayed open until a click elsewhere).
+/// Opened with a click on its button, the pointer may never reach it: it then closes after a short while too.
+struct ClosesWhenPointerLeaves: ViewModifier {
+    let close: () -> Void
+    static let afterLeave: Double = 0.8
+    static let neverEntered: Double = 4
+    @State private var inside = false
+    @State private var task: Task<Void, Never>?
+    func body(content: Content) -> some View {
+        content
+            .onHover { h in
+                inside = h
+                schedule(h ? nil : Self.afterLeave)
+            }
+            .onAppear { schedule(Self.neverEntered) }
+            .onDisappear { task?.cancel() }
+    }
+    private func schedule(_ delay: Double?) {
+        task?.cancel()
+        guard let delay else { return }
+        task = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, !inside, !AirPlayMenu.open, DropdownCenter.openLists == 0 else { return }
+            withAnimation(Glass3DTokens.Motion.fast) { close() }
+        }
+    }
+}
+
+extension View {
+    func closesWhenPointerLeaves(_ close: @escaping () -> Void) -> some View { modifier(ClosesWhenPointerLeaves(close: close)) }
 }
