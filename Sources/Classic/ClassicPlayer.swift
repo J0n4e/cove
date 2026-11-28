@@ -606,13 +606,13 @@ struct ClassicPlayerView: View {
                             mediaPanel.closesWhenPointerLeaves { ui.panel = nil }
                                 .fixedSize()
                                 .background(GeometryReader { p in Color.clear.preference(key: SubtitlesPanelWidthKey.self, value: p.size.width) })
+                                .modifier(PopsFromBottomLeading(ready: subsPanelWidth > 0))   // grows out of its button
                                 .offset(x: x, y: -(g.size.height - bottom))
-                                .opacity(subsPanelWidth > 0 ? 1 : 0)
                         }
                         .frame(width: g.size.width, height: g.size.height)
                         .onPreferenceChange(SubtitlesPanelWidthKey.self) { subsPanelWidth = $0 }
                     }
-                    .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
+                    .transition(.opacity)   // the panel itself grows from its button (PopsFromBottomLeading)
                 } else {
                     VStack { Spacer(); HStack { Spacer(); mediaPanel.closesWhenPointerLeaves { ui.panel = nil } } }
                         .padding(.top, 84).padding(.bottom, 196).padding(.trailing, Glass3DTokens.Space.xxl)
@@ -1293,4 +1293,24 @@ struct ClosesWhenPointerLeaves: ViewModifier {
 
 extension View {
     func closesWhenPointerLeaves(_ close: @escaping () -> Void) -> some View { modifier(ClosesWhenPointerLeaves(close: close)) }
+}
+
+
+/// A panel growing out of the button under its bottom-left corner when it appears (owner: it popped in from the
+/// top left). Starts once the panel has been measured, so it never shows at a wrong place first.
+struct PopsFromBottomLeading: ViewModifier {
+    let ready: Bool
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown || reduceMotion ? 1 : 0.6, anchor: .bottomLeading)
+            .opacity(shown ? 1 : 0)
+            .onAppear { if ready { show() } }
+            .onChange(of: ready) { _, r in if r { show() } }
+    }
+    private func show() {
+        guard !shown else { return }
+        withAnimation(Glass3DTokens.Motion.resolved(Glass3DTokens.Motion.spring, reduceMotion: reduceMotion)) { shown = true }
+    }
 }
