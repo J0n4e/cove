@@ -467,7 +467,11 @@ struct ClassicDetailView: View {
     /// Under the buttons when there is a resume point (owner's example): a thin bar of how far you got and
     /// "1h 4m remaining" (for a show: the episode Play/Resume starts).
     @ViewBuilder var resumeProgress: some View {
-        if !item.isBox, let t = model.playTarget, model.resumePoint > 0 {
+        // Collections: the film the Resume button continues (same rule as that button)
+        let target: Item? = item.isBox
+            ? CollectionPlay.resumeIndex(films: model.kids, position: { emby.showsResume($0) ? emby.resumeAt($0) : 0 }, played: { _ in false }).map { model.kids[$0] }
+            : model.playTarget
+        if let t = target, emby.resumeAt(t) > 0 {
             let f = emby.progressFraction(t)
             let total = Double(t.RunTimeTicks ?? 0) / 10_000_000
             if f > 0 && f < 1 && total > 0 {
@@ -477,7 +481,7 @@ struct ClassicDetailView: View {
                         Capsule().fill(Theme.accent(accentName)).frame(width: Self.progressWidth * f)
                     }
                     .frame(width: Self.progressWidth, height: 4)
-                    Text(Self.remainingText(seconds: total - model.resumePoint)).cvFont(13, weight: .medium)
+                    Text((item.isBox ? t.Name + " · " : "") + Self.remainingText(seconds: total - emby.resumeAt(t))).cvFont(13, weight: .medium)
                         .foregroundColor(Glass3DTokens.Grey.secondary)
                 }
                 .accessibilityElement(children: .combine)
