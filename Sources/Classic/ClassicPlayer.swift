@@ -1200,8 +1200,8 @@ extension ClassicPlayerView {
 /// Opened with a click on its button, the pointer may never reach it: it then closes after a short while too.
 struct ClosesWhenPointerLeaves: ViewModifier {
     let close: () -> Void
-    static let afterLeave: Double = 0.8
-    static let neverEntered: Double = 4
+    static let afterLeave: Double = 0.3
+    static let neverEntered: Double = 2.5
     @State private var inside = false
     @State private var task: Task<Void, Never>?
     func body(content: Content) -> some View {
