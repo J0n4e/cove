@@ -59,6 +59,9 @@ struct CoveApp: App {
                 .focusEffectDisabled()
                 .overlay { RemoteMessageToast() }   // SyncPlay phase 4: Dashboard → Send message
                 .frame(minWidth: 1000, minHeight: 650)
+                // Full screen: the window's toolbar (and with it the menu bar) only slides in when the pointer goes to
+                // the top edge. Left to SwiftUI it could stay on screen for good (owner: menu bar at the top)
+                .modifier(FullScreenToolbarOnHover())
                 .sessionExpiredAlert(emby)
                 // New movies / episodes as macOS notifications (Sources/Notifications)
                 .task { NewMediaService.shared.attach(to: emby) }
@@ -143,8 +146,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SystemNotifier.install()
         // Keeps the subtitle cache bounded (size and age), quietly in the background
         Task.detached(priority: .utility) { SubtitleCache.shared.prune() }
-        // Full screen: the menu bar stays hidden even when a side window (Settings, Help, Activity…) is in front
-        FullScreenMenuBar.install()
     }
 
     /// Quitting while a video plays (⌘Q, or closing the last window): tell the server where playback stopped
@@ -166,35 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 
-/// In full screen macOS shows the menu bar for good once a window that isn't itself full screen becomes key (a
-/// side window floating over the full-screen video or page), and it stayed after that window closed (owner:
-/// "sometimes the fullscreen has the menu bar at the top"). While any Cove window is full screen the app asks for
-/// an auto-hiding menu bar and Dock (they still slide in when the pointer goes to the edge, as usual).
-@MainActor
-enum FullScreenMenuBar {
-    static let hidden: NSApplication.PresentationOptions = [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar]
-    private static var observers: [NSObjectProtocol] = []
-
-    static func install() {
-        guard observers.isEmpty else { return }
-        let nc = NotificationCenter.default
-        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
-                     NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification] {
-            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { _ in
-                // After macOS has finished its own update for this change
-                DispatchQueue.main.async { MainActor.assumeIsolated { update() } }
-            })
-        }
-        observers.append(nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { update() }
-        })
-    }
-
-    static func update() {
-        let fullScreen = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.fullScreen) }
-        let want: NSApplication.PresentationOptions = fullScreen ? hidden : []
-        guard NSApp.presentationOptions != want else { return }
-        // .fullScreen is only allowed while a window really is full screen; guarded above
-        NSApp.presentationOptions = want
+struct FullScreenToolbarOnHover: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) { content.windowToolbarFullScreenVisibility(.onHover) } else { content }
     }
 }
