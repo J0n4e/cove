@@ -44,6 +44,8 @@ final class PlayerUIModel: ObservableObject {
     @Published var episodes: [Item] = []
     @Published var pickerSeason = 1
     @Published var upNextCancelled = false
+    /// "Are you still watching?" is showing (PlaybackOptions.swift): paused, Space/Return continue, Esc stops
+    @Published var stillWatchingAsk = false
     var switching = false
     /// Collection mode (Play collection): the films replace the episode list (CollectionPlay.swift)
     @Published var collection: CollectionQueue?
@@ -187,6 +189,7 @@ final class PlayerUIModel: ObservableObject {
                 return nil
             }
             guard ev.keyCode == 53 else { return ev }
+            if self?.stillWatchingAsk == true { close(); return nil }   // Esc = Stop
             switch Self.escAction(panelOpen: self?.panel != nil, fullScreen: w.styleMask.contains(.fullScreen)) {
             case .closePanel: self?.panel = nil
             case .exitFullScreen: toggleFullScreen()

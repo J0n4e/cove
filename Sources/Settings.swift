@@ -849,6 +849,10 @@ struct PlaybackSettings: View {
     @AppStorage("defaultSpeed") private var speed = 1.0
     @AppStorage("autoNext") private var autoNext = true
     @AppStorage("autoSkipIntro") private var autoSkipIntro = true
+    @AppStorage("stillWatchingEpisodes") private var stillWatchingEpisodes = 0
+    @AppStorage("stillWatchingHours") private var stillWatchingHours = 0
+    @AppStorage("cinemaIntros") private var cinemaIntros = false
+    @AppStorage("mkvAsStream") private var mkvAsStream = true
     @AppStorage("skipSeconds") private var skip = 10
     @AppStorage("clickToPause") private var clickToPause = true
     @AppStorage("debugLog") private var debugLog = false
@@ -882,6 +886,19 @@ struct PlaybackSettings: View {
                     Toggle("Skip intros", isOn: $autoSkipIntro)
                 }
             }
+        }
+        PrefSection(title: "Are you still watching?") {
+            PrefRow(label: "Ask after") { menuPicker($stillWatchingEpisodes, StillWatching.episodeChoices) }
+            PrefRow(label: "Or after playing") { menuPicker($stillWatchingHours, StillWatching.hourChoices) }
+            PrefNote("Cove pauses and asks after this many episodes in a row, or after this long of playing episodes, without a key press or click. Movies are never interrupted.")
+        }
+        PrefSection(title: "Cinema mode") {
+            PrefRow { Toggle("Play intros before a movie", isOn: $cinemaIntros) }
+            PrefNote("Plays the trailers and pre-rolls your server sets up (Cinema Mode / intros) before a movie you start from the beginning. Each intro is a separate start.")
+        }
+        PrefSection(title: "MKV files") {
+            PrefRow { Toggle("Start MKV files as a stream", isOn: $mkvAsStream) }
+            PrefNote("On (recommended): the server repackages MKV files into a stream, video and audio copied, not converted, so they start in a second or two. Off: the server converts them fully (slower to start, more server load; try it if an MKV file doesn't play right).")
         }
         PrefSection(title: "Connection") {
             PrefRow { Toggle("Live connection to the server", isOn: $liveSocket) }
