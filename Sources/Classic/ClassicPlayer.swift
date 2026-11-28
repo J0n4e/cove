@@ -92,6 +92,8 @@ struct InfoSurface: ViewModifier {
 // MARK: - Player (inside the main window)
 
 struct ClassicPlayerView: View {
+    /// Where the Subtitles button is (window coordinates): its panel opens right above it (owner)
+    @State var subsButton: CGRect = .zero
     @EnvironmentObject var emby: Emby
     @StateObject private var ui = PlayerUIModel(style: .classic)
     /// The playback engine (owned by `ui`, which passes its changes on).
@@ -588,10 +590,26 @@ struct ClassicPlayerView: View {
         switch ui.panel {
         case .subtitles:
             if classic {
-                // Right above its button (top right of the controls), growing from it
-                VStack { Spacer(); HStack { Spacer(); mediaPanel.closesWhenPointerLeaves { ui.panel = nil } } }
-                    .padding(.top, 84).padding(.bottom, 196).padding(.trailing, Glass3DTokens.Space.xxl)
-                    .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
+                if subsButton != .zero {
+                    // Directly above the Subtitles button, centred on it, growing from it (owner)
+                    GeometryReader { g in
+                        let o = g.frame(in: .global)
+                        let cx = subsButton.midX - o.minX
+                        let bottom = subsButton.minY - o.minY - Glass3DTokens.Space.m
+                        let edge = Glass3DTokens.Space.l
+                        ZStack(alignment: .topLeading) {
+                            mediaPanel.closesWhenPointerLeaves { ui.panel = nil }
+                                .alignmentGuide(.leading) { d in -min(max(edge, cx - d.width / 2), g.size.width - d.width - edge) }
+                                .alignmentGuide(.top) { d in -max(edge, bottom - d.height) }
+                        }
+                        .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+                    }
+                    .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
+                } else {
+                    VStack { Spacer(); HStack { Spacer(); mediaPanel.closesWhenPointerLeaves { ui.panel = nil } } }
+                        .padding(.top, 84).padding(.bottom, 196).padding(.trailing, Glass3DTokens.Space.xxl)
+                        .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
+                }
             } else {
                 HStack { Spacer(); mediaPanel.closesWhenPointerLeaves { ui.panel = nil } }
                     .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
@@ -859,6 +877,7 @@ extension ClassicPlayerView {
     @ViewBuilder var classicExtraButtons: some View {
         if classic {
             Glass3DControlBar(group: emby.syncPlay.group, items: glass3DBarItems) { poke() }
+                .onPreferenceChange(SubtitlesButtonFrameKey.self) { subsButton = $0 }
         } else {
             plainExtraButtons
         }
