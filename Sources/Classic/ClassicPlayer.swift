@@ -94,6 +94,8 @@ struct InfoSurface: ViewModifier {
 struct ClassicPlayerView: View {
     /// Where the Subtitles button is (window coordinates): its panel opens right above it (owner)
     @State var subsButton: CGRect = .zero
+    /// The Subtitles panel's measured width (to centre it on its button)
+    @State var subsPanelWidth: CGFloat = 0
     @EnvironmentObject var emby: Emby
     @StateObject private var ui = PlayerUIModel(style: .classic)
     /// The playback engine (owned by `ui`, which passes its changes on).
@@ -594,15 +596,21 @@ struct ClassicPlayerView: View {
                     // Directly above the Subtitles button, centred on it, growing from it (owner)
                     GeometryReader { g in
                         let o = g.frame(in: .global)
-                        let cx = subsButton.midX - o.minX
-                        let bottom = subsButton.minY - o.minY - Glass3DTokens.Space.m
+                        let bottom = subsButton.minY - o.minY - Glass3DTokens.Space.xs - 2
                         let edge = Glass3DTokens.Space.l
-                        ZStack(alignment: .topLeading) {
+                        // Offsets from the bottom-left corner (alignment guides of a lone ZStack child don't move it)
+                        // Placed like the bar's own menus (Audio, Quality): left edge on the button's left edge, 6 pt above it
+                        let x = min(max(edge, subsButton.minX - o.minX), max(edge, g.size.width - subsPanelWidth - edge))
+                        ZStack(alignment: .bottomLeading) {
+                            Color.clear
                             mediaPanel.closesWhenPointerLeaves { ui.panel = nil }
-                                .alignmentGuide(.leading) { d in -min(max(edge, cx - d.width / 2), g.size.width - d.width - edge) }
-                                .alignmentGuide(.top) { d in -max(edge, bottom - d.height) }
+                                .fixedSize()
+                                .background(GeometryReader { p in Color.clear.preference(key: SubtitlesPanelWidthKey.self, value: p.size.width) })
+                                .offset(x: x, y: -(g.size.height - bottom))
+                                .opacity(subsPanelWidth > 0 ? 1 : 0)
                         }
-                        .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+                        .frame(width: g.size.width, height: g.size.height)
+                        .onPreferenceChange(SubtitlesPanelWidthKey.self) { subsPanelWidth = $0 }
                     }
                     .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
                 } else {
