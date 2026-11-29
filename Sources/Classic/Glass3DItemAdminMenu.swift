@@ -63,11 +63,15 @@ struct ItemAdminLibraryButton: View {
 enum ItemAdminWindows {
     private static var windows: [String: NSWindow] = [:]
 
-    static func show<V: View>(_ id: String, title: String, size: NSSize, emby: Emby, _ view: V) {
+    static func show<V: View>(_ id: String, title: String, size wanted: NSSize, emby: Emby, _ view: V) {
         windows[id]?.close()
+        // Never taller than the screen's free area (owner: the editor's Save row was cut off at the bottom)
+        let free = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? wanted.height
+        let size = NSSize(width: wanted.width, height: min(wanted.height, free - 60))
         let accent = UserDefaults.standard.string(forKey: "accent") ?? "red"
         let host = NSHostingView(rootView: view.environmentObject(emby).tint(Theme.accent(accent))
-            .preferredColorScheme(.dark).frame(width: size.width, height: size.height))
+            .preferredColorScheme(.dark).focusEffectDisabled()   // no blue macOS focus ring (as the main window)
+            .frame(width: size.width, height: size.height))
         host.sizingOptions = []
         let w = PanelWindow(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
