@@ -997,7 +997,8 @@ final class Emby: ObservableObject {
         let byId = Dictionary((r?.Items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var merged: [(Date, Item)] = serverItems.map { (Date.distantPast, $0) }
         for e in local {
-            guard let it = byId[e.id], showsResume(it) else { continue }
+            guard let it = byId[e.id] else { DebugLog.write("resume: saved item \(e.id) not found on the server"); continue }
+            guard showsResume(it) else { DebugLog.write("resume: saved \(it.Name) at \(Int(e.seconds)) s not resumable (runtime \(it.RunTimeTicks ?? 0))"); continue }
             merged.append((e.date, it))
         }
         // Local ones are recent (they were just played here): put them first, newest first; then the server's order
@@ -1049,11 +1050,20 @@ final class Emby: ObservableObject {
         if it.isBox, let d = CollectionWatched.fromUserData(it) { return d }
         return it.UserData?.Played ?? false
     }
+    /// A position Cove knows better than the item's UserData: this session's, else one Cove saved earlier (kept
+    /// across launches) when the server has none, e.g. stopped below Emby's min resume % (owner: "it forgot my
+    /// progress"). Nil: use the server's.
+    func knownPosition(_ it: Item) -> Double? {
+        if let p = positions[it.id] { return p }
+        guard (it.UserData?.PlaybackPositionTicks ?? 0) == 0 else { return nil }
+        return LocalResume.position(server: server, user: userId, id: it.id)
+    }
+
     /// Where to resume an item from, in seconds (0 = start). Ignores the first 30 s.
     /// A saved position wins even if the item is marked watched (e.g. re-watching a movie);
     /// finishing an item or marking it watched in the app clears the position.
     func resumeAt(_ it: Item) -> Double {
-        let t = positions[it.id] ?? Double(it.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000
+        let t = knownPosition(it) ?? Double(it.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000
         return t > 30 ? t : 0
     }
 
@@ -1068,14 +1078,14 @@ final class Emby: ObservableObject {
     /// session (a playback just stopped) wins over the item's own UserData, which is only as new as its last load.
     func progressFraction(_ it: Item) -> Double {
         // The server's own position counts too when it sent no percentage, as Continue Watching does (owner)
-        Self.progressFraction(position: positions[it.id], runtimeTicks: it.RunTimeTicks,
+        Self.progressFraction(position: knownPosition(it), runtimeTicks: it.RunTimeTicks,
                               playedPercentage: it.UserData?.PlayedPercentage,
                               serverPositionTicks: it.UserData?.PlaybackPositionTicks)
     }
 
     /// Where you stopped, in ticks (for “42m left”), with the same session-first rule.
     func positionTicks(_ it: Item) -> Int64 {
-        if let p = positions[it.id] { return Int64(max(0, p) * 10_000_000) }
+        if let p = knownPosition(it) { return Int64(max(0, p) * 10_000_000) }
         return it.UserData?.PlaybackPositionTicks ?? 0
     }
 
@@ -1184,6 +1194,7 @@ final class Emby: ObservableObject {
             positions[s.itemId] = finished ? 0 : sec
             if finished { played[s.itemId] = true }
             LocalResume.record(server: server, user: userId, id: s.itemId, seconds: finished ? 0 : sec)
+            DebugLog.write("resume: saved \(s.itemId) at \(Int(sec)) s (finished: \(finished))")
             // Detail pages, Home's Continue Watching / Next Up and series pages refresh what they show
             NotificationCenter.default.post(name: .covePlaybackStopped, object: nil,
                                             userInfo: ["id": s.itemId, "finished": finished])
@@ -1772,8 +1783,19 @@ enum LocalResume {
         return list
     }
 
+    /// The saved position of one item (cached; read on every card)
+    nonisolated(unsafe) private static var cache: [String: [String: Double]] = [:]
+    static func position(server: String, user: String, id: String) -> Double? {
+        let k = key(server: server, user: user)
+        if cache[k] == nil {
+            cache[k] = Dictionary(entries(server: server, user: user).map { ($0.id, $0.seconds) }, uniquingKeysWith: { a, _ in a })
+        }
+        return cache[k]?[id]
+    }
+
     static func record(server: String, user: String, id: String, seconds: Double, now: Date = Date(),
                        defaults: UserDefaults = .standard) {
+        cache[key(server: server, user: user)] = nil
         var list = entries(server: server, user: user, defaults: defaults).filter { $0.id != id }
         if seconds > 30 { list.insert(Entry(id: id, seconds: seconds, date: now), at: 0) }
         list = Array(list.prefix(limit))
