@@ -324,11 +324,12 @@ enum ItemAdminAPI {
 
     // MARK: Menu + messages
 
-    enum Action: String, CaseIterable { case editMetadata, refresh, identify, images, web, missingPosters, missingBackdrops
+    enum Action: String, CaseIterable { case editMetadata, refresh, subtitles, identify, images, web, missingPosters, missingBackdrops
         var title: String {
             switch self {
             case .editMetadata: return "Edit metadata…"
             case .refresh: return "Refresh metadata…"
+            case .subtitles: return "Look for new subtitles"
             case .identify: return "Identify…"
             case .images: return "Edit images…"
             case .web: return "Open in web dashboard"
@@ -343,7 +344,11 @@ enum ItemAdminAPI {
     /// The ⋯ menu on a detail page: nothing for non-admins (or unknown role) and other item kinds.
     nonisolated static func detailMenu(type: String?, admin: Bool?) -> [Action] {
         guard admin == true, let type, detailTypes.contains(type) else { return [] }
-        return searchKind(type) != nil ? [.editMetadata, .refresh, .identify, .images, .web] : [.editMetadata, .refresh, .images, .web]
+        // Look for new subtitles: a one-click "Scan for new and updated files" (subtitle files added by hand), only
+        // where there are video files: movies, episodes, seasons and series (owner)
+        let subs: [Action] = type == "BoxSet" ? [] : [.subtitles]
+        return searchKind(type) != nil ? [.editMetadata, .refresh] + subs + [.identify, .images, .web]
+                                       : [.editMetadata, .refresh] + subs + [.images, .web]
     }
 
     /// The ⋯ menu on a library page: only admins, only movie / TV / mixed libraries.
