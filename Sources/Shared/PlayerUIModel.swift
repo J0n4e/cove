@@ -51,6 +51,8 @@ final class PlayerUIModel: ObservableObject {
     @Published var collection: CollectionQueue?
     /// Jellyfin's credits marker for a film in collection mode (Emby's is in the chapters)
     @Published var creditsMarker: Double?
+    /// The item + Up next log line last written (one DebugLog line per episode and decision).
+    var upNextLogged: String?
 
     // Esc / F key monitor
     private var keyMonitor: Any?
@@ -267,10 +269,33 @@ final class PlayerUIModel: ObservableObject {
     /// Previous / next / episode list buttons.
     func hasEpisodeList(_ item: Item) -> Bool { (item.isEpisode || collection != nil) && episodes.count > 1 }
 
-    /// The "Up next" card: the last 30 seconds of an episode longer than two minutes with a next one.
-    nonisolated static func showUpNext(isEpisode: Bool, hasNext: Bool, cancelled: Bool, time: Double, duration: Double) -> Bool {
+    /// Seconds before the end the episode Up next card appears without a usable credits marker.
+    nonisolated static let upNextLead: Double = 30
+
+    /// A credits marker counts for an episode's Up next when it lies in the last 25 % of the runtime and at least
+    /// 10 s before the end (a marker earlier than that is usually a wrong chapter; later leaves no time to read).
+    nonisolated static func validCreditsMarker(_ marker: Double?, duration: Double) -> Double? {
+        guard let m = marker, duration > 0, m >= duration * 0.75, m <= duration - 10 else { return nil }
+        return m
+    }
+
+    /// Where an episode's Up next card starts: the credits marker when valid, else the last 30 s.
+    nonisolated static func upNextStart(marker: Double?, duration: Double) -> Double {
+        validCreditsMarker(marker, duration: duration) ?? (duration - upNextLead)
+    }
+
+    /// The "Up next" card: an episode longer than two minutes with a next one, from its credits marker (when
+    /// valid) or the last 30 seconds, to the end. Seeking back before the start hides it again.
+    nonisolated static func showUpNext(isEpisode: Bool, hasNext: Bool, cancelled: Bool, time: Double, duration: Double,
+                                       marker: Double? = nil) -> Bool {
         guard isEpisode, hasNext, !cancelled, duration > 120 else { return false }
-        return time >= duration - 30 && time < duration - 0.5
+        return time >= upNextStart(marker: marker, duration: duration) && time < duration - 0.5
+    }
+
+    /// The debug-log line for an episode's Up next start.
+    nonisolated static func upNextLogLine(marker: Double?, duration: Double) -> String {
+        if let m = validCreditsMarker(marker, duration: duration) { return "up next: credits marker at \(Int(m))s" }
+        return "up next: last 30 s (no credits marker)"
     }
 
     func showUpNext(_ item: Item) -> Bool {
@@ -278,8 +303,14 @@ final class PlayerUIModel: ObservableObject {
             return CollectionPlay.showUpNext(hasNext: nextEp(item) != nil, cancelled: upNextCancelled, time: player.time,
                                              duration: player.duration, marker: creditsMarker ?? player.creditsStart)
         }
+        let marker = player.creditsStart ?? creditsMarker
+        if item.isEpisode, player.duration > 120 {
+            let line = Self.upNextLogLine(marker: marker, duration: player.duration)
+            let key = item.Id + "|" + line
+            if key != upNextLogged { upNextLogged = key; DebugLog.write(line) }
+        }
         return Self.showUpNext(isEpisode: item.isEpisode, hasNext: nextEp(item) != nil, cancelled: upNextCancelled,
-                        time: player.time, duration: player.duration)
+                               time: player.time, duration: player.duration, marker: marker)
     }
 
     /// Whole seconds until the episode ends ("Next starts in 12s").
@@ -293,7 +324,11 @@ final class PlayerUIModel: ObservableObject {
 
     func loadEpisodes(_ emby: Emby, _ item: Item) async {
         if let c = collection { episodes = c.items; await loadCredits(emby, item); return }
-        if item.isEpisode, let sid = item.SeriesId { episodes = await emby.episodes(sid) }
+        if item.isEpisode, let sid = item.SeriesId {
+            episodes = await emby.episodes(sid)
+            creditsMarker = nil   // Jellyfin's credits segment (Emby's marker comes with the chapters)
+            creditsMarker = await emby.creditsSegment(item.Id)
+        }
     }
 
     /// Episode list: its seasons and the episodes of the chosen one.
