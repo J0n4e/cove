@@ -31,6 +31,13 @@ struct Item: Identifiable, Decodable, Hashable {
     /// Banner "Newest" only (asked for in Fields there): when a film was added / a show last got new content.
     var DateCreated: String? = nil
     var DateLastContentAdded: String? = nil
+    /// Width ÷ height of the Primary image (asked for in every list's Fields). Below 1 = a portrait poster,
+    /// e.g. a show poster set as an episode's picture; episode cards then pick a wide image instead (EpisodeImagePick).
+    var PrimaryImageAspectRatio: Double? = nil
+    /// Wide artwork of the episode's season or show (the server fills these in on episodes).
+    var ParentThumbItemId: String? = nil
+    var ParentThumbImageTag: String? = nil
+    var SeriesThumbImageTag: String? = nil
     let UserData: UD?
     let RunTimeTicks: Int64?
     let CommunityRating: Double?
@@ -76,6 +83,11 @@ struct PlayRequest: Identifiable {
     /// Play collection: the collection's films and where this one is (collection mode, CollectionPlay.swift).
     /// Nil for every other way of playing a film, which then behaves as before.
     var collection: CollectionQueue? = nil
+    /// Cinema mode: this request is one of the server's intros before `cinema.movie` (PlaybackOptions.swift).
+    /// Intros are not reported to the server (no resume point, never marked watched).
+    var cinema: CinemaIntros? = nil
+    /// Cinema mode: the movie's intros were already played or skipped.
+    var introsDone = false
     var id: String { item.id }
     var transcode: Bool { audio != nil || sub != nil || maxBitrate != nil }
 }
@@ -102,6 +114,9 @@ struct MStream: Decodable, Identifiable {
     var Level: Double? = nil
     var BitDepth: Int? = nil
     var IsInterlaced: Bool? = nil
+    /// Subtitles: forced / hearing-impaired (SDH) flags (decoded when present)
+    var IsForced: Bool? = nil
+    var IsHearingImpaired: Bool? = nil
     var id: Int { Index }
 }
 
@@ -734,7 +749,7 @@ final class Emby: ObservableObject {
         // The server leaves the year out unless asked; posters show it under the title
         // ProviderIds: posters show your Trakt rating, matched by IMDb / TMDB / TVDB id
         var fields = q["Fields"].map { $0.split(separator: ",").map(String.init) } ?? []
-        for extra in ["ProductionYear", "ProviderIds", "ChildCount"] where !fields.contains(extra) { fields.append(extra) }
+        for extra in ["ProductionYear", "ProviderIds", "ChildCount", "PrimaryImageAspectRatio"] where !fields.contains(extra) { fields.append(extra) }
         q["Fields"] = fields.joined(separator: ",")
         guard var c = URLComponents(string: server + path) else { throw URLError(.badURL) }
         c.queryItems = q.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -833,6 +848,8 @@ final class Emby: ObservableObject {
                 if let p = it.ParentBackdropItemId, let b = it.ParentBackdropImageTags?.first { imageTags[p + "|Backdrop"] = b }
                 if let p = it.ParentLogoItemId, let t = it.ParentLogoImageTag { imageTags[p + "|Logo"] = t }
                 if let p = it.SeriesId, let t = it.SeriesPrimaryImageTag { imageTags[p + "|Primary"] = t }
+                if let p = it.ParentThumbItemId, let t = it.ParentThumbImageTag { imageTags[p + "|Thumb"] = t }
+                if let p = it.SeriesId, let t = it.SeriesThumbImageTag { imageTags[p + "|Thumb"] = t }
                 // Blurred previews: match each hash to the item that owns that image (by its tag)
                 for (kind, byTag) in it.ImageBlurHashes ?? [:] {
                     for (tag, hash) in byTag {
@@ -859,6 +876,12 @@ final class Emby: ObservableObject {
         return URL(string: "\(server)/Items/\(id)/Images/\(kind)?maxWidth=\(width)&quality=80"
             + (tag.map { "&tag=\($0)" } ?? "")
             + (plain ? "&EnableImageEnhancers=false" : ""))
+    }
+
+    /// An episode card's picture: always a wide one when the server has any (EpisodeImagePick).
+    func episodeImage(_ ep: Item, width: Int) -> URL? {
+        let p = EpisodeImagePick.pick(ep)
+        return image(p.itemId, p.imageType, width: width, plain: true)
     }
 
     // MARK: Libraries
@@ -943,9 +966,10 @@ final class Emby: ObservableObject {
         lastFailure = nil
         await ensureLibs()
         var rows: [Row] = []
-        if let r: ItemList = try? await get("/Users/\(userId)/Items/Resume",
-            ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"]),
-           !r.Items.isEmpty { rows.append(Row(title: "Continue Watching", items: r.Items, feed: .resume)) }
+        let fromServer: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
+            ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"])
+        let resume = Array(await withLocalResume(fromServer?.Items ?? []).prefix(20))
+        if !resume.isEmpty { rows.append(Row(title: "Continue Watching", items: resume, feed: .resume)) }
         // Up Next (Apple TV): the next episode of each show you're watching, minus ones already in Continue Watching
         let started = Set(rows.first?.items.map { $0.id } ?? [])
         // Settings → Libraries → Sections → Up Next row (on by default)
@@ -961,6 +985,27 @@ final class Emby: ObservableObject {
         return rows
     }
 
+    /// Continue Watching = the server's list + what Cove has a saved position for that the server leaves out
+    /// (Emby lists an item only past its "Min resume percentage", 5 % by default; owner: a film stopped at 2:03
+    /// showed Resume on its page but not on Home). Same rule as the Resume button; newest first.
+    func withLocalResume(_ serverItems: [Item]) async -> [Item] {
+        let have = Set(serverItems.map(\.id))
+        let local = LocalResume.entries(server: server, user: userId).filter { !have.contains($0.id) }
+        guard !local.isEmpty else { return serverItems }
+        let r: ItemList? = try? await get("/Users/\(userId)/Items",
+            ["Ids": local.map(\.id).joined(separator: ","), "Fields": "Overview,Genres"])
+        let byId = Dictionary((r?.Items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var merged: [(Date, Item)] = serverItems.map { (Date.distantPast, $0) }
+        for e in local {
+            guard let it = byId[e.id] else { DebugLog.write("resume: saved item \(e.id) not found on the server"); continue }
+            guard showsResume(it) else { DebugLog.write("resume: saved \(it.Name) at \(Int(e.seconds)) s not resumable (runtime \(it.RunTimeTicks ?? 0))"); continue }
+            merged.append((e.date, it))
+        }
+        // Local ones are recent (they were just played here): put them first, newest first; then the server's order
+        let mine = merged.filter { $0.0 != .distantPast }.sorted { $0.0 > $1.0 }.map(\.1)
+        return mine + serverItems
+    }
+
     /// Items for a feed page (Continue Watching, Up Next, Recently Added).
     func feed(_ f: Feed, limit: Int = 100) async -> [Item] {
         let fields = "Overview,Genres"
@@ -968,7 +1013,7 @@ final class Emby: ObservableObject {
         case .resume:
             let r: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
                 ["Fields": fields, "Limit": "\(limit)", "MediaTypes": "Video", "Recursive": "true"])
-            return r?.Items ?? []
+            return await withLocalResume(r?.Items ?? [])
         case .nextUp:
             let r: ItemList? = try? await get("/Shows/NextUp", ["UserId": userId, "Fields": fields, "Limit": "\(limit)", "Legacynextup": "true"])
             return r?.Items ?? []
@@ -1005,31 +1050,56 @@ final class Emby: ObservableObject {
         if it.isBox, let d = CollectionWatched.fromUserData(it) { return d }
         return it.UserData?.Played ?? false
     }
+    /// A position Cove knows better than the item's UserData: this session's, else one Cove saved earlier (kept
+    /// across launches) when the server has none, e.g. stopped below Emby's min resume % (owner: "it forgot my
+    /// progress"). Nil: use the server's.
+    func knownPosition(_ it: Item) -> Double? {
+        if let p = positions[it.id] { return p }
+        guard (it.UserData?.PlaybackPositionTicks ?? 0) == 0 else { return nil }
+        return LocalResume.position(server: server, user: userId, id: it.id)
+    }
+
     /// Where to resume an item from, in seconds (0 = start). Ignores the first 30 s.
     /// A saved position wins even if the item is marked watched (e.g. re-watching a movie);
     /// finishing an item or marking it watched in the app clears the position.
     func resumeAt(_ it: Item) -> Double {
-        let t = positions[it.id] ?? Double(it.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000
+        let t = knownPosition(it) ?? Double(it.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000
         return t > 30 ? t : 0
+    }
+
+    /// Whether the card shows the Resume ring: exactly the Resume button's rule — a saved position (past the first
+    /// 30 s), even when the item is also marked watched (re-watching), and not finished (owner).
+    func showsResume(_ it: Item) -> Bool {
+        let f = progressFraction(it)
+        return resumeAt(it) > 0 && f > 0 && f < 1
     }
 
     /// How far into an item you got (0...1) for the progress line and Resume ring: a position saved in this
     /// session (a playback just stopped) wins over the item's own UserData, which is only as new as its last load.
     func progressFraction(_ it: Item) -> Double {
-        Self.progressFraction(position: positions[it.id], runtimeTicks: it.RunTimeTicks,
-                              playedPercentage: it.UserData?.PlayedPercentage)
+        // The server's own position counts too when it sent no percentage, as Continue Watching does (owner)
+        Self.progressFraction(position: knownPosition(it), runtimeTicks: it.RunTimeTicks,
+                              playedPercentage: it.UserData?.PlayedPercentage,
+                              serverPositionTicks: it.UserData?.PlaybackPositionTicks)
     }
 
     /// Where you stopped, in ticks (for “42m left”), with the same session-first rule.
     func positionTicks(_ it: Item) -> Int64 {
-        if let p = positions[it.id] { return Int64(max(0, p) * 10_000_000) }
+        if let p = knownPosition(it) { return Int64(max(0, p) * 10_000_000) }
         return it.UserData?.PlaybackPositionTicks ?? 0
     }
 
-    nonisolated static func progressFraction(position: Double?, runtimeTicks: Int64?, playedPercentage: Double?) -> Double {
+    nonisolated static func progressFraction(position: Double?, runtimeTicks: Int64?, playedPercentage: Double?,
+                                             serverPositionTicks: Int64? = nil) -> Double {
         if let position {
             guard position > 0, let rt = runtimeTicks, rt > 0 else { return 0 }
             return min(1, max(0, position * 10_000_000 / Double(rt)))
+        }
+        // Always our own maths from the saved position and the length (as Resume and Continue Watching);
+        // the server's percentage only when the length is unknown (owner)
+        if let rt = runtimeTicks, rt > 0 {
+            if let t = serverPositionTicks { return min(1, max(0, Double(max(0, t)) / Double(rt))) }
+            return min(1, max(0, (playedPercentage ?? 0) / 100))
         }
         return min(1, max(0, (playedPercentage ?? 0) / 100))
     }
@@ -1089,10 +1159,15 @@ final class Emby: ObservableObject {
         await send("DELETE", "/Videos/ActiveEncodings?DeviceId=\(deviceId)&PlaySessionId=\(s.id)", on: s)
     }
 
-    private func progressBody(_ s: PlaySession, _ sec: Double, paused: Bool = false) -> [String: Any] {
+    /// Why a progress report is sent (Emby's EventName: Pause, Unpause, TimeUpdate), so the server sees a paused
+    /// player as still there and doesn't end the session as idle (owner: "finished playing" on every pause)
+    enum ProgressEvent: String { case timeUpdate = "TimeUpdate", pause = "Pause", unpause = "Unpause" }
+
+    private func progressBody(_ s: PlaySession, _ sec: Double, paused: Bool = false, event: ProgressEvent? = nil) -> [String: Any] {
         var b: [String: Any] = ["ItemId": s.itemId, "PositionTicks": Int64(max(0, sec) * 10_000_000),
                                 "IsPaused": paused, "CanSeek": true,
                                 "PlaySessionId": s.id, "PlayMethod": s.method]
+        if let event { b["EventName"] = event.rawValue }
         if let sourceId = s.sourceId { b["MediaSourceId"] = sourceId }
         return b
     }
@@ -1102,8 +1177,8 @@ final class Emby: ObservableObject {
         if s.server == server { await Trakt.shared.scrobble("start", itemId: s.itemId, session: s.id, at: sec, emby: self) }
     }
 
-    func reportProgress(_ s: PlaySession, _ sec: Double, paused: Bool) async {
-        await postJSON("/Sessions/Playing/Progress", progressBody(s, sec, paused: paused), on: s)
+    func reportProgress(_ s: PlaySession, _ sec: Double, paused: Bool, event: ProgressEvent = .timeUpdate) async {
+        await postJSON("/Sessions/Playing/Progress", progressBody(s, sec, paused: paused, event: event), on: s)
         if s.server == server {
             await Trakt.shared.scrobble(paused ? "pause" : "start", itemId: s.itemId, session: s.id, at: sec, emby: self)
         }
@@ -1123,6 +1198,8 @@ final class Emby: ObservableObject {
         if s.server == server {                     // not after a switch: item ids belong to that server
             positions[s.itemId] = finished ? 0 : sec
             if finished { played[s.itemId] = true }
+            LocalResume.record(server: server, user: userId, id: s.itemId, seconds: finished ? 0 : sec)
+            DebugLog.write("resume: saved \(s.itemId) at \(Int(sec)) s (finished: \(finished))")
             // Detail pages, Home's Continue Watching / Next Up and series pages refresh what they show
             NotificationCenter.default.post(name: .covePlaybackStopped, object: nil,
                                             userInfo: ["id": s.itemId, "finished": finished])
@@ -1259,6 +1336,12 @@ final class Emby: ObservableObject {
         } else if it.isBox {
             if let f = await children(it.id).first { playing = PlayRequest(item: f) }
         } else { playing = PlayRequest(item: it, start: resumeAt(it)) }
+    }
+
+    /// Cinema mode: the trailers / pre-rolls the server plays before a movie (Emby and Jellyfin). Empty on failure.
+    func intros(_ id: String) async -> [Item] {
+        let r: ItemList? = try? await get("/Users/\(userId)/Items/\(id)/Intros")
+        return r?.Items ?? []
     }
 
     func full(_ id: String) async -> Full? {
@@ -1619,7 +1702,9 @@ final class Emby: ObservableObject {
                 let forced = convert || reencode || req.sub != nil || req.burnIn
                 let capped = Self.capIfWanted(Self.subtitleURL(t, req), maxWidth: hevc ? nil : maxWidth,
                                               maxBitrate: req.maxBitrate, forcedConversion: forced)
-                return absolute(Self.burnInIfNeeded(capped, req), noCopy: reencode)
+                // "Start MKV files as a stream" off: a full conversion for MKV/WebM/AVI (PlaybackOptions.swift)
+                let mkv = MKVStream.apply(Self.burnInIfNeeded(capped, req), containers: cont, asStream: MKVStream.asStream)
+                return absolute(mkv, noCopy: reencode)
             }
             if let t = src["DirectStreamUrl"] as? String {
                 let withSub = req.hlsSub != nil || req.sub != nil ? Self.subtitleURL(t, req) : t
@@ -1686,5 +1771,39 @@ struct Cue {
             if !text.isEmpty { out.append(Cue(start: a, end: e, text: text)) }
         }
         return out.sorted { $0.start < $1.start }
+    }
+}
+
+
+/// Positions Cove saved when playback stopped, kept across launches (per server and user, last 40), so Continue
+/// Watching can show items the server doesn't list yet. Finished items are dropped.
+enum LocalResume {
+    struct Entry: Codable, Equatable { let id: String; let seconds: Double; let date: Date }
+    static let limit = 40
+    static func key(server: String, user: String) -> String { "localResume|" + server + "|" + user }
+
+    static func entries(server: String, user: String, defaults: UserDefaults = .standard) -> [Entry] {
+        guard let d = defaults.data(forKey: key(server: server, user: user)),
+              let list = try? JSONDecoder().decode([Entry].self, from: d) else { return [] }
+        return list
+    }
+
+    /// The saved position of one item (cached; read on every card)
+    nonisolated(unsafe) private static var cache: [String: [String: Double]] = [:]
+    static func position(server: String, user: String, id: String) -> Double? {
+        let k = key(server: server, user: user)
+        if cache[k] == nil {
+            cache[k] = Dictionary(entries(server: server, user: user).map { ($0.id, $0.seconds) }, uniquingKeysWith: { a, _ in a })
+        }
+        return cache[k]?[id]
+    }
+
+    static func record(server: String, user: String, id: String, seconds: Double, now: Date = Date(),
+                       defaults: UserDefaults = .standard) {
+        cache[key(server: server, user: user)] = nil
+        var list = entries(server: server, user: user, defaults: defaults).filter { $0.id != id }
+        if seconds > 30 { list.insert(Entry(id: id, seconds: seconds, date: now), at: 0) }
+        list = Array(list.prefix(limit))
+        if let d = try? JSONEncoder().encode(list) { defaults.set(d, forKey: key(server: server, user: user)) }
     }
 }

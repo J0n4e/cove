@@ -331,7 +331,7 @@ final class PlayerModel: ObservableObject {
                         }
                     }
                     guard gen == self.startGen else { return }
-                    if !self.reportedStart, let ps = self.session {
+                    if !self.reportedStart, let ps = self.session, self.req?.cinema == nil {   // intros: no reports
                         self.reportedStart = true
                         await self.emby?.reportStart(ps, self.now)
                         self.confirmMethod(gen: gen)
@@ -678,7 +678,7 @@ final class PlayerModel: ObservableObject {
     private func checkIntro(_ t: Double) {
         guard let s = introStart, let e = introEnd, e > s + 2, t.isFinite else { return }
         let inside = t >= s && t < e - 1
-        if inside, !introDone, autoSkipIntro {
+        if IntroDecision.shouldAutoSkip(inside: inside, introDone: introDone, autoSkip: autoSkipIntro) {
             introDone = true
             seek(to: e)
             skippedIntro = true
@@ -692,7 +692,17 @@ final class PlayerModel: ObservableObject {
     }
 
     func skipIntro() { if let e = introEnd { introDone = true; inIntro = false; seek(to: e) } }
-    func watchIntro() { if let s = introStart { skippedIntro = false; seek(to: s) } }
+
+    /// "Watch intro": jump back to the intro start (0 if unknown), keep/start playing, hide the pill and
+    /// never auto-skip that intro again in this playback.
+    func watchIntro() {
+        let a = IntroDecision.watchIntro(introStart: introStart)
+        skippedIntro = a.showSkippedPill
+        introDone = a.introDone
+        inIntro = false
+        seek(to: a.seekTo)
+        if a.play, let p = player, p.rate == 0 { togglePlay() }
+    }
 
     // MARK: Scrub thumbnails (BIF)
 
@@ -766,6 +776,15 @@ final class PlayerModel: ObservableObject {
         var info: [String: Any]?
         if isTranscoding { info = await emby?.sessionInfo()?["TranscodingInfo"] as? [String: Any] }
         let method = session.map { PlayMethod.classify(url: $0.url.absoluteString, transcodingInfo: info) } ?? PlayMethod.directPlay
+        // What is playing, first (owner): the movie, or "Show · S1:E3 · Episode"
+        if let it = req?.item {
+            var t = it.Name
+            if let show = it.SeriesName {
+                let code = it.ParentIndexNumber.map { s in it.IndexNumber.map { "S\(s):E\($0)" } ?? "S\(s)" }
+                t = ([show, code ?? nil, it.Name] as [String?]).compactMap { $0 }.joined(separator: " · ")
+            } else if let y = it.ProductionYear { t += " (\(y))" }
+            out.append(("Title", t))
+        }
         out.append(("Play method", PlayMethod.describe(method, container: streamContainer,
                                                        sourceVideo: streams.first { $0.`Type` == "Video" }?.Codec,
                                                        sourceAudio: streams.first { $0.Index == audio }?.Codec,
@@ -855,7 +874,7 @@ final class PlayerModel: ObservableObject {
         guard let ps = session, reportedStart else { return }
         let t = now, e = emby
         lastReport = t
-        Task { await e?.reportProgress(ps, t, paused: on) }
+        Task { await e?.reportProgress(ps, t, paused: on, event: on ? .pause : .unpause) }
         guard on else { return }
         keepAlive = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -981,4 +1000,13 @@ final class PlayerModel: ObservableObject {
         obs = nil; caption = ""; resumeTarget = 0
         pendingSeek = 0                           // a start that was interrupted must not leak its position
     }
+}
+
+/// Pure intro-pill decisions (unit tested).
+enum IntroDecision {
+    struct WatchAction: Equatable { let seekTo: Double; let play: Bool; let introDone: Bool; let showSkippedPill: Bool }
+    static func watchIntro(introStart: Double?) -> WatchAction {
+        WatchAction(seekTo: max(0, introStart ?? 0), play: true, introDone: true, showSkippedPill: false)
+    }
+    static func shouldAutoSkip(inside: Bool, introDone: Bool, autoSkip: Bool) -> Bool { inside && !introDone && autoSkip }
 }

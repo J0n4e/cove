@@ -22,7 +22,7 @@ struct ServerDevicesTab: View {
 
     var body: some View {
         ZStack {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                 HStack {
                     ServerSearchField(placeholder: "Search devices", text: $query)
                     if let m = message { Text(m).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary).lineLimit(2) }
@@ -35,12 +35,12 @@ struct ServerDevicesTab: View {
                 if let e = model.error, model.devices.isEmpty {
                     ServerAdminNotice(icon: "exclamationmark.triangle", text: e)
                 } else if !model.loaded {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    SkeletonShimmer(rows: 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).skeletonCrossfade()
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 8) {
+                        LazyVStack(spacing: Glass3DTokens.Space.s) {
                             ForEach(model.devices.filter { AdminDevice.matches($0, query) }) { row($0) }
-                        }.padding(.bottom, 8)
+                        }.padding(.bottom, Glass3DTokens.Space.s)
                     }.scrollIndicators(.never)
                 }
             }
@@ -55,10 +55,10 @@ struct ServerDevicesTab: View {
     func row(_ d: AdminDevice) -> some View {
         let own = d.isOwn(model.myDeviceId)
         return ServerAdminCard {
-            HStack(spacing: 12) {
+            HStack(spacing: Glass3DTokens.Space.m) {
                 Image(systemName: d.icon).cvFont(18).foregroundStyle(.tint).frame(width: 28)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                    HStack(spacing: Glass3DTokens.Space.s) {
                         Text(d.displayName).cvFont(14, weight: .bold).foregroundColor(.white).lineLimit(1)
                         if own { ServerBadge(text: "This Mac", color: Theme.accent(accentName)) }
                     }
@@ -103,18 +103,19 @@ struct ServerDeviceSheet: View {
                 Text("This signs the device out. It has to sign in again to use the server.")
                     .cvFont(13).foregroundColor(Glass3DTokens.Grey.primary).fixedSize(horizontal: false, vertical: true)
             }
-            if !error.isEmpty { Text(error).cvFont(12).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true) }
+            if !error.isEmpty { Text(error).cvFont(12).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel") { done(nil) }.buttonStyle(AboutButton(accentName: accentName)).keyboardShortcut(.cancelAction)
                 switch sheet {
                 case .rename: Button("Rename") { go() }.buttonStyle(AboutButton(primary: true, accentName: accentName)).disabled(busy)
-                case .remove: Button("Remove") { go() }.buttonStyle(ServerDangerButton()).disabled(busy)
+                case .remove: Button("Remove") { go() }.buttonStyle(GlassButtonStyle(.destructive)).disabled(busy)
                 }
             }
         }
         .onAppear { if case .rename(let d) = sheet { name = d.customName ?? "" } }
+        .keepsWindowOpen(busy)
     }
 
     func go() {
@@ -155,23 +156,23 @@ struct ServerPluginsTab: View {
 
     var body: some View {
         ZStack {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                 if model.restartNeeded { restartBanner }
                 HStack {
                     if let m = message { Text(m).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary).lineLimit(2) }
                     Spacer()
                     let n = model.plugins.filter { $0.update != nil }.count
-                    if n > 0 { Text(n == 1 ? "1 update available" : "\(n) updates available").cvFont(Glass3DTokens.Text.meta).foregroundColor(.green) }
+                    if n > 0 { Text(n == 1 ? "1 update available" : "\(n) updates available").cvFont(Glass3DTokens.Text.meta).foregroundColor(Glass3DTokens.Status.success) }
                 }
                 if let e = model.error, model.plugins.isEmpty {
                     ServerAdminNotice(icon: "exclamationmark.triangle", text: e)
                 } else if !model.loaded {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    SkeletonShimmer(rows: 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).skeletonCrossfade()
                 } else if model.plugins.isEmpty {
                     ServerAdminNotice(icon: "puzzlepiece.extension", text: "No plugins installed.")
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 8) { ForEach(model.plugins) { row($0) } }.padding(.bottom, 8)
+                        LazyVStack(spacing: Glass3DTokens.Space.s) { ForEach(model.plugins) { row($0) } }.padding(.bottom, Glass3DTokens.Space.s)
                     }.scrollIndicators(.never)
                 }
             }
@@ -184,23 +185,24 @@ struct ServerPluginsTab: View {
                         Spacer()
                         Button("Cancel") { confirm = nil }.buttonStyle(AboutButton(accentName: accentName)).keyboardShortcut(.cancelAction)
                         Button("Uninstall") { confirm = nil; act(p, PluginAdminAPI.uninstall(p, kind: model.kind), "uninstall the plugin", "Uninstalled \u{201C}\(p.name)\u{201D}.") }
-                            .buttonStyle(ServerDangerButton())
+                            .buttonStyle(GlassButtonStyle(.destructive))
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { await model.load() }
+        .keepsWindowOpen(confirm != nil || busy != nil)
     }
 
     var restartBanner: some View {
         ServerAdminCard {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.clockwise.circle.fill").cvFont(16).foregroundColor(.orange)
+            HStack(spacing: Glass3DTokens.Space.m) {
+                Image(systemName: "arrow.clockwise.circle.fill").cvFont(16).foregroundColor(Glass3DTokens.Status.warning)
                 Text(restartText).cvFont(13).foregroundColor(.white)
                 Spacer()
                 Button("Restart server") { Task { await admin.restart() } }
-                    .buttonStyle(ServerDangerButton()).disabled(admin.power == .restarting)
+                    .buttonStyle(GlassButtonStyle(.destructive)).disabled(admin.power == .restarting)
             }
         }
     }
@@ -216,13 +218,13 @@ struct ServerPluginsTab: View {
 
     func row(_ p: AdminPlugin) -> some View {
         ServerAdminCard {
-            HStack(spacing: 12) {
+            HStack(spacing: Glass3DTokens.Space.m) {
                 Image(systemName: "puzzlepiece.extension").cvFont(18).foregroundStyle(.tint).frame(width: 28)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                    HStack(spacing: Glass3DTokens.Space.s) {
                         Text(p.name).cvFont(14, weight: .bold).foregroundColor(.white).lineLimit(1)
                         if let s = p.statusTitle {
-                            ServerBadge(text: s, color: p.status?.lowercased() == "active" ? .green : (p.needsRestart ? .orange : .gray))
+                            ServerBadge(text: s, color: p.status?.lowercased() == "active" ? Glass3DTokens.Status.success : (p.needsRestart ? Glass3DTokens.Status.warning : .gray))
                         }
                     }
                     Text(p.version.isEmpty ? "" : "Version \(p.version)").cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)

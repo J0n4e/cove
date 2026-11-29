@@ -112,7 +112,7 @@ enum ProfilePictureWindow {
         }
         guard let w = window else { return }
         if !w.isVisible {
-            let host = NSHostingView(rootView: ProfilePictureView(close: { window?.close() }).environmentObject(emby))
+            let host = NSHostingView(rootView: ProfilePictureView(close: { window?.close() }).environmentObject(emby).focusEffectDisabled())
             host.sizingOptions = []
             CoveWindowLook.applyGlass(w, content: host, size: size)
             w.center()
@@ -128,7 +128,7 @@ enum ProfilePictureWindow {
             let err = await ProfilePictureService.send(ProfileImageAPI.remove(userId: t.userId, jellyfin: t.jellyfin, version: t.version),
                                                        server: t.url, name: t.name, token: t.token, emby: emby)
             if let err {
-                let a = NSAlert(); a.messageText = "Couldn't remove the picture"; a.informativeText = err; a.runModal()
+                GlassMessage.show("Couldn't remove the picture", err)
             } else { await ProfileModel.shared.pictureChanged(emby) }
         }
     }
@@ -155,14 +155,14 @@ struct ProfilePictureView: View {
     }
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text("Change Picture").cvFont(18, weight: .bold).padding(.top, 34)
+        VStack(spacing: Glass3DTokens.Space.l) {
+            Text("Change Picture").cvFont(18, weight: .bold).padding(.top, Glass3DTokens.Space.page)
             cropArea
             if image != nil {
-                HStack(spacing: 8) {
-                    Image(systemName: "minus.magnifyingglass").cvFont(11).foregroundColor(.secondary)
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Image(systemName: "minus.magnifyingglass").cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
                     Slider(value: $zoom, in: ProfileCrop.zoomRange).frame(width: 200)
-                    Image(systemName: "plus.magnifyingglass").cvFont(11).foregroundColor(.secondary)
+                    Image(systemName: "plus.magnifyingglass").cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
                 }
                 .onChange(of: zoom) { offset = ProfileCrop.clamp(offset, image: imageSize, viewport: viewport, zoom: zoom) }
             }
@@ -170,19 +170,20 @@ struct ProfilePictureView: View {
             if !otherTargets.isEmpty {
                 Toggle(isOn: $allServers) { Text("Use for all my servers").cvFont(12) }.toggleStyle(.checkbox)
             }
-            if !error.isEmpty { Text(error).cvFont(11).foregroundColor(.orange).multilineTextAlignment(.center) }
-            ForEach(results, id: \.self) { Text($0).cvFont(11).foregroundColor(.secondary) }
+            if !error.isEmpty { Text(error).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).multilineTextAlignment(.center) }
+            ForEach(results, id: \.self) { Text($0).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary) }
             Spacer(minLength: 0)
             HStack {
                 if busy { Spinner().controlSize(.small) }
                 Spacer()
-                Button("Save") { save() }.buttonStyle(AboutButton(primary: true, accentName: accentName))
+                Button("Save") { save() }.buttonStyle(AboutButton(primary: true, accentName: accentName)).keyboardShortcut(.defaultAction)
                     .disabled(image == nil || busy).opacity(image == nil || busy ? 0.5 : 1)
             }
         }
-        .padding(.horizontal, 28).padding(.bottom, 22)
+        .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl)
         .frame(width: ProfilePictureWindow.size.width, height: ProfilePictureWindow.size.height)
         .foregroundColor(.white)
+        .keepsWindowOpen(busy || image != nil)
     }
 
     /// Drop zone before a picture is chosen; then the picture, draggable (on the picture only), under a round mask.
@@ -210,15 +211,15 @@ struct ProfilePictureView: View {
                                                        image: imageSize, viewport: viewport, zoom: zoom)
                         }
                         .onEnded { _ in dragStart = nil })
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous))
             } else {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous)
                     .strokeBorder(Color.white.opacity(dropHover ? 0.8 : 0.3), style: StrokeStyle(lineWidth: 1.5, dash: [6]))
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(dropHover ? 0.35 : 0.2)))
+                    .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous).fill(Color.black.opacity(dropHover ? 0.35 : 0.2)))
                     .frame(width: viewport, height: viewport)
-                    .overlay(VStack(spacing: 8) {
+                    .overlay(VStack(spacing: Glass3DTokens.Space.s) {
                         Image(systemName: "photo.on.rectangle").cvFont(30, weight: .light)
-                        Text("Drop a picture here").cvFont(12).foregroundColor(.secondary)
+                        Text("Drop a picture here").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
                     })
             }
         }

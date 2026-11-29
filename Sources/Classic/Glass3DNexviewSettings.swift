@@ -15,7 +15,7 @@ struct NexviewSettingsSection: View {
                     .onSubmit { conn.saveAddress(addressDraft) }
             }
             PrefRow(label: "API token") {
-                HStack(spacing: 8) {
+                HStack(spacing: Glass3DTokens.Space.s) {
                     SecureField(conn.hasKey ? "Saved \u{2014} paste a new one to replace it" : "nxv_\u{2026}", text: $keyDraft)
                         .textFieldStyle(.roundedBorder).frame(width: 260)
                     Button("Save") {
@@ -25,11 +25,11 @@ struct NexviewSettingsSection: View {
                 }
             }
             PrefRow(label: "Status") {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                     Text(conn.status ?? (conn.configured ? "Connected" : "Not connected"))
                         .foregroundColor(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
                     if conn.configured {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Glass3DTokens.Space.s) {
                             Button(testing ? "Testing\u{2026}" : "Test") {
                                 conn.saveAddress(addressDraft)
                                 testing = true; Task { await conn.test(); testing = false }
@@ -41,5 +41,6 @@ struct NexviewSettingsSection: View {
             }
             PrefNote("Admins: Activity \u{2192} Cleanup shows who requested each title in Nexview, and can filter for requests the requester never watched. Make a token in Nexview under Profile \u{2192} Account \u{2192} Security \u{2192} API tokens (\u{201C}may only read\u{201D} is enough); the account must be a Nexview admin or approver. The token is kept sealed on this Mac.")
         }
+        .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
     }
 }

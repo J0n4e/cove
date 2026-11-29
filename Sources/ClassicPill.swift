@@ -46,8 +46,9 @@ struct ClassicGlassPillStyle: ViewModifier {
     @AppStorage("accent") private var accentName = "red"
     @State private var hover = false
     func body(content: Content) -> some View {
-        styled(content)
-            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+        styled(content).contentShape(Capsule())   // the whole pill clicks
+            .pillHoverEffect(hover: hover, in: Capsule())   // Settings → Appearance → Pill hover (press: the button style)
+            .onHover { h in withAnimation(Glass3DTokens.Motion.fast) { hover = h } }
     }
     /// Under the mouse: Settings → General → Hover effect (fogged mirror or soft accent glow).
     var hoverTint: some View { ClassicHoverEffect(shown: hover).opacity(hover ? 1 : 0) }
@@ -71,7 +72,9 @@ struct ClassicGlassPillStyle: ViewModifier {
             content.labelStyle(.iconOnly).cvFont(size * 0.36, weight: .medium)
                 .frame(width: size, height: size)
         } else if let size {
-            content.cvFont(size * 0.36, weight: .medium)
+            // One line, as wide as its text (owner: "59:15" wrapped to two lines when the row was tight)
+            content.cvFont(size * 0.36, weight: .medium).monospacedDigit()
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, size * 0.38)
                 .frame(minWidth: size, minHeight: size, maxHeight: size)
         } else { content }
@@ -91,10 +94,12 @@ struct ClassicClearGlass<S: Shape>: ViewModifier {
             content.background(ClassicGlassBacking(shape: shape))
                 .background { if frost { ClassicGlassFrost(shape: shape) } }
                 .glassEffect(interactive ? .clear.interactive() : .clear, in: shape)
+                .contentShape(shape)   // the whole glass shape clicks
         }
         else {
             content.background(shape.fill(Color.white.opacity(0.1)))
                 .background { if frost { ClassicGlassFrost(shape: shape) } }
+                .contentShape(shape)
         }
     }
 }
@@ -137,7 +142,7 @@ struct ClassicGlassCard: ViewModifier {
             }
             // accent glow behind a hovered card; drawn only then (a shadow on every card made scrolling drag)
             .background { if hover { HoverGlow(shape: shape, accent: accent) } }
-            .scrollHover($hover, animation: .easeOut(duration: 0.2))
+            .scrollHover($hover, animation: Glass3DTokens.Motion.standard)
     }
 
     func finish(_ shape: RoundedRectangle) -> some View {
@@ -199,9 +204,11 @@ struct ClassicLightCard: ViewModifier {
     /// The card's size when it isn't fixed (episode tiles follow the window width), measured once per change
     @State private var measured: CGSize?
     @Environment(\.displayScale) private var scale
+    /// The pointer is on one of the card's own controls (centre Play, Resume ring): the card stays unlit
+    @Environment(\.thumbnailInnerHovered) private var innerHovered
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
-        let hover = self.hover || ownHover
+        let hover = ThumbnailHover.cardLit(hover: self.hover || ownHover, innerControl: innerHovered)
         let lit = hover ? 1.0 : 0.7
         return content
             .modifier(MeasureSize(enabled: size == nil, size: $measured))
@@ -219,7 +226,7 @@ struct ClassicLightCard: ViewModifier {
                 .allowsHitTesting(false)
             }
             .background { if hover && glow { HoverGlow(shape: shape, accent: accent).allowsHitTesting(false) } }
-            .scrollHover($ownHover, animation: .easeOut(duration: 0.2), enabled: tracksHover)
+            .scrollHover($ownHover, animation: Glass3DTokens.Motion.standard, enabled: tracksHover)
     }
 
     func edge(_ shape: RoundedRectangle, lit: Double) -> some View {
@@ -257,11 +264,23 @@ private struct MeasureSize: ViewModifier {
 struct ClassicHoverEffect: View {
     /// Whether the pointer is on it (callers fade it with opacity; the Liquid lens also scales in)
     var shown = true
-    @AppStorage("classicHover") private var style = "fog"   // "fog", "glow" or "glass" (Liquid lens)
+    /// Spotlight: the pointer inside the pill (nil: centred)
+    var location: CGPoint? = nil
+    @AppStorage("classicHover") private var style = "fog"   // HoverStyle.options keys; unknown → "fog"
     @AppStorage("accent") private var accentName = "red"
     var body: some View {
         let style = HoverStyle.normalized(style)
-        if style == "glass" {
+        if style == "slide" {
+            SlidingLight()   // outside the top bar (or before the bar's shared light): a plain fade
+        } else if style == "spot" {
+            HoverSpotlight(location: location)
+        } else if style == "underline" {
+            HoverUnderline(shown: shown)
+        } else if style == "frost" {
+            HoverFrostedRise(shown: shown)
+        } else if style == "pulse" {
+            HoverColourPulse(shown: shown)
+        } else if style == "glass" {
             Glass3DLiquidLens(shown: shown)   // Liquid lens (replaces the old flat "Glass pill")
         } else if style == "glow" {
             SoftAccentGlow(shape: Capsule())

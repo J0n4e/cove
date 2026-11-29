@@ -60,6 +60,8 @@ struct ServerAdminRoot: View {
     @AppStorage("bg") private var bgName = "black"
     @AppStorage("accent") private var accentName = "red"
     @ObservedObject private var nav = ServerAdminNav.shared
+    @EnvironmentObject var emby: Emby
+    @ObservedObject private var trash = DeletedItems.shared
 
     init(model: ServerAdmin, title: String) {
         _model = StateObject(wrappedValue: model)
@@ -68,7 +70,7 @@ struct ServerAdminRoot: View {
 
     var body: some View {
         ZStack {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).cvFont(Glass3DTokens.Text.section, weight: .bold).foregroundColor(.white).lineLimit(1)
@@ -76,7 +78,8 @@ struct ServerAdminRoot: View {
                     }
                     Spacer()
                     if !model.forbidden {
-                        Glass3DSegmentTabs(titles: ServerAdmin.Tab.allCases.map(\.title), selection: $nav.tab)
+                        Glass3DSegmentTabs(titles: ServerAdmin.Tab.allCases.map(\.title), selection: $nav.tab,
+                                           badges: ServerTrashTab.badge(emby: emby).map { [ServerAdmin.Tab.trash.rawValue: $0] } ?? [:])
                     }
                 }
                 if model.forbidden {
@@ -90,51 +93,33 @@ struct ServerAdminRoot: View {
                     case .devices: ServerDevicesTabHost(admin: model)
                     case .plugins: ServerPluginsTab(admin: model)
                     case .logs: ServerLogsTab(admin: model)
+                    case .trash: ServerTrashTab()
                     }
                 }
             }
-            .padding(.horizontal, 28).padding(.top, 34).padding(.bottom, 20)
+            .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.top, Glass3DTokens.Space.page).padding(.bottom, Glass3DTokens.Space.xl)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let m = model.message { ServerAdminToast(text: m) { model.message = nil } }
         }
+        .animation(Glass3DTokens.Toast.animation, value: model.message)
         .task { await model.checkAdmin() }
         .environment(\.appBG, Theme.bg(bgName))
         .tint(Theme.accent(accentName))
         .frame(width: ServerAdminWindow.size.width, height: ServerAdminWindow.size.height)
         .dropdownLayer()
         .preferredColorScheme(.dark).focusEffectDisabled()
+        .keepsWindowOpen(model.power == .restarting || model.power == .shuttingDown)
     }
 }
 
 // MARK: - Building blocks
 
-/// A glass card on the window's glass (the Settings card look).
+/// A glass card on the window's glass (the Settings card look): the shared GlassCard.
 struct ServerAdminCard<C: View>: View {
     var title: String? = nil
     @ViewBuilder var content: C
     var body: some View {
-        let r = Glass3DTokens.Radius.panel
-        VStack(alignment: .leading, spacing: 8) {
-            if let title {
-                Text(title.uppercased()).cvFont(11, weight: .semibold).kerning(0.6).foregroundColor(Glass3DTokens.Grey.secondary)
-            }
-            content
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Color.white.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).stroke(Color.white.opacity(0.15), lineWidth: 0.5))
-    }
-}
-
-/// The red pill for restart / shut down.
-struct ServerDangerButton: ButtonStyle {
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label.cvFont(13, weight: .semibold).lineLimit(1).fixedSize()
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .foregroundColor(.white)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.red.opacity(c.isPressed ? 0.6 : 0.8)))
-            .contentShape(Rectangle())
+        GlassCard(title: title, padding: Glass3DTokens.Space.l, spacing: Glass3DTokens.Space.s, radius: Glass3DTokens.Radius.panel) { content }
     }
 }
 
@@ -142,7 +127,7 @@ struct ServerAdminNotice: View {
     let icon: String
     let text: String
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Glass3DTokens.Space.m) {
             Image(systemName: icon).cvFont(28).foregroundColor(Glass3DTokens.Grey.secondary)
             Text(text).cvFont(14).foregroundColor(Glass3DTokens.Grey.primary).multilineTextAlignment(.center)
         }
@@ -156,12 +141,11 @@ struct ServerAdminToast: View {
     var body: some View {
         VStack {
             Spacer()
-            Text(text).cvFont(13, weight: .semibold).foregroundColor(.white)
-                .padding(.horizontal, 16).padding(.vertical, 9)
-                .modifier(PanelSurface(classic: true))
-                .padding(.bottom, 22)
+            Text(text).cvFont(13, weight: .semibold)
+                .toastStyle(height: nil)   // the shared toast look
+                .padding(.bottom, Glass3DTokens.Space.xl)
         }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .transition(.toast())
         .task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             dismiss()
@@ -173,7 +157,7 @@ struct ServerMetaLine: View {
     let label: String
     let value: String
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Glass3DTokens.Space.s) {
             Text(label).cvFont(12).foregroundColor(Glass3DTokens.Grey.tertiary).frame(width: 110, alignment: .leading)
             Text(value).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
@@ -192,6 +176,6 @@ struct ServerProgressBar: View {
             }
         }
         .frame(height: 4)
-        .animation(.easeOut(duration: 0.4), value: percent)
+        .animation(Glass3DTokens.Motion.slow, value: percent)
     }
 }

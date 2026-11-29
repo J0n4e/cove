@@ -13,6 +13,8 @@ struct ClassicLibraryView: View {
     @StateObject private var model: LibraryModel
     /// Bumped by the root when the library already shown is clicked again: reload it from the server.
     var refresh = 0
+    /// The page-title icon follows Settings → Appearance → Toolbar style
+    @AppStorage(ToolbarStyle.key) private var toolbarStyle = ToolbarStyle.defaultValue.rawValue
 
     init(lib: LibPref, refresh: Int = 0) {
         self.lib = lib
@@ -27,7 +29,7 @@ struct ClassicLibraryView: View {
                 // While there are none yet (loading, an error, an empty library) the page below shows why.
                 GeometryReader { g in
                     PosterGrid(emby: emby, items: model.visibleItems,
-                               header: AnyView(header.padding(.leading, 40).padding(.trailing, 92).padding(.top, 24)),
+                               header: AnyView(header.padding(.leading, Glass3DTokens.Space.pageWide).padding(.trailing, 92).padding(.top, 24)),
                                footer: model.loading ? AnyView(Spinner())
                                    : model.loadFailed ? AnyView(LoadMoreFailedView { model.retry() }) : nil,
                                topInset: g.safeAreaInsets.top, willShow: { i in
@@ -38,10 +40,10 @@ struct ClassicLibraryView: View {
                 }
             } else {
                 ScrollView {
-                    VStack(spacing: 18) {
+                    VStack(spacing: Glass3DTokens.Space.xl) {
                         header
                         if model.tab == 2 { genreGrid } else { grid }
-                    }.padding(.leading, 40).padding(.trailing, 92).padding(.vertical, 24)   // room for the A–Z bar
+                    }.padding(.leading, Glass3DTokens.Space.pageWide).padding(.trailing, 92).padding(.vertical, 24)   // room for the A–Z bar
                 }
                 .classicScrollBars()   // thin overlay bars, only while scrolling
             }
@@ -81,20 +83,20 @@ struct ClassicLibraryView: View {
                 })
             }
         }
-        .animation(.easeOut(duration: 0.12), value: alphaHover)
-        .padding(.vertical, 6).padding(.horizontal, 3)
+        .animation(Glass3DTokens.Motion.fast, value: alphaHover)
+        .padding(.vertical, Glass3DTokens.Space.s).padding(.horizontal, Glass3DTokens.Space.xs)
         .background(Capsule().fill(Color.black.opacity(0.3)))
         .background(ClassicGlassBacking(shape: Capsule()))
-        .padding(.trailing, 34)
+        .padding(.trailing, Glass3DTokens.Space.page)
     }
 
     var header: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Glass3DTokens.Space.l) {
             ZStack {
                 // Title on the grid's leading edge, the count as small grey text under it
                 HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ClassicPageTitle(text: lib.title, icon: ClassicPageTitle.icon(lib.kind))
+                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                        ClassicPageTitle(text: lib.title, icon: ClassicPageTitle.icon(lib.kind, name: lib.name, style: ToolbarStyle(raw: toolbarStyle)))
                         Text(Glass3DTokens.itemCount(model.visibleCount))
                             .cvFont(Glass3DTokens.Text.meta, weight: .medium).foregroundColor(Glass3DTokens.Grey.secondary)
                     }
@@ -115,7 +117,7 @@ struct ClassicLibraryView: View {
     }
 
     var controls: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Glass3DTokens.Space.m) {
             Button { Task { await model.playFirst() } } label: {
                 glossyLabel("Play", "play.fill").classicGlassPill(size: 44, iconOnly: false)
             }.buttonStyle(HoverButton())
@@ -165,9 +167,9 @@ struct ClassicLibraryView: View {
     }
 
     var grid: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: Glass3DTokens.Space.xl) {
             if model.layout == "list" {
-                LazyVStack(spacing: 6) {
+                LazyVStack(spacing: Glass3DTokens.Space.s) {
                     ForEach(model.visibleItems) { it in
                         Glass3DListRow(item: it).onAppear {   // v1.18.6: the poster badges, no hover buttons
                             model.listRowAppeared(it.id)
@@ -175,12 +177,16 @@ struct ClassicLibraryView: View {
                     }
                 }
             }   // grid: PosterGrid, see body
-            if model.loading { Spinner() }
+            if model.loading {
+                // Page loading: poster-shaped blocks for the grid, row blocks for the list
+                SkeletonShimmer(layout: model.layout == "list" ? .rows : .posters, rows: model.layout == "list" ? 3 : 12).skeletonCrossfade()
+                    .padding(.vertical, Glass3DTokens.Space.xl)
+            }
             else if model.loadFailed {
                 if model.items.isEmpty { ErrorStateView(message: emby.lastFailure ?? "Couldn't load this library.") { model.reload() } }
                 else { LoadMoreFailedView { model.retry() } }
             }
-            else if model.visibleItems.isEmpty { Text("Nothing here.").foregroundColor(.secondary).padding(40) }
+            else if model.visibleItems.isEmpty { EmptyState(symbol: "tray", title: "Nothing here.").padding(.vertical, Glass3DTokens.Space.m) }
         }
     }
 
@@ -198,18 +204,18 @@ struct ClassicLibraryView: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(.plainHand).helpLabel(m.0 == "grid" ? "Grid view" : "List view")
             }
-        }.padding(4).frame(height: 44).classicClearGlass()
+        }.padding(Glass3DTokens.Space.xs).frame(height: 44).classicClearGlass()
     }
 
     var genreGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: Glass3DTokens.Space.m)], spacing: Glass3DTokens.Space.m) {
             ForEach(model.genres, id: \.self) { g in
                 Button { model.genre = g; model.tab = 0 } label: {
                     // Glass tiles, as the buttons
                     Text(g).cvFont(13, weight: .bold).foregroundColor(.white).frame(maxWidth: .infinity, minHeight: 70)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.3)))
-                        .background(ClassicGlassBacking(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
-                        .contentShape(RoundedRectangle(cornerRadius: 14))
+                        .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous).fill(Color.black.opacity(0.3)))
+                        .background(ClassicGlassBacking(shape: RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous)))
+                        .contentShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel))
                 }.buttonStyle(HoverButton())
             }
         }
@@ -251,7 +257,7 @@ struct ClassicAlphaLetter: View {
                 Text(l).cvFont(19, weight: .heavy).foregroundColor(.black.opacity(0.85))
                     .frame(width: 34, height: 36)
                     .offset(x: 7, y: -15)   // the turn moves the drop's round part up-left; the letter follows
-                    .padding(.trailing, 8)   // the point
+                    .padding(.trailing, Glass3DTokens.Space.s)   // the point
                     // The drop lies like a backslash: round part up-left, the point down-right at the letter
                     .background(TeardropGlass().rotationEffect(.degrees(45), anchor: .trailing))
                     .fixedSize()

@@ -20,9 +20,9 @@ struct ClassicLoginView: View {
     var body: some View {
         ZStack {
             bg.ignoresSafeArea()   // Settings → General → Background, as every other page
-            VStack(spacing: 14) {
+            VStack(spacing: Glass3DTokens.Space.l) {
                 if showForm { form } else { serverList }
-                if !error.isEmpty { Text(error).foregroundColor(.orange).cvFont(10, weight: .regular).multilineTextAlignment(.center) }
+                if !error.isEmpty { Text(error).foregroundColor(Glass3DTokens.Status.warning).cvFont(10, weight: .regular).multilineTextAlignment(.center) }
             }
             .frame(width: showForm ? 340 : 520).padding(36)
             .modifier(PanelSurface(classic: true))   // dark glass, as the player panels
@@ -31,15 +31,15 @@ struct ClassicLoginView: View {
     }
 
     var serverList: some View {
-        VStack(spacing: 14) {
-            Text("Select Server").cvFont(22, weight: .bold).padding(.bottom, 6)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 16) {
+        VStack(spacing: Glass3DTokens.Space.l) {
+            Text("Select Server").cvFont(22, weight: .bold).padding(.bottom, Glass3DTokens.Space.s)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.l)], spacing: Glass3DTokens.Space.l) {
                 ForEach(emby.servers) { s in serverCard(s) }
                 Button { startAdd() } label: {
-                    VStack(spacing: 10) {
+                    VStack(spacing: Glass3DTokens.Space.m) {
                         Image(systemName: "plus").cvFont(34, weight: .light)
                             .frame(width: 150, height: 100)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.3), style: StrokeStyle(lineWidth: 1.5, dash: [6])))
                         Text("Add Server").cvFont(13, weight: .bold)
                         Text(" ").cvFont(10, weight: .regular)
@@ -51,33 +51,12 @@ struct ClassicLoginView: View {
     }
 
     func serverCard(_ s: SavedServer) -> some View {
-        Button { open(s) } label: {
-            VStack(spacing: 10) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "server.rack").cvFont(38)
-                        .frame(width: 150, height: 100)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.3)))
-                        .background(ClassicGlassBacking(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
-                    if s.token != nil {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint).padding(6)
-                            .helpLabel("Signed in")
-                    }
-                }
-                HStack(spacing: 5) { ConnectionBadge(address: s.url).cvFont(10, weight: .regular); Text(s.name).cvFont(13, weight: .bold).lineLimit(1) }
-                Text((s.user.isEmpty ? s.url : "\(s.user) · \(s.url)") + " · " + emby.kindLabel(s))
-                    .cvFont(10, weight: .regular).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
-            }
-            .frame(width: 150).contentShape(Rectangle())
-        }
-        .buttonStyle(HoverButton()).disabled(busy)
-        .contextMenu {
-            Button("Edit / Sign In Again") { edit(s) }
-            Button("Remove Server", role: .destructive) { emby.removeServer(s) }
-        }
+        LoginServerCard(s: s, busy: busy, kind: emby.kindLabel(s),
+                        open: { open(s) }, edit: { edit(s) }, remove: { emby.removeServer(s) })
     }
 
     var form: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: Glass3DTokens.Space.l) {
             HStack {
                 if !emby.servers.isEmpty {
                     Button { adding = false; error = "" } label: { Label("Back", systemImage: "chevron.left").classicGlassPill(size: 34) }
@@ -87,7 +66,7 @@ struct ClassicLoginView: View {
                 Text(emby.servers.isEmpty ? "Sign In" : "Add Server").cvFont(22, weight: .bold)
                 Spacer()
                 if !emby.servers.isEmpty { Color.clear.frame(width: 34, height: 34) }
-            }.padding(.bottom, 6)
+            }.padding(.bottom, Glass3DTokens.Space.s)
             TextField("Name (optional, e.g. Home Jellyfin)", text: $serverLabel).focused($focus, equals: .name)
                 .onSubmit { focus = .server }.modifier(GlassField())
             TextField("Server (e.g. 192.168.1.10:8096)", text: $server).focused($focus, equals: .server)
@@ -130,7 +109,7 @@ struct ClassicLoginView: View {
         Task {
             // https when the server has it; warn before a password goes out unencrypted over the internet
             let address = await Emby.resolveAddress(server)
-            if ConnectionSecurity.kind(address) == .remotePlain, !ConnectionSecurity.confirmPlainHTTP(address) { busy = false; return }
+            if ConnectionSecurity.kind(address) == .remotePlain, !(await ConnectionSecurity.confirmPlainHTTP(address)) { busy = false; return }
             do { try await emby.login(server: address, user: user, pw: pw, name: serverLabel); pw = ""; adding = false }
             catch { self.error = (error as? LoginError)?.errorDescription ?? Emby.describe(error) }
             busy = false
@@ -142,8 +121,71 @@ struct ClassicLoginView: View {
 struct GlassField: ViewModifier {
     func body(content: Content) -> some View {
         content.textFieldStyle(.plain).cvFont(13).foregroundColor(.white)
-            .padding(.horizontal, 16).frame(height: 38)
+            .padding(.horizontal, Glass3DTokens.Space.l).frame(height: 38)
             .background(Capsule().fill(Color.black.opacity(0.35)))
             .background(ClassicGlassBacking(shape: Capsule()))
+            .focusGlowField(in: Capsule())   // accent ring while typing in it
+    }
+}
+
+
+/// One saved server on the sign-in screen. The hover look follows the card's own rounded square (owner: the round
+/// pill hover looked off on a square card), and a ✕ on hover removes the server after a confirmation (owner: make
+/// removing a server easy; right-click → Remove Server still works).
+struct LoginServerCard: View {
+    let s: SavedServer
+    let busy: Bool
+    let kind: String
+    let open: () -> Void
+    let edit: () -> Void
+    let remove: () -> Void
+    @State private var hover = false
+    @State private var confirm = false
+    private var tileShape: RoundedRectangle { RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous) }
+
+    var body: some View {
+        Button(action: open) {
+            VStack(spacing: Glass3DTokens.Space.m) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "server.rack").cvFont(38)
+                        .frame(width: 150, height: 100)
+                        .background(tileShape.fill(Color.black.opacity(0.3)))
+                        .background(ClassicGlassBacking(shape: tileShape))
+                        .modifier(PillHoverEffect(hover: hover, pressed: false, shape: tileShape))
+                    if s.token != nil {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint).padding(Glass3DTokens.Space.s)
+                            .helpLabel("Signed in")
+                    }
+                }
+                HStack(spacing: Glass3DTokens.Space.xs) { ConnectionBadge(address: s.url).cvFont(10, weight: .regular); Text(s.name).cvFont(13, weight: .bold).lineLimit(1) }
+                Text((s.user.isEmpty ? s.url : "\(s.user) · \(s.url)") + " · " + kind)
+                    .cvFont(10, weight: .regular).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            .frame(width: 150).contentShape(Rectangle())
+        }
+        .buttonStyle(.plainHand).disabled(busy)
+        .overlay(alignment: .topLeading) {
+            if hover && !busy {
+                Button { confirm = true } label: {
+                    Image(systemName: "xmark.circle.fill").cvFont(20)
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, Color.black.opacity(0.6))
+                        .padding(Glass3DTokens.Space.xs)
+                }
+                .buttonStyle(.plainHand).helpLabel("Remove server")
+                .transition(.opacity)
+            }
+        }
+        .onHover { hover = $0 }
+        .animation(Glass3DTokens.Motion.fast, value: hover)
+        .contextMenu {
+            Button("Edit / Sign In Again", action: edit)
+            Button("Remove Server", role: .destructive) { confirm = true }
+        }
+        .confirmationDialog("Remove \(s.name)?", isPresented: $confirm) {
+            Button("Remove Server", role: .destructive, action: remove)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Cove forgets this server and its sign-in. Nothing on the server is changed.")
+        }
     }
 }

@@ -49,15 +49,16 @@ struct DeleteConfirmView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
             if let plan { content(plan) } else {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Checking nexcrate and the server\u{2026}").cvFont(13).foregroundColor(.white.opacity(0.8)) }
+                HStack(spacing: Glass3DTokens.Space.s) { ProgressView().controlSize(.small); Text("Checking nexcrate and the server\u{2026}").cvFont(13).foregroundColor(.white.opacity(0.8)) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 20)
+        .padding(.horizontal, 24).padding(.top, Glass3DTokens.Space.s).padding(.bottom, Glass3DTokens.Space.xxl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { if plan == nil { plan = await DeleteEverywhereService.prepare(item, emby: emby) } }
+        .keepsWindowOpen(busy)
     }
 
     /// "The movie “X”" → "X" (the small line above already says what it is)
@@ -76,19 +77,19 @@ struct DeleteConfirmView: View {
 
     @ViewBuilder func content(_ p: DeleteEverywhereService.Plan) -> some View {
         // Poster + title block (one title, no repeated subtitle)
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: Glass3DTokens.Space.l) {
             ItemAdminThumb(url: URL(string: emby.server + "/Items/\(ItemAdminAPI.p(item.posterId))/Images/Primary?maxWidth=240&quality=85"),
                            placeholder: "film").frame(width: 80, height: 120)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 8) {
+                .clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field))
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                 Text("Delete \(kindWord)?").cvFont(12, weight: .semibold).foregroundColor(.white.opacity(0.6))
                 Text(DeleteConfirmView.shortTitle(p.text.scopeLine)).cvFont(18, weight: .bold).foregroundColor(.white)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 if let error {
                     // the error takes the size/badge line, so the compact window never needs to grow
-                    Text(error).cvFont(12, weight: .semibold).foregroundColor(.orange).lineLimit(2).tip(error)
+                    Text(error).cvFont(12, weight: .semibold).foregroundColor(Glass3DTokens.Status.warning).lineLimit(2).tip(error)
                 } else {
-                HStack(spacing: 8) {
+                HStack(spacing: Glass3DTokens.Space.s) {
                         if let s = p.sizeBytes, s > 0 {
                             Text(ByteCountFormatter.string(fromByteCount: s, countStyle: .file)).cvFont(12, weight: .medium) { $0.monospacedDigit() }
                                 .foregroundColor(.white.opacity(0.75))
@@ -96,34 +97,33 @@ struct DeleteConfirmView: View {
                         DeleteStatusBadge(inNexcrate: p.inNexcrate, configured: p.configured)
                     }
                 }
-                buttons(p).padding(.top, 4)
+                buttons(p).padding(.top, Glass3DTokens.Space.xs)
             }
             Spacer(minLength: 0)
         }
         // What happens: icon rows, main line + quieter detail
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
             ForEach(p.text.bullets, id: \.self) { DeleteEffectRow(text: $0) }
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(padding: Glass3DTokens.Space.l, radius: Glass3DTokens.Radius.card)   // the shared GlassCard (as Item admin)
         if let w = p.text.warning {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: Glass3DTokens.Space.m) {
                 Image(systemName: "exclamationmark.triangle.fill").cvFont(15).foregroundColor(.white)
                 Text(w.replacingOccurrences(of: "\u{26A0} ", with: "")).cvFont(13, weight: .semibold).foregroundColor(.white)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.red.opacity(0.32)))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.85), lineWidth: 1))
+            .padding(Glass3DTokens.Space.m).frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card).fill(Glass3DTokens.Status.danger.opacity(0.32)))
+            .overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card).stroke(Glass3DTokens.Status.danger.opacity(0.85), lineWidth: 1))
         }
-        if let m = p.lookupProblem { Text(m).cvFont(12).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true) }
+        if let m = p.lookupProblem { Text(m).cvFont(12).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true) }
         if let h = p.text.hint { Text(h).cvFont(12).foregroundColor(.white.opacity(0.65)).fixedSize(horizontal: false, vertical: true) }
     }
 
     /// Cancel + Delete right under the title (owner: buttons above the info, smaller window)
     @ViewBuilder func buttons(_ p: DeleteEverywhereService.Plan) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Glass3DTokens.Space.m) {
             Button("Cancel") { close() }.buttonStyle(AboutButton(accentName: accentName)).keyboardShortcut(.cancelAction)
             Button {
                 busy = true; error = nil
@@ -133,15 +133,32 @@ struct DeleteConfirmView: View {
                     if let m { error = m } else { close() }
                 }
             } label: {
-                HStack(spacing: 6) { if busy { ProgressView().controlSize(.mini) }; Text(p.text.button) }
+                HStack(spacing: Glass3DTokens.Space.s) { if busy { ProgressView().controlSize(.mini) }; Text(p.text.button) }
             }
-            .buttonStyle(ServerDangerButton()).disabled(busy)
+            .buttonStyle(GlassButtonStyle(.destructive)).disabled(busy)
         }
         .focusEffectDisabled()   // no blue focus ring on Cancel (owner); Esc still cancels
     }
 }
 
 // MARK: - Toast with Undo (15 s)
+
+/// Where the Undo toast shows: in the search box's place (top bar layout, which has the floating search box) with
+/// the search box's glass and slide; otherwise (sidebar layout, no search slot on screen) as before, a floating
+/// pill at the bottom of the window.
+enum UndoToastPlacement: Equatable {
+    case searchSlot, floating
+    static func decide(searchSlotOnScreen: Bool) -> UndoToastPlacement { searchSlotOnScreen ? .searchSlot : .floating }
+}
+
+/// The Undo toast shown in the search box's place (see SearchDock). `hosts` counts the search slots on screen.
+@MainActor
+final class DeleteUndoSlot: ObservableObject {
+    static let shared = DeleteUndoSlot()
+    struct Entry: Identifiable { let id = UUID(); let recs: [DeletionRecord]; let title: String }
+    @Published var current: Entry?
+    var hosts = 0
+}
 
 @MainActor
 enum DeleteUndoToast {
@@ -152,7 +169,17 @@ enum DeleteUndoToast {
 
     /// One toast for several deletes (Activity → Cleanup): Undo restores every record.
     static func show(_ recs: [DeletionRecord], title: String, emby: Emby) {
-        panel?.close()
+        dismiss()
+        if UndoToastPlacement.decide(searchSlotOnScreen: DeleteUndoSlot.shared.hosts > 0) == .searchSlot {
+            DeleteUndoSlot.shared.current = .init(recs: recs, title: title)
+        } else {
+            showPanel(recs, title: title, emby: emby)
+        }
+        hide?.cancel()
+        hide = Task { try? await Task.sleep(for: .seconds(15)); if !Task.isCancelled { dismiss() } }
+    }
+
+    private static func showPanel(_ recs: [DeletionRecord], title: String, emby: Emby) {
         let size = NSSize(width: 380, height: 54)
         let host = NSHostingView(rootView: DeleteUndoToastView(recs: recs, title: title, dismiss: { dismiss() }).environmentObject(emby)
             .preferredColorScheme(.dark).frame(width: size.width, height: size.height))
@@ -167,23 +194,33 @@ enum DeleteUndoToast {
         } else { p.center() }
         p.orderFront(nil)
         panel = p
-        hide?.cancel()
-        hide = Task { try? await Task.sleep(for: .seconds(15)); if !Task.isCancelled { dismiss() } }
     }
 
-    static func dismiss() { panel?.close(); panel = nil }
+    /// The search slot went away (layout switched) while the toast showed: keep it, as the floating pill.
+    static func moveToFloating(emby: Emby) {
+        guard DeleteUndoSlot.shared.hosts <= 0, let t = DeleteUndoSlot.shared.current else { return }
+        DeleteUndoSlot.shared.current = nil
+        showPanel(t.recs, title: t.title, emby: emby)
+    }
+
+    static func dismiss() {
+        panel?.close(); panel = nil
+        if DeleteUndoSlot.shared.current != nil { DeleteUndoSlot.shared.current = nil }
+    }
 }
 
 struct DeleteUndoToastView: View {
     let recs: [DeletionRecord]
     let title: String
     let dismiss: () -> Void
+    /// Shown in the search box's place: the search box's height and glass capsule
+    var searchSlot = false
     @EnvironmentObject var emby: Emby
     @State private var busy = false
     @State private var note: String?
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Glass3DTokens.Space.m) {
             Image(systemName: "trash").foregroundColor(.white)
             Text(note ?? title).cvFont(13, weight: .semibold).foregroundColor(.white).lineLimit(1)
             Spacer(minLength: 4)
@@ -198,10 +235,23 @@ struct DeleteUndoToastView: View {
                 }
             }.buttonStyle(AboutButton(primary: true)).disabled(busy || recs.isEmpty)
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 0.5))
+        .padding(.horizontal, searchSlot ? Glass3DTokens.Space.xl : Glass3DTokens.Space.l)
+        .modifier(UndoToastLook(searchSlot: searchSlot))
+    }
+}
+
+/// The floating pill's look, or (in the search box's place) the search box's own: same height and glass capsule.
+private struct UndoToastLook: ViewModifier {
+    let searchSlot: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if searchSlot {
+            content.frame(width: SearchDock.boxWidth, height: SearchDock.boxHeight).searchGlass()
+        } else {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous).fill(.ultraThinMaterial))
+                .overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.panel, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 0.5))
+        }
     }
 }
 
@@ -216,28 +266,75 @@ struct RecentlyDeletedCard: View {
     var body: some View {
         let mine = store.records.filter { $0.server == emby.server.lowercased() }
         if !mine.isEmpty {
-            ServerAdminCard(title: "Recently deleted") {
-                ForEach(mine) { r in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.what).cvFont(13, weight: .semibold).foregroundColor(.white).lineLimit(1)
-                            Text("Deleted \(r.deletedAt.formatted(date: .abbreviated, time: .shortened)) · Undo until \(r.deletedAt.addingTimeInterval(DeletionStore.lifetime).formatted(date: .abbreviated, time: .omitted))")
-                                .cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
-                        }
-                        Spacer()
-                        Button(busy == r.id ? "Undoing\u{2026}" : "Undo") {
-                            busy = r.id
-                            Task {
-                                message = await DeleteEverywhereService.undo(r, emby: emby) ?? "Restored \u{201C}\(r.name)\u{201D}."
-                                busy = nil
-                            }
-                        }.buttonStyle(AboutButton()).disabled(busy != nil)
-                    }
-                }
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+                SectionHeader(title: "Recently deleted (\(mine.count))", style: .eyebrow)
+                ForEach(mine) { r in row(r) }
                 if let message { Text(message).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary) }
             }
             .onAppear { store.reload() }
         }
+    }
+
+    /// One card per title, built like a Devices row: poster · title + line · Undo
+    func row(_ r: DeletionRecord) -> some View {
+        let m = DeletedRowModel.make(r) { emby.image($0, width: 120) }
+        return ServerAdminCard {
+            HStack(spacing: Glass3DTokens.Space.m) {
+                poster(m.poster)
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                    Text(m.title).cvFont(14, weight: .bold).foregroundColor(.white).lineLimit(1)
+                    Text(m.line).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                }
+                Spacer()
+                let c = DeletedRowModel.countdown(r)
+                Text(c.text).cvFont(Glass3DTokens.Text.meta).lineLimit(1)
+                    .foregroundColor(c.urgency == .danger ? Glass3DTokens.Status.danger
+                                     : c.urgency == .warning ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.secondary)
+                Button(busy == r.id ? "Undoing\u{2026}" : "Undo") {
+                    busy = r.id
+                    Task {
+                        message = await DeleteEverywhereService.undo(r, emby: emby) ?? "Restored \u{201C}\(r.name)\u{201D}."
+                        busy = nil
+                    }
+                }.buttonStyle(AboutButton()).disabled(busy != nil)
+            }
+        }
+    }
+
+    @ViewBuilder func poster(_ p: DeletedRowModel.Poster) -> some View {
+        switch p {
+        case .url(let u): ItemAdminThumb(url: u, placeholder: "film").frame(width: 40, height: 60)
+        case .placeholder(let s): ItemAdminThumb(url: nil, placeholder: s).frame(width: 40, height: 60)
+        }
+    }
+}
+
+// MARK: - Manage server → Trash (owner: its own tab after Logs, easy to find)
+
+struct ServerTrashTab: View {
+    @EnvironmentObject var emby: Emby
+    @ObservedObject private var store = DeletedItems.shared
+
+    /// The Trash tab's Dock-style badge: titles you can still restore on this server
+    @MainActor static func badge(emby: Emby) -> String? {
+        let n = DeletedItems.shared.records.filter { $0.server == emby.server.lowercased() }.count
+        return n == 0 ? nil : n > 99 ? "99+" : "\(n)"
+    }
+
+    var body: some View {
+        let mine = store.records.filter { $0.server == emby.server.lowercased() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
+                Text("Deleted titles stay in nexcrate's recycle bin for 7 days. Undo puts the files back and the title returns to the library.")
+                    .cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
+                if mine.isEmpty {
+                    EmptyState(symbol: "trash", title: "Nothing deleted in the last 7 days.")
+                } else {
+                    RecentlyDeletedCard()
+                }
+            }.padding(.bottom, Glass3DTokens.Space.s)
+        }
+        .onAppear { store.reload() }
     }
 }
 
@@ -257,9 +354,9 @@ struct NexcrateSettingsSection: View {
                     .onSubmit { conn.saveAddress(addressDraft) }
             }
             PrefRow(label: "Status") {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                     if let code = conn.pairingCode {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Glass3DTokens.Space.s) {
                             ProgressView().controlSize(.small)
                             Text("Confirm Cove in nexcrate: ").foregroundColor(.white) + Text(code).bold().foregroundColor(.white)
                         }
@@ -267,7 +364,7 @@ struct NexcrateSettingsSection: View {
                         Text(conn.status ?? (conn.configured ? "Connected" + (conn.scopes.isEmpty ? "" : " · scopes: " + conn.scopes.joined(separator: ", ")) : "Not connected"))
                             .foregroundColor(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
                     }
-                    HStack(spacing: 8) {
+                    HStack(spacing: Glass3DTokens.Space.s) {
                         if conn.pairingCode != nil {
                             Button("Cancel") { conn.cancelPairing() }
                         } else {
@@ -283,7 +380,7 @@ struct NexcrateSettingsSection: View {
                         }
                     }
                     if enteringKey {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Glass3DTokens.Space.s) {
                             SecureField("Paste a key from nexcrate", text: $keyDraft).textFieldStyle(.roundedBorder).frame(width: 240)
                             Button("Save") {
                                 conn.saveAddress(addressDraft); conn.setKey(keyDraft); keyDraft = ""; enteringKey = false
@@ -295,6 +392,7 @@ struct NexcrateSettingsSection: View {
             }
             PrefNote("Admins: Delete\u{2026} on a movie, series, season or episode goes through nexcrate when it has the title \u{2014} its torrents leave qBittorrent and the files sit in nexcrate's recycle bin for 7 days, so you can Undo. Connect asks nexcrate for a key (read + request); confirm the code there. The key is kept sealed on this Mac.")
         }
+        .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
     }
 }
 
@@ -304,10 +402,10 @@ struct DeleteStatusBadge: View {
     let inNexcrate: Bool
     let configured: Bool
     var body: some View {
-        let (t, c, i): (String, Color, String) = inNexcrate ? ("In nexcrate", .green, "checkmark.circle.fill")
-            : configured ? ("Not in nexcrate", .orange, "xmark.circle.fill") : ("nexcrate not connected", .gray, "link")
-        HStack(spacing: 4) { Image(systemName: i).cvFont(10, weight: .bold); Text(t).cvFont(11, weight: .semibold) }
-            .foregroundColor(c).padding(.horizontal, 8).padding(.vertical, 3)
+        let (t, c, i): (String, Color, String) = inNexcrate ? ("In nexcrate", Glass3DTokens.Status.success, "checkmark.circle.fill")
+            : configured ? ("Not in nexcrate", Glass3DTokens.Status.warning, "xmark.circle.fill") : ("nexcrate not connected", .gray, "link")
+        HStack(spacing: Glass3DTokens.Space.xs) { Image(systemName: i).cvFont(10, weight: .bold); Text(t).cvFont(11, weight: .semibold) }
+            .foregroundColor(c).padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, Glass3DTokens.Space.xs)
             .background(Capsule().fill(c.opacity(0.16)))
     }
 }
@@ -317,7 +415,7 @@ struct DeleteEffectRow: View {
     let text: String
     var body: some View {
         let p = DeleteEffectRow.split(text)
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: Glass3DTokens.Space.m) {
             Image(systemName: p.icon).cvFont(13, weight: .semibold).foregroundColor(p.tint).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.main).cvFont(13, weight: .medium).foregroundColor(.white).fixedSize(horizontal: false, vertical: true)
@@ -339,11 +437,11 @@ struct DeleteEffectRow: View {
         if let d = detail { detail = d.prefix(1).uppercased() + d.dropFirst() }
         let l = t.lowercased()
         let (icon, tint): (String, Color) =
-            l.contains("recycle") ? ("arrow.uturn.backward.circle.fill", .green)
-            : l.contains("qbittorrent") ? ("arrow.down.circle.fill", .orange)
+            l.contains("recycle") ? ("arrow.uturn.backward.circle.fill", Glass3DTokens.Status.success)
+            : l.contains("qbittorrent") ? ("arrow.down.circle.fill", Glass3DTokens.Status.warning)
             : l.contains("frozen") ? ("snowflake", .cyan)
-            : l.contains("several episodes") ? ("doc.on.doc.fill", .orange)
-            : l.contains("disk") ? ("trash.fill", .red)
+            : l.contains("several episodes") ? ("doc.on.doc.fill", Glass3DTokens.Status.warning)
+            : l.contains("disk") ? ("trash.fill", Glass3DTokens.Status.danger)
             : l.contains("library") ? ("rectangle.stack.badge.minus", .white.opacity(0.8))
             : ("shippingbox.fill", .white.opacity(0.8))
         return (t, detail, icon, tint)

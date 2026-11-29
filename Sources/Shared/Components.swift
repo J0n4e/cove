@@ -69,7 +69,7 @@ struct PillStyle: ViewModifier {
     func body(content: Content) -> some View {
         content.coveFont(size: 12, weight: .medium)
             .foregroundStyle(active ? Theme.onAccent(accentName) : Color.white)
-            .padding(.horizontal, 16).frame(height: 36)
+            .padding(.horizontal, Glass3DTokens.Space.l).frame(height: 36)
             .background(Capsule().fill(active ? AnyShapeStyle(TintShapeStyle().opacity(0.8)) : AnyShapeStyle(Color.clear)))
             .glassCapsule()
             .contentShape(Capsule())
@@ -154,7 +154,7 @@ struct GlassBackground<S: InsettableShape>: ViewModifier {
             .background(shape.fill(Color.black.opacity(0.55)))
             .background(.ultraThinMaterial, in: shape)
             .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
-            .shadow(color: .black.opacity(0.45), radius: 14, y: 5)
+            .g3Shadow(Glass3DTokens.shadowLarge)
     }
 }
 
@@ -179,7 +179,7 @@ struct HoverPersonHeart: ViewModifier {
                     ItemActionsButton.circle(fav ? "heart.fill" : "heart", on: fav,
                                              help: fav ? "Remove from Favorites" : "Add to Favorites") {
                         Task { await emby.setFav(id, !fav, name: name) }
-                    }.padding(8)
+                    }.padding(Glass3DTokens.Space.s)
                 }
             }
             .scrollHover($hover)
@@ -209,6 +209,7 @@ struct ItemActionsButton: View {
                     if icon == "heart.fill" { Label { Text(help) } icon: { FavHeart(size: 13) }.classicGlassPill(size: 30) }
                     else {
                         Label(help, systemImage: on && !icon.hasSuffix(".fill") ? icon + ".circle.fill" : icon)
+                            .symbolSwap()
                             .classicGlassPill(size: 30)
                     }
                 } else if icon == "heart.fill" {
@@ -219,6 +220,7 @@ struct ItemActionsButton: View {
                         .contentShape(Circle())
                 } else {
                     Image(systemName: icon).coveFont(size: 12, weight: .bold)
+                        .symbolSwap()
                         .foregroundStyle(on ? AnyShapeStyle(TintShapeStyle()) : AnyShapeStyle(Color.white))
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.black.opacity(0.6)))
@@ -232,7 +234,7 @@ struct ItemActionsButton: View {
     var body: some View {
         let played = children.isEmpty ? emby.isPlayed(item) : children.allSatisfy { emby.isPlayed($0) }
         let fav = children.isEmpty ? emby.isFav(item) : emby.isFav(item) && children.allSatisfy { emby.isFav($0) }
-        HStack(spacing: 6) {
+        HStack(spacing: Glass3DTokens.Space.s) {
             Self.circle("checkmark", on: played, help: played ? "Mark as Unwatched" : "Mark as Watched") {
                 Task { await emby.setItemPlayed(item, !played, children: children, name: item.Name, rollback: false) }
             }
@@ -315,30 +317,13 @@ extension View {
     }
 }
 
-/// Page, player and banner buttons: grow a little and brighten under the mouse, and dip
-/// when clicked.
+/// Page, player and banner buttons: thin alias for GlassButtonStyle(.lift) (brighten under the mouse, no growth;
+/// dip when clicked).
 struct HoverButton: ButtonStyle {
     /// For bare icons: a soft see-through backing appears under the mouse
     var backing = false
-    func makeBody(configuration: Configuration) -> some View { LiftBody(c: configuration, backing: backing) }
-
-    struct LiftBody: View {
-        let c: ButtonStyleConfiguration
-        let backing: Bool
-        @State private var hover = false
-        var body: some View {
-            c.label
-                .padding(backing ? 4 : 0)
-                .background(Capsule().fill(Color.white.opacity(backing && hover ? 0.16 : 0)))
-                .padding(backing ? -4 : 0)
-                .brightness(hover ? 0.12 : 0)
-                .scaleEffect(c.isPressed ? 0.95 : hover ? 1.07 : 1)
-                .shadow(color: .black.opacity(hover ? 0.35 : 0), radius: 8, y: 3)
-                .scrollHover($hover)
-                .handCursor()
-                .animation(.easeOut(duration: 0.15), value: hover)
-                .animation(.easeOut(duration: 0.1), value: c.isPressed)
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        GlassButtonStyle(.lift(backing: backing)).makeBody(configuration: configuration)
     }
 }
 
@@ -369,7 +354,9 @@ extension View {
 /// `.plain` with the pointing-hand cursor: the style of Cove's own buttons and links.
 struct PlainHand: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.75 : 1).handCursor()
+        configuration.label.contentShape(Rectangle())   // whole label frame clicks, not just glyphs
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .pressFeedback(configuration.isPressed, in: Rectangle(), shade: false).handCursor()
     }
 }
 
@@ -396,7 +383,7 @@ struct TubeBadge: View {
             }
         }
         .foregroundColor(.white)
-        .padding(.horizontal, 8).frame(minWidth: 26, minHeight: 22)
+        .padding(.horizontal, Glass3DTokens.Space.s).frame(minWidth: 26, minHeight: 22)
         .glassTube()
     }
     func glyph<V: View>(_ v: V) -> some View {
@@ -445,7 +432,7 @@ struct WatchBadge: View {
                 .helpLabel("Watched")
         } else if item.isSeries, let n = item.UserData?.UnplayedItemCount, n > 0 {
             Text(n > 99 ? "99+" : "\(n)").coveFont(size: 12, weight: .bold).foregroundColor(.white)
-                .padding(.horizontal, 6).frame(minWidth: 24, minHeight: 24)
+                .padding(.horizontal, Glass3DTokens.Space.s).frame(minWidth: 24, minHeight: 24)
                 .background(Capsule().fill(Self.green)).overlay(Capsule().stroke(Color.white.opacity(0.85), lineWidth: 1.5))
                 .shadow(color: .black.opacity(0.5), radius: 3)
                 .helpLabel("\(n) unwatched episode\(n == 1 ? "" : "s")")
@@ -483,7 +470,7 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
             }
             // Room for a hovered card's glow and zoom (the scroll view clips at its edges); the row is pulled back by
             // the extra 12 pt below, so the layout stays as it was and doesn't reach the section title above
-            .padding(.vertical, 20)
+            .padding(.vertical, Glass3DTokens.Space.xl)
             .background(ScrollFinderView(finder: finder))
             // Click-and-drag to scroll with the mouse; a plain click still opens the item.
             .highPriorityGesture(
@@ -505,17 +492,17 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
         .padding(.vertical, -12)
         .overlay(alignment: .leading) {
             if finder.canBack && arrowsShown {
-                arrow("chevron.left", help: "Previous") { finder.page(-1, step: itemWidth + spacing) }.padding(.leading, 6)
+                arrow("chevron.left", help: "Previous") { finder.page(-1, step: itemWidth + spacing) }.padding(.leading, Glass3DTokens.Space.s)
             }
         }
         .overlay(alignment: .trailing) {
             if finder.canFwd && arrowsShown {
-                arrow("chevron.right", help: "Next") { finder.page(1, step: itemWidth + spacing) }.padding(.trailing, 6)
+                arrow("chevron.right", help: "Next") { finder.page(1, step: itemWidth + spacing) }.padding(.trailing, Glass3DTokens.Space.s)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: finder.canBack)
-        .animation(.easeOut(duration: 0.15), value: finder.canFwd)
-        .animation(.easeOut(duration: 0.15), value: rowHover)
+        .animation(Glass3DTokens.Motion.fast, value: finder.canBack)
+        .animation(Glass3DTokens.Motion.fast, value: finder.canFwd)
+        .animation(Glass3DTokens.Motion.fast, value: rowHover)
         .onHover { rowHover = $0 }
     }
 
@@ -664,7 +651,7 @@ struct HoverLift: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scaleEffect(hover ? 1.06 : 1)   // no shadow: one on every card made scrolling drag
-            .animation(.easeOut(duration: 0.15), value: hover)
+            .animation(Glass3DTokens.Motion.fast, value: hover)
             .zIndex(hover ? 1 : 0)
     }
 }
@@ -676,6 +663,8 @@ struct SelfHoverLift: ViewModifier {
     var onPlay: (() -> Void)? = nil
     /// Tooltip of the play button (nil: the default)
     var playTip: String? = nil
+    /// false: the card doesn't grow on hover; its hover is passed down (cardHover) for a zoom inside the picture
+    var lift = true
     @State private var hover = false
     @Environment(\.classicGlass) private var classic   // Classic theme: the glass play button
     @ViewBuilder var icon: some View {
@@ -685,21 +674,50 @@ struct SelfHoverLift: ViewModifier {
             Image(systemName: "play.circle.fill").coveFont(size: play).foregroundColor(.white).shadow(radius: 6)
         }
     }
-    func body(content: Content) -> some View {
-        content
+    /// The pointer is on the play button or the Resume ring: the card's lit edge steps back (ThumbnailHover)
+    @State private var inner = false
+    @ViewBuilder func body(content: Content) -> some View {
+        let lifted = content
             .overlay {
                 if hover && play > 0 {
                     if let onPlay {
                         Button(action: onPlay) { icon.contentShape(Circle()) }.buttonStyle(.plainHand)
                             .tip(playTip ?? (classic ? "" : "Play")).accessibilityLabel(playTip ?? "Play")   // Classic: no default tooltip
+                            .reportsThumbnailInnerHover()
                     } else { icon }
                 }
             }
-            .modifier(HoverLift(hover: hover)).scrollHover($hover)
+            .modifier(HoverLift(hover: lift && hover)).environment(\.cardHover, hover).scrollHover($hover)
+            .onChange(of: hover) { _, h in inner = ThumbnailHover.innerAfterCardHover(h, inner: inner) }
+        // Only cards with a play button own the flag (a plain lift inside another card keeps that card's flag)
+        if play > 0 { lifted.modifier(ThumbnailInnerHoverScope(flag: $inner, value: inner)) } else { lifted }
     }
 }
 
 extension View {
     /// `play`: size of the play button shown on hover (0 = none).
     func hoverLift(play: CGFloat = 0, onPlay: (() -> Void)? = nil) -> some View { modifier(SelfHoverLift(play: play, onPlay: onPlay)) }
+}
+
+
+private struct CardHoverKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// The pointer is on the surrounding card (SelfHoverLift with lift: false)
+    var cardHover: Bool {
+        get { self[CardHoverKey.self] }
+        set { self[CardHoverKey.self] = newValue }
+    }
+}
+
+/// The picture slowly zooms INSIDE its frame while the card is hovered (no growing out of the card; owner).
+struct ZoomInsideOnHover: ViewModifier {
+    var active = true
+    @Environment(\.cardHover) private var hover
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    static let scale: CGFloat = 1.06
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(active && hover && !reduceMotion ? Self.scale : 1)
+            .animation(Glass3DTokens.Motion.resolved(Glass3DTokens.Motion.slow, reduceMotion: reduceMotion), value: hover)
+    }
 }

@@ -17,9 +17,9 @@ struct AboutView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 12) {
+            VStack(spacing: Glass3DTokens.Space.m) {
                 // Like the update alert: the app icon on top, the bold white name under it
-                AppIconView(size: 84)
+                AppIconView(size: 72)
                 (Text("Cove for Mac").foregroundColor(.white) + Text(".").foregroundColor(accent))
                     .coveFont(size: 20, weight: .bold)
                 Text("Version \(versionText.hasPrefix("v") ? String(versionText.dropFirst()) : versionText)")
@@ -28,7 +28,7 @@ struct AboutView: View {
                 Text("A native macOS client for Emby and Jellyfin. Found a bug or have an idea? Let us know on GitHub.")
                     .multilineTextAlignment(.center).coveFont(size: 14).foregroundColor(Color.white.opacity(0.95))
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
+                HStack(spacing: Glass3DTokens.Space.m) {
                     Button { open(Self.repo) } label: {
                         Label("Cove on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
                     }.buttonStyle(AboutButton(primary: true, accentName: accentName))
@@ -36,16 +36,16 @@ struct AboutView: View {
                         Label("Report an issue", systemImage: "exclamationmark.bubble")
                     }.buttonStyle(AboutButton(accentName: accentName))
                 }
-                .padding(.top, 6)
+                .padding(.top, Glass3DTokens.Space.s)
             }
             .glassReadable()
-            .padding(.horizontal, 40).padding(.top, 44)
+            .padding(.horizontal, Glass3DTokens.Space.page).padding(.top, 36)
 
             Button { open(Self.repo.appendingPathComponent("blob/main/LICENSE")) } label: {
                 Text("© 2026 J0n4e · GNU GPL-3.0")
                     .coveFont(size: 11).foregroundColor(Color.white.opacity(0.85)).glassReadable()
             }
-            .buttonStyle(.plainHand).padding(.top, 22).padding(.bottom, 26)
+            .buttonStyle(.plainHand).padding(.top, Glass3DTokens.Space.l).padding(.bottom, Glass3DTokens.Space.xxl)
         }
         .frame(width: AboutWindow.size.width)
         .frame(height: AboutWindow.size.height, alignment: .top)
@@ -60,29 +60,12 @@ struct AboutView: View {
     func open(_ u: URL) { NSWorkspace.shared.open(u) }
 }
 
-/// Nexview's button style in Cove's accent: a gradient-filled primary, a dark outlined secondary.
-/// Labels never wrap, so both buttons stay on one line and the same height.
+/// Thin alias for the shared GlassButtonStyle (primary / secondary), kept for its many call sites.
 struct AboutButton: ButtonStyle {   // shared by About, Software Update and What's New
     var primary = false
     var accentName = "red"
     func makeBody(configuration c: Configuration) -> some View {
-        let a = Theme.accent(accentName)
-        return c.label
-            .coveFont(size: 13, weight: .semibold)
-            .lineLimit(1).fixedSize()
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .foregroundColor(primary ? Theme.onAccent(accentName) : .white)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(primary
-                          ? AnyShapeStyle(LinearGradient(colors: [a.opacity(0.85), a, a.opacity(0.7)],
-                                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                          : AnyShapeStyle(Color.white.opacity(0.08)))
-            )
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(primary ? Color.clear : Color.white.opacity(0.12), lineWidth: 1))
-            .opacity(c.isPressed ? 0.75 : 1)
-            .contentShape(Rectangle())
+        GlassButtonStyle(primary ? .primary : .secondary, accentName: accentName).makeBody(configuration: c)
     }
 }
 
@@ -128,7 +111,28 @@ struct CoveWindowBackground: ViewModifier {
 extension View { func coveWindowBackground() -> some View { modifier(CoveWindowBackground()) } }
 
 /// A window that Esc and ⌘W close (About and Settings).
+/// Side windows also close by themselves when they lose focus (AutoCloseWindows.swift).
 final class PanelWindow: NSWindow {
+    /// Views holding unsaved changes or a running action (`.keepsWindowOpen`).
+    var keepOpenReasons: Set<String> = []
+    /// When the window was last brought on screen (ignore resigns during its own opening).
+    var shownAt: Date?
+    /// The side window that was in front when this one opened (it stays open while this one is in front).
+    weak var opener: PanelWindow?
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        if !isVisible {
+            shownAt = Date()
+            let key = NSApp.keyWindow as? PanelWindow
+            opener = key === self ? nil : key
+        }
+        AutoCloseMonitor.start()
+        super.makeKeyAndOrderFront(sender)
+    }
+    override func resignKey() {
+        super.resignKey()
+        AutoCloseMonitor.schedule(self)
+    }
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
     override func performKeyEquivalent(with ev: NSEvent) -> Bool {
         if ev.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
@@ -144,7 +148,7 @@ final class PanelWindow: NSWindow {
 enum AboutWindow {
     private static var window: NSWindow?
     /// Room for the icon, name, version, text, buttons and footer at the larger text sizes.
-    static let size = NSSize(width: 520, height: 430)
+    static let size = NSSize(width: 440, height: 370)   // owner: a little smaller (was 520×430)
 
     static func show() {
         if window == nil {

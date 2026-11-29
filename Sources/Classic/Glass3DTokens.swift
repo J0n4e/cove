@@ -13,6 +13,53 @@ enum Glass3DTokens {
         static let field: CGFloat = 8
         static let thumb: CGFloat = 6
         static let tag: CGFloat = 4
+        /// Text buttons (GlassButtonStyle primary / secondary / destructive)
+        static let button: CGFloat = 9
+        /// Pop-up glass menus, floating panels
+        static let window: CGFloat = 16
+        /// Hero / banner art and the big feature panels
+        static let hero: CGFloat = 18
+        /// The Home banner's info panel
+        static let banner: CGFloat = 22
+        /// Year in review share image cards (rendered at a fixed large pixel size)
+        static let shareCard: CGFloat = 32
+        /// Capsule ends for rounded-rectangle APIs (SwiftUI clamps it to half the height)
+        static let pill: CGFloat = 999
+    }
+
+    // MARK: Hover shine (posters)
+    /// The soft light that follows the pointer over the hovered poster: a radial highlight under the badges.
+    enum Shine {
+        /// Centre opacity of the highlight
+        static let opacity = 0.16
+        /// Centre opacity when tinted with the accent colour (a colour needs a little more than white to read)
+        static let accentOpacity = 0.22
+        /// Radius as a fraction of the poster's longer side
+        static let radius: CGFloat = 0.7
+        /// Where it rests with Reduce Motion on (top-left third; y measured from the top)
+        static let rest = CGPoint(x: 0.3, y: 0.25)
+    }
+
+    // MARK: Ken Burns (Home banner, detail hero backdrop)
+    enum KenBurns {
+        /// Seconds for one zoom-in (then the same back out)
+        static let period: Double = 26
+        /// Largest zoom
+        static let maxScale: CGFloat = 1.06
+        /// How far off-centre the zoom's anchor sits (fraction of the size), which gives the slow pan
+        static let pan: CGFloat = 0.3
+        /// Redraw interval: slow movement needs no more than this
+        static let frameInterval: Double = 1.0 / 30
+    }
+
+    // MARK: Player scrubber
+    enum Scrubber {
+        static let track: CGFloat = 6
+        static let trackHover: CGFloat = 8
+        static let knob: CGFloat = 14
+        static let height: CGFloat = 18
+        static let trackOpacity = 0.35
+        static let fillOpacity = 0.55
     }
 
     // MARK: Glass fill / outline
@@ -26,10 +73,12 @@ enum Glass3DTokens {
     }
 
     // MARK: Shadows (radius, y, opacity)
-    struct Shadow { let radius: CGFloat; let y: CGFloat; let opacity: Double }
+    struct Shadow: Equatable { let radius: CGFloat; let y: CGFloat; let opacity: Double }
     static let shadowSmall = Shadow(radius: 2, y: 1, opacity: 0.35)
     static let shadowMedium = Shadow(radius: 8, y: 3, opacity: 0.4)
     static let shadowLarge = Shadow(radius: 16, y: 6, opacity: 0.45)
+    /// The level-2 (card) shadow, for floating bits that sit at card height (tooltips)
+    static var shadowCard: Shadow { elevation(2).shadow ?? shadowMedium }
 
     // MARK: Text sizes (base points, scaled by Text size through cvFont)
     enum Text {
@@ -46,20 +95,149 @@ enum Glass3DTokens {
         static let tertiary = Color.white.opacity(0.42)
     }
 
+    // MARK: Spacing (padding / stack spacing scale)
+    enum Space {
+        static let xs: CGFloat = 4
+        /// Room around a card so its lit edge is never clipped
+        static let edgeRoom: CGFloat = 2
+        static let s: CGFloat = 6
+        static let m: CGFloat = 10
+        static let l: CGFloat = 14
+        static let xl: CGFloat = 20
+        static let xxl: CGFloat = 28
+        /// Page side inset (Home rows, banner card)
+        static let page: CGFloat = 32
+        /// Wide page side inset (detail pages, library)
+        static let pageWide: CGFloat = 40
+    }
+
     // MARK: Animation
+    /// Three speeds and one spring. Views that animate on their own should go through `resolved(_:reduceMotion:)`
+    /// (or `.g3Animation`), so Reduce Motion turns movement into an instant change.
     enum Motion {
-        static let fast = Animation.easeOut(duration: 0.15)
-        static let slow = Animation.easeInOut(duration: 0.3)
+        enum Speed: CaseIterable { case fast, standard, slow }
+        static func duration(_ s: Speed) -> Double {
+            switch s { case .fast: return 0.15; case .standard: return 0.22; case .slow: return 0.3 }
+        }
+        /// The duration actually used: 0 with Reduce Motion on.
+        static func duration(_ s: Speed, reduceMotion: Bool) -> Double { reduceMotion ? 0 : duration(s) }
+
+        static let fast = Animation.easeOut(duration: duration(.fast))
+        static let standard = Animation.easeInOut(duration: duration(.standard))
+        static let slow = Animation.easeInOut(duration: duration(.slow))
+        /// Panels, pop-ups: a soft spring without bounce.
+        static let springResponse: Double = 0.32
+        static let springDamping: Double = 0.86
+        static let spring = Animation.spring(response: springResponse, dampingFraction: springDamping)
+        /// The card-deck move (Home banner deck, season / collection deck): one slow eased step.
+        static let deckSeconds: Double = 0.7
+        static let deck = Animation.easeInOut(duration: deckSeconds)
+        /// Shimmer sweep of skeleton placeholders (one pass).
+        static let shimmerPeriod: Double = 1.4
+
+        static func animation(_ s: Speed) -> Animation {
+            switch s { case .fast: return fast; case .standard: return standard; case .slow: return slow }
+        }
+        /// nil (no animation) with Reduce Motion on.
+        static func resolved(_ a: Animation, reduceMotion: Bool) -> Animation? { reduceMotion ? nil : a }
+        /// Whether a looping effect (shimmer, Ken Burns) may run.
+        static func allowsLoop(reduceMotion: Bool) -> Bool { !reduceMotion }
+    }
+
+    // MARK: Pill hover (Settings → Appearance → Pill hover)
+    /// The shared pill hover / press effect's values (PillHoverEffect).
+    enum PillFX {
+        /// Accent edge: border opacity, width and inset (so the stroke is never clipped)
+        static let edgeOpacity = 0.85
+        static let edgeWidth: CGFloat = 1.5
+        static let edgeInset: CGFloat = 0.5
+        /// Light sweep: one pass on mouse enter
+        static let sweepSeconds: Double = 0.6
+        static let sweepOpacity = 0.3
+        /// Width of the shine band as a share of the pill's width
+        static let sweepBand: CGFloat = 0.6
+        static let sweepAnimation = Animation.easeInOut(duration: sweepSeconds)
+        /// Glow: soft accent shadow around the pill
+        static let glowRadius: CGFloat = 10
+        static let glowOpacity = 0.5
+        /// Lift: a slight scale and a deeper shadow
+        static let liftScale: CGFloat = 1.02
+        static let liftShadow = Shadow(radius: 10, y: 4, opacity: 0.45)
+        /// Soft press: the pill dips while clicked and springs back
+        static let pressScale: CGFloat = 0.96
+    }
+
+    // MARK: Top bar hover (Settings → Appearance → Hover effect)
+    /// Values for the Sliding light, Spotlight, Underline glow, Frosted rise and Colour pulse hover looks.
+    enum TopBarHover {
+        /// Sliding light: the shared highlight glides with the spring; it fades out this long after the bar is left
+        static let slide = Motion.spring
+        static let slideLeaveDelay: Double = 0.08
+        static let slideFill = 0.30
+        /// Spotlight: radial accent light around the pointer
+        static let spotOpacity = 0.45
+        static let spotRadius: CGFloat = 46
+        static let spotBase = 0.06
+        /// Underline glow: a short accent line under the label
+        static let underlineHeight: CGFloat = 2
+        static let underlineWidth: CGFloat = 0.6
+        static let underlineInset: CGFloat = 5
+        static let underlineGlow: CGFloat = 4
+        static let underlineGlowOpacity = 0.8
+        /// Frosted rise: bright frosted glass that lifts a little
+        static let frostTint = 0.18
+        static let frostStroke = 0.45
+        static let riseScale: CGFloat = 1.03
+        static let riseShadow = Shadow(radius: 6, y: 3, opacity: 0.35)
+        /// Colour pulse: accent fill that brightens once and settles
+        static let pulseFill = 0.38
+        static let pulsePeak = 0.15
+        static let pulsePeakSeconds: Double = 0.25
+        static let pulseUp = Motion.fast
+        static let pulseSettle = Motion.standard
+    }
+
+    // MARK: Status colours (accent-independent)
+    /// ONE fixed red for every destructive / error / unread use, whatever the accent; success, warning, info likewise.
+    enum Status {
+        static let danger = Color(red: 1, green: 0.27, blue: 0.27)
+        static let success = Color(red: 0.30, green: 0.82, blue: 0.42)
+        static let warning = Color(red: 1, green: 0.62, blue: 0.04)
+        static let info = Color(red: 0.35, green: 0.65, blue: 1)
+    }
+
+    // MARK: Icons
+    enum Icon {
+        /// Default SF Symbol weight next to text.
+        static let weight: Font.Weight = .semibold
+    }
+
+    // MARK: Elevation 0–4 (fill + stroke + top highlight + shadow)
+    /// 0 flat rows · 1 inline rows, chips, fields · 2 cards · 3 popovers, menus, toasts · 4 windows, hero panels.
+    struct ElevationRecipe: Equatable {
+        /// White fill opacity over what's behind
+        let fill: Double
+        /// Background colour (Settings → Background) fill opacity underneath, for floating surfaces (0 = none)
+        let backgroundFill: Double
+        let stroke: Double
+        /// Top-edge specular highlight opacity (fades out towards the middle)
+        let highlight: Double
+        let shadow: Shadow?
+    }
+    static func elevation(_ level: Int) -> ElevationRecipe {
+        switch min(4, max(0, level)) {
+        case 0: return ElevationRecipe(fill: 0, backgroundFill: 0, stroke: 0, highlight: 0, shadow: nil)
+        case 1: return ElevationRecipe(fill: 0.05, backgroundFill: 0, stroke: 0.10, highlight: 0.10, shadow: nil)
+        case 2: return ElevationRecipe(fill: 0.07, backgroundFill: 0, stroke: 0.14, highlight: 0.22,
+                                       shadow: Shadow(radius: 8, y: 3, opacity: 0.35))
+        case 3: return ElevationRecipe(fill: 0.04, backgroundFill: 0.75, stroke: 0.18, highlight: 0.28,
+                                       shadow: Shadow(radius: 16, y: 6, opacity: 0.45))
+        default: return ElevationRecipe(fill: 0.04, backgroundFill: 0.75, stroke: 0.22, highlight: 0.30,
+                                        shadow: Shadow(radius: 28, y: 12, opacity: 0.5))
+        }
     }
 
     // MARK: Pure helpers (tested)
-
-    /// Width of the progress line along a thumbnail's bottom edge: the watched fraction (clamped to 0…1) of the
-    /// width; nothing for an unstarted or finished item.
-    static func progressWidth(fraction: Double, width: CGFloat) -> CGFloat {
-        guard fraction > 0, fraction < 1, width > 0 else { return 0 }
-        return (CGFloat(fraction) * width).rounded(.toNearestOrEven)
-    }
 
     /// The library sort button's text: "Sort: Name ↑".
     static func sortLabel(field: String, ascending: Bool) -> String {
@@ -110,7 +288,7 @@ struct Glass3DRowHeading: View {
     var seeAll: (() -> Void)? = nil
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            SwiftUI.Text(title).cvFont(Glass3DTokens.Text.section, weight: .bold)
+            SectionHeader(title: title, style: .page)
             Spacer(minLength: 12)
             if let seeAll {
                 Button(action: seeAll) {
@@ -148,7 +326,7 @@ struct Glass3DSettingsTab: View {
                 SwiftUI.Text(title).coveFont(size: 11, weight: on ? .semibold : .regular)
                     .foregroundColor(on ? .white : .secondary)
             }
-            .frame(minWidth: 62).padding(.horizontal, 6).padding(.vertical, 6)
+            .frame(minWidth: 62).padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, Glass3DTokens.Space.s)
             .background {
                 let shape = RoundedRectangle(cornerRadius: Glass3DTokens.Radius.row, style: .continuous)
                 if on {

@@ -120,6 +120,13 @@ enum HelpTopics {
                         .text("You can save as many servers as you like. Each keeps its own sign-in. Saved servers are also listed in Settings → Connect."),
                         .place("Settings → Connect → Saved servers"),
                     ]),
+                    HelpSection(heading: "Remove a server", blocks: [
+                        .bullets(["On the sign-in screen, point at a server card and click the ✕ at its top left.",
+                                  "Or right-click the card and choose Remove Server.",
+                                  "Cove asks first. It forgets the server and your sign-in for it; nothing on the server itself is changed.",
+                                  "You can also remove a saved server with the − button in Settings → Connect."]),
+                        .place("Sign-in screen → ✕ on a server card"),
+                    ]),
                   ]),
         HelpTopic(id: "home", group: .watching, title: "Home", symbol: "house",
                   intro: "Home is the first page. It shows a big banner on top and rows of things to watch below it.",
@@ -146,6 +153,14 @@ enum HelpTopics {
         HelpTopic(id: "libraries", group: .watching, title: "Libraries & search", symbol: "square.grid.2x2",
                   intro: "Each library has its own page in the top bar. Search looks through everything on the server.",
                   sections: [
+                    HelpSection(heading: "Top bar and the More menu", blocks: [
+                        .text("Settings → Appearance → Toolbar style switches between two looks. Classic (the default) is the original bar: glossy labels, and on a narrow window icons only, then sideways scrolling. Clean is described below."),
+                        .place("Settings → Appearance → Toolbar style"),
+                        .text("Clean style: the top bar shows Home, Favorites, your libraries and Activity in one row. The selected section has a soft glass capsule around it."),
+                        .text("When the window is too narrow for every section, the ones near the end of the bar move into the More menu (⋯) at the end of the bar. Home, Activity and the section you are on always stay visible. If the section you are on is inside More, the ⋯ button shows the selected capsule."),
+                        .text("Each library has its own icon: Movies a film strip, TV Shows a TV, Collections stacked squares, Music a note, Home videos and Documentary libraries a video camera."),
+                        .place("Top bar → ⋯ (More), on a narrow window"),
+                    ]),
                     HelpSection(heading: "Search", blocks: [
                         .text("Press ⌘F to open the search bar at the bottom of the window. Results show as you type. Esc closes it."),
                         .keys([HelpKey(keys: ["⌘", "F"], what: "Search")]),
@@ -177,7 +192,8 @@ enum HelpTopics {
                                   "Watch together starts a SyncPlay group (Jellyfin only)."]),
                     ]),
                     HelpSection(heading: "More on the page", blocks: [
-                        .bullets(["The About card shows the details: year, runtime, genres, the story and more.",
+                        .bullets(["The About card shows the key facts (resolution, HDR, audio format, runtime, size), then video, every audio and subtitle track, the file, genres and studios.",
+                                  "Click Show file path in the About card to see where the file lives; click the path to copy it.",
                                   "Cast & Crew, and More Like This, are further down.",
                                   "Series pages list seasons and episodes."]),
                         .text("Movie pages can show a big banner or a poster with details."),
@@ -203,6 +219,20 @@ enum HelpTopics {
                                   "When the server knows where the intro is, a Skip Intro button appears.",
                                   "Play the next episode and Skip intros can both happen by themselves."]),
                         .place("Settings → Playback → Automatically"),
+                    ]),
+                    HelpSection(heading: "Are you still watching?", blocks: [
+                        .text("When episodes keep playing one after another, Cove can pause and ask \u{201C}Are you still watching?\u{201D} after a number of episodes in a row (2 to 5) or after 1 to 3 hours of playing, counted from your last key press or click in the player. Both are off by default. Movies are never interrupted."),
+                        .bullets(["Continue watching (Space or Return) plays on and starts the count over.",
+                                  "Stop (Esc) closes the player."]),
+                        .place("Settings → Playback → Are you still watching?"),
+                    ]),
+                    HelpSection(heading: "Cinema mode", blocks: [
+                        .text("With Play intros before a movie on, a movie you start from the beginning first plays the trailers and pre-rolls your server sets up for it, one after another. Skip intros jumps straight to the movie. A resumed movie, an episode, or a server with no intros starts directly."),
+                        .place("Settings → Playback → Cinema mode"),
+                    ]),
+                    HelpSection(heading: "MKV files", blocks: [
+                        .text("By default the server repackages MKV files into a stream without converting the video and audio, so they start quickly. If an MKV file doesn't play right, turn off Start MKV files as a stream: the server then converts it fully (slower to start)."),
+                        .place("Settings → Playback → MKV files"),
                     ]),
                     HelpSection(heading: "AirPlay", blocks: [
                         .text("While AirPlay is on, the picture is on the TV. The player shows \u{201C}Playing on\u{201D} with the device name."),
@@ -273,6 +303,13 @@ enum HelpTopics {
         HelpTopic(id: "activity", group: .watching, title: "Activity", symbol: "chart.bar",
                   intro: "Activity is the last item in the top bar. It shows what is playing and your watching history.",
                   sections: [
+                    HelpSection(heading: "Markers on the Activity icon", blocks: [
+                        .text("Classic style (the default): the red circle with the number of streams sits after the name Activity (in the sidebar at the end of the row), and a small red dot inside the pill means unread notifications. In the Clean style (Settings → Appearance → Toolbar style) they sit on the icon:"),
+                        .bullets(["A red circle with a number on the icon's top-right corner: how many streams are playing on the server right now.",
+                                  "A small red dot on the icon's top-left corner: you have unread notifications."]),
+                        .text("Both show in the top bar and in the sidebar, and each appears only when there is something to show."),
+                        .place("Top bar → Activity, or the sidebar"),
+                    ]),
                     HelpSection(heading: "Pages", blocks: [
                         .bullets(["Now Playing: who is watching what on the server right now.",
                                   "Notifications: new movies and episodes.",
@@ -287,19 +324,27 @@ enum HelpTopics {
                     ]),
                   ]),
         HelpTopic(id: "settings", group: .watching, title: "Settings overview", symbol: "gearshape",
-                  intro: "Open Settings with ⌘, or from the profile menu. Changes apply right away. Esc closes the window.",
+                  intro: "Open Settings with ⌘, or from the profile menu. Changes apply right away. Esc closes the window. Side windows such as Settings, Help and Manage server close by themselves when you click elsewhere, unless they hold unsaved changes or something is still running (a save, a download, an open dialog).",
                   sections: [
                     HelpSection(heading: "Tabs", blocks: [
-                        .bullets(["General: font, hover effect, Glass, text size, accent color, background, navigation style and the top bar, poster labels and Dim watched posters.",
+                        .bullets(["General: font, hover effect, pill hover, Glass, text size, accent color, background, navigation style and the top bar, poster labels and Dim watched posters.",
                                   "Home: the banner, the layout of rows, which rows show, and notifications.",
                                   "Libraries: order and visibility of your libraries, each library's view and sort, Favorites, and the movie and show pages.",
                                   "Subtitles: your subtitle language and how subtitles look.",
-                                  "Playback: clicking the video, starting quality and speed, skip length, autoplay, skip intros, Play on a TV with, the live connection and the debug log.",
+                                  "Playback: clicking the video, starting quality and speed, skip length, autoplay, skip intros, Are you still watching?, Cinema mode (intros before a movie), MKV files, Play on a TV with, the live connection and the debug log.",
                                   "Connect: your current and saved servers, Trakt, and for admins nexcrate and Nexview.",
                                   "Trakt: your Trakt numbers (only while Trakt is connected).",
-                                  "Shortcuts: the list of keyboard shortcuts.",
+                                  "The full list of keyboard shortcuts is here in Help, under Keyboard shortcuts.",
                                   "About: version, updates (including Get beta versions), storage (image and subtitle cache), backup of your settings, and Reset."]),
                         .place("Cove → Settings… (⌘,)"),
+                    ]),
+                    HelpSection(heading: "Hover effect", blocks: [
+                        .text("Settings → Appearance → Hover effect picks how the top bar's sections and the view switches light up under the mouse: Fogged mirror (the default), Soft glow, Liquid lens, Sliding light (one accent light glides from section to section as you move along the top bar and fades when you leave it), Spotlight (a soft accent light follows the pointer inside the pill), Underline glow (a short glowing accent line under the name), Frosted rise (bright frosted glass that lifts a little) or Colour pulse (the accent fill brightens once and settles). With Reduce Motion on, they only fade in and the spotlight stays centred."),
+                        .place("Settings → Appearance → Hover effect"),
+                    ]),
+                    HelpSection(heading: "Pill hover", blocks: [
+                        .text("Settings → Appearance → Pill hover picks how every pill and button reacts under the mouse: Accent edge (the default, the border lights in your accent color), Light sweep (a soft shine slides across once), Glow (a soft accent glow), Lift (the pill rises a little) or None. Soft press (on by default) makes a pill dip when you click it. With Reduce Motion on, the sweep, the lift and the press stay still."),
+                        .place("Settings → Appearance → Pill hover"),
                     ]),
                   ]),
         HelpTopic(id: "shortcuts", group: .watching, title: "Keyboard shortcuts", symbol: "keyboard",
@@ -333,7 +378,6 @@ enum HelpTopics {
                                HelpKey(keys: ["Return"], what: "Try Again when the server can't be reached"),
                                HelpKey(keys: ["Esc"], what: "Close Settings, About or Help")]),
                         .text("The usual Mac shortcuts work too, such as ⌘Q, ⌘W and ⌘H."),
-                        .place("Settings → Shortcuts"),
                     ]),
                   ]),
         HelpTopic(id: "updates", group: .watching, title: "Updates & troubleshooting", symbol: "wrench.and.screwdriver",
@@ -344,7 +388,7 @@ enum HelpTopics {
                                   "Check now from the Cove menu or the profile menu.",
                                   "Keep Cove in your Applications folder, so the update can replace it.",
                                   "Turn on Get beta versions to get new versions first. Betas may have rough edges.",
-                                  "Turning betas off never downgrades: you stay on the beta until the next official release."]),
+                                  "Turning betas off while you run a beta opens Switch to the official version: Install puts the latest official release back (signed like every update, your settings stay); Stay on this beta keeps the beta until the next official release. Settings → About → Updates also shows Switch to official version while you are on a beta with betas off."]),
                         .place("Cove → Check for Updates…, or Settings → About → Updates"),
                     ]),
                     HelpSection(heading: "Report an issue", blocks: [
@@ -371,11 +415,12 @@ enum HelpTopics {
                     HelpSection(heading: "Tabs", blocks: [
                         .bullets(["Overview: the server's name and version, how many streams run, Restart server and Shut down server.",
                                   "Users: add, rename and delete users, change a password, pick which libraries they can open, and see when they were last active.",
-                                  "Libraries: scan one library or all of them, add a library or a folder, rename or remove one, and the Recently deleted list.",
+                                  "Libraries: scan one library or all of them, add a library or a folder, rename or remove one.",
                                   "Tasks: the server's scheduled tasks. Run now starts one.",
                                   "Devices: the devices that use the server. Rename one, or remove it to sign it out.",
                                   "Plugins: installed plugins, install updates, or uninstall one.",
-                                  "Logs: read the server's log files."]),
+                                  "Logs: read the server's log files.",
+                                  "Trash: titles you deleted in the last 7 days, with Undo for each."]),
                         .text("Anything that can't be undone, such as a restart or removing a user, asks you first."),
                         .place("Profile circle → Manage server…"),
                     ]),
@@ -441,8 +486,8 @@ enum HelpTopics {
                                   "Without nexcrate: the server deletes the files for good. There is no Undo."]),
                     ]),
                     HelpSection(heading: "Undo", blocks: [
-                        .text("Right after deleting, a toast offers Undo. Later, use the Recently deleted list. It keeps each delete for 7 days."),
-                        .place("Manage server → Libraries → Recently deleted"),
+                        .text("Right after deleting, an Undo pill shows for 15 seconds where the search box sits (top bar layout; at the bottom of the window otherwise). Later, open the Trash tab in Manage server: it lists each delete for 7 days, with Undo."),
+                        .place("Manage server → Trash"),
                     ]),
                     HelpSection(heading: "If the server says no", blocks: [
                         .text("Your account needs Allow media deletion. Turn it on for your user in Manage server → Users."),

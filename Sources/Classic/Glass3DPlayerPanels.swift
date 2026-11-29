@@ -154,16 +154,16 @@ struct Glass3DPanelHeading<Trailing: View>: View {
     var back: (() -> Void)? = nil
     @ViewBuilder var trailing: () -> Trailing
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Glass3DTokens.Space.m) {
             if let back {
                 Button(action: back) { Image(systemName: "chevron.left").cvFont(14, weight: .bold).frame(width: 24, height: 24) }
-                    .buttonStyle(.plainHand).helpLabel("Back")
+                    .buttonStyle(HoverButton(backing: true)).helpLabel("Back")
             }
             Text(title).cvFont(18, weight: .bold).lineLimit(1)
             Spacer(minLength: 8)
             trailing()
         }
-        .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
+        .padding(.horizontal, Glass3DTokens.Space.xl).padding(.top, Glass3DTokens.Space.l).padding(.bottom, Glass3DTokens.Space.s)
     }
 }
 
@@ -178,12 +178,12 @@ struct Glass3DPanelSection: View {
     let title: String
     let icon: String
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Glass3DTokens.Space.s) {
             Image(systemName: icon).cvFont(11, weight: .semibold)
             Text(title.uppercased()).cvFont(11, weight: .semibold).kerning(0.6)
         }
         .foregroundColor(.secondary)
-        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 4)
+        .padding(.horizontal, Glass3DTokens.Space.xl).padding(.top, Glass3DTokens.Space.m).padding(.bottom, Glass3DTokens.Space.xs)
     }
 }
 
@@ -196,7 +196,7 @@ struct Glass3DPanelRow: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: Glass3DTokens.Space.m) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).cvFont(14, weight: .medium).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if let detail { Text(detail).cvFont(12).foregroundColor(.secondary).lineLimit(1) }
@@ -206,11 +206,11 @@ struct Glass3DPanelRow: View {
                 if chevron { Image(systemName: "chevron.right").cvFont(11, weight: .bold).foregroundColor(.secondary) }
             }
             .foregroundColor(.white)
-            .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 36)
+            .padding(.horizontal, Glass3DTokens.Space.l).padding(.vertical, Glass3DTokens.Space.s).frame(minHeight: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(PanelRowStyle(glass: true))
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Glass3DTokens.Space.s)
     }
 }
 
@@ -219,14 +219,14 @@ struct Glass3DPanelControlRow<Controls: View>: View {
     let title: String
     @ViewBuilder var controls: () -> Controls
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Glass3DTokens.Space.m) {
             Text(title).cvFont(14, weight: .medium).lineLimit(1)
             Spacer(minLength: 6)
             controls()
         }
         .foregroundColor(.white)
-        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 36)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Glass3DTokens.Space.l).padding(.vertical, Glass3DTokens.Space.s).frame(minHeight: 36)
+        .padding(.horizontal, Glass3DTokens.Space.s)
     }
 }
 
@@ -293,14 +293,14 @@ struct Glass3DFieldPicker<T: Hashable>: View {
             let sel = options.firstIndex { $0.0 == selection } ?? 0
             center.list = .init(anchor: frame, options: options.map(\.1), selected: sel) { i in selection = options[i].0 }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Glass3DTokens.Space.s) {
                 Text(options.first { $0.0 == selection }?.1 ?? "—").lineLimit(1)
                 Spacer(minLength: 6)
                 Image(systemName: "chevron.up.chevron.down").cvFont(9, weight: .bold).opacity(0.7)
             }
             .cvFont(13, weight: .medium)
             .foregroundColor(.white)
-            .padding(.horizontal, 12).frame(height: 32)
+            .padding(.horizontal, Glass3DTokens.Space.m).frame(height: 32)
             .background(shape.fill(Color.white.opacity(hover ? 0.14 : 0.07)))
             .overlay(shape.strokeBorder(Color.white.opacity(hover ? 0.3 : 0.15), lineWidth: 0.75))
             .contentShape(shape)
@@ -360,10 +360,10 @@ struct Glass3DSubtitlesPanel: View {
             }
             Glass3DPanelRow(title: "Subtitle Appearance", chevron: true, action: openAppearance)
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, Glass3DTokens.Space.s)
     }
 
-    var divider: some View { Divider().padding(.horizontal, 20).padding(.vertical, 6) }
+    var divider: some View { Divider().padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.s) }
 }
 
 // MARK: - Bar menus (audio; quality & speed)
@@ -391,28 +391,12 @@ enum Glass3DBarMenus {
     }
 }
 
-// MARK: - Episodes panel progress line
+// MARK: - Episodes panel progress
 
-/// A thin accent line along the bottom of a partly watched episode's thumbnail (Episodes panel).
+/// The Resume ring on a partly watched episode's thumbnail (Episodes panel); the row itself is the button.
 struct Glass3DEpisodeProgress: View {
     let fraction: Double
-    @AppStorage("accent") private var accentName = "red"
-    var body: some View {
-        GeometryReader { g in
-            let w = Glass3DTokens.progressWidth(fraction: fraction, width: g.size.width - 8)
-            if w > 0 {
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.black.opacity(0.55))
-                    Capsule().fill(Theme.accent(accentName)).frame(width: w)
-                }
-                .frame(height: 3)
-                .padding(.horizontal, 4)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, 4)
-            }
-        }
-        .allowsHitTesting(false)
-    }
+    var body: some View { ResumeRingMark(fraction: fraction, size: 24, inset: 4) }
 }
 
 // MARK: - Right-hand control bar
@@ -460,18 +444,60 @@ struct Glass3DControlBar: View {
                 }
                 if it.id == "airplay" { Glass3DAirPlayButton(player: it.routePlayer, help: it.help) }
                 else if it.id == "cast" { Glass3DCastBarButton { open in Glass3DBarButton(item: it, poke: poke, hideTip: open) } }
+                else if it.id == "subtitles" {
+                    Glass3DBarButton(item: it, poke: poke)
+                        .background(GeometryReader { Color.clear.preference(key: SubtitlesButtonFrameKey.self, value: $0.frame(in: .global)) })
+                }
                 else { Glass3DBarButton(item: it, poke: poke) }
             }
         }
-        .padding(.horizontal, 6).padding(.vertical, 3)
+        .padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, Glass3DTokens.Space.xs)
         .modifier(Glass3DBarSurface())
         .environment(\.colorScheme, .dark)
     }
 }
 
-private struct Glass3DBarSurface: ViewModifier {
+private struct PlayerBarInCapsuleKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// The control bar sits inside the player's one glass capsule: it draws no glass of its own
+    var playerBarInCapsule: Bool {
+        get { self[PlayerBarInCapsuleKey.self] }
+        set { self[PlayerBarInCapsuleKey.self] = newValue }
+    }
+}
+
+/// Glass3D player: the bottom controls (transport + the right-hand bar) in ONE glass capsule on the level-3
+/// elevation recipe (specular top edge, its shadow). Liquid Glass on macOS 26, the material fallback before.
+/// The plain theme: unchanged.
+struct PlayerControlCapsule: ViewModifier {
+    let on: Bool
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(macOS 26, *) {
+        if on {
+            let lv = Glass3DTokens.elevation(3)
+            content
+                .padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.s)
+                .environment(\.playerBarInCapsule, true)
+                .modifier(Glass3DBarSurface(force: true))
+                .overlay {
+                    Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(lv.highlight), .clear],
+                                                          startPoint: .top, endPoint: .center), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .g3Shadow(lv.shadow ?? Glass3DTokens.shadowLarge)
+        } else {
+            content
+        }
+    }
+}
+
+private struct Glass3DBarSurface: ViewModifier {
+    /// Draw even inside the capsule (the capsule's own surface)
+    var force = false
+    @Environment(\.playerBarInCapsule) private var inCapsule
+    @ViewBuilder func body(content: Content) -> some View {
+        if inCapsule && !force {
+            content
+        } else if #available(macOS 26, *) {
             GlassEffectContainer {
                 content
                     .background(Capsule().fill(Color.black.opacity(0.18)))
@@ -515,7 +541,7 @@ private struct Glass3DBarButton: View {
             Image(systemName: item.icon).cvFont(17, weight: .medium)
                 .foregroundColor(item.on ? Theme.accent(accentName) : .white)
                 .frame(width: 42, height: 38)
-                .background(Capsule().fill(Color.white.opacity(hover ? 0.14 : 0)).padding(.vertical, 2))
+                .background(Capsule().fill(Color.white.opacity(hover ? 0.14 : 0)).padding(.vertical, Glass3DTokens.Space.xs))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plainHand)
@@ -527,4 +553,18 @@ private struct Glass3DBarButton: View {
                 .onChange(of: g.frame(in: .named("dropdownLayer"))) { _, f in frame = f }
         })
     }
+}
+
+
+/// The Subtitles bar button's frame (global), so its panel can open right above it.
+struct SubtitlesButtonFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let n = nextValue(); if n != .zero { value = n }
+    }
+}
+
+struct SubtitlesPanelWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

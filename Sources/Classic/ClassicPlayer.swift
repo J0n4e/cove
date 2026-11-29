@@ -16,7 +16,7 @@ struct PreviewFrame: ViewModifier {
     let classic: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if classic { content.classicThinBorder(10).shadow(color: .black.opacity(0.5), radius: 8, y: 3) }
-        else { content.overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.6), lineWidth: 1)) }
+        else { content.overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.thumb).stroke(Color.white.opacity(0.6), lineWidth: 1)) }
     }
 }
 
@@ -41,23 +41,28 @@ struct GlassSlider: View {
     @AppStorage("accent") private var accentName = "red"
     @State private var hover = false
     @State private var dragging = false
+    typealias S = Glass3DTokens.Scrubber
 
     var body: some View {
         let accent = Theme.accent(accentName)
         GeometryReader { g in
             let span = max(range.upperBound - range.lowerBound, 0.000_1)
             let frac = CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
-            let thick: CGFloat = hover || dragging ? 8 : 6
+            // Thicker under the pointer, inside the fixed frame: nothing around it moves
+            let thick: CGFloat = hover || dragging ? S.trackHover : S.track
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.black.opacity(0.35)).frame(height: thick)
+                // track
+                Capsule().fill(Color.black.opacity(S.trackOpacity)).frame(height: thick)
                 ClassicGlassBacking(shape: Capsule()).frame(height: thick)
-                Capsule().fill(accent.opacity(0.55))
+                // fill: see-through accent with a glossy top half and a soft glow
+                Capsule().fill(accent.opacity(S.fillOpacity))
                     .overlay(Capsule().fill(LinearGradient(colors: [.white.opacity(0.4), .clear], startPoint: .top, endPoint: .center)))
                     .frame(width: max(thick, g.size.width * frac), height: thick)
-                    .shadow(color: accent.opacity(0.8), radius: 4)
-                Circle().fill(Color.white).frame(width: 14, height: 14)
-                    .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
-                    .offset(x: g.size.width * frac - 7)
+                    .shadow(color: accent.opacity(0.8), radius: Glass3DTokens.Space.xs)
+                // knob: only under the pointer or while dragging
+                Circle().fill(Color.white).frame(width: S.knob, height: S.knob)
+                    .g3Shadow(Glass3DTokens.shadowSmall)
+                    .offset(x: g.size.width * frac - S.knob / 2)
                     .opacity(hover || dragging ? 1 : 0)
             }
             .frame(maxHeight: .infinity)
@@ -69,9 +74,9 @@ struct GlassSlider: View {
                 }
                 .onEnded { _ in dragging = false; onEditing(false) })
         }
-        .frame(height: 18)
+        .frame(height: S.height)
         .scrollHover($hover)
-        .animation(.easeOut(duration: 0.12), value: hover || dragging)
+        .animation(Glass3DTokens.Motion.fast, value: hover || dragging)
     }
 }
 
@@ -80,13 +85,17 @@ struct InfoSurface: ViewModifier {
     let classic: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if classic { content.modifier(PanelSurface(classic: true)) }
-        else { content.background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.75))) }
+        else { content.background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.row).fill(Color.black.opacity(0.75))) }
     }
 }
 
 // MARK: - Player (inside the main window)
 
 struct ClassicPlayerView: View {
+    /// Where the Subtitles button is (window coordinates): its panel opens right above it (owner)
+    @State var subsButton: CGRect = .zero
+    /// The Subtitles panel's measured width (to centre it on its button)
+    @State var subsPanelWidth: CGFloat = 0
     @EnvironmentObject var emby: Emby
     @StateObject private var ui = PlayerUIModel(style: .classic)
     /// The playback engine (owned by `ui`, which passes its changes on).
@@ -202,7 +211,8 @@ struct ClassicPlayerView: View {
     }
 
     /// Plays a neighbouring episode, keeping the current subtitle language.
-    func play(_ ep: Item) {
+    func play(_ ep: Item, auto: Bool = false) {
+        StillWatchingSession.shared.pendingAuto = auto   // counted for "Are you still watching?"
         PlayerUIModel.quietNextStart = true   // the next episode opens without the controls
         if emby.syncPlay.group.pick(ep.Id) { return }   // SyncPlay phase 4: in a group, everyone switches
         guard !ui.switching else { return }
@@ -221,6 +231,33 @@ struct ClassicPlayerView: View {
             emby.playing = PlayRequest(item: ep, sourceId: src?.Id, sub: pick, maxBitrate: q > 0 ? q : nil,
                                        start: emby.resumeAt(ep), collection: ui.queue(for: ep))
         }
+    }
+
+    /// "Are you still watching?": Continue (button, Space, Return) resumes and starts the count over.
+    func continueWatching() {
+        StillWatchingSession.shared.counter.reset()
+        ui.stillWatchingAsk = false
+        if !model.playing { model.togglePlay() }
+    }
+
+    /// Cinema mode: a movie started from the beginning plays the server's intros first. Returns true when the
+    /// player was handed the first intro instead (the movie follows it; a failed or empty call plays the movie).
+    func playIntrosFirst() async -> Bool {
+        guard CinemaMode.wantsIntros(req) else { return false }
+        let list = await emby.intros(item.id)
+        guard !list.isEmpty, !Task.isCancelled else { return false }
+        var movie = req; movie.introsDone = true
+        PlayerUIModel.quietNextStart = true
+        emby.playing = CinemaIntros.request(list, 0, movie: movie)
+        return true
+    }
+
+    /// Cinema mode: "Skip intros" goes straight to the movie.
+    func skipCinemaIntros() {
+        guard let c = req.cinema else { return }
+        PlayerUIModel.quietNextStart = true
+        model.stop()
+        emby.playing = c.movie
     }
 
     /// SyncPlay phase 4: Jellyfin Dashboard remote control acts on this player (RemoteControl.swift).
@@ -286,14 +323,18 @@ struct ClassicPlayerView: View {
             .onTapGesture { ui.tap(clickToPause: clickToPause) }
         }
         .foregroundColor(.white)
+        .modifier(StillWatchingHook(model: model, ui: ui, item: item, stop: { close() }))   // Are you still watching?
         .onContinuousHover { ui.pointer($0) }   // real mouse moves only (not a card appearing)
         .focusable().focused($focused).focusEffectDisabled()
         .onKeyPress(.space) {
+            if ui.stillWatchingAsk { continueWatching(); return .handled }
             if classicShowUpNext, let n = nextEp { play(n); return .handled }   // next episode: no controls
+            if model.skippedIntro { model.watchIntro(); poke(); return .handled }   // 'Watch intro' pill showing: Space plays the intro (owner)
             model.togglePlay()
             poke(); return .handled
         }
         .onKeyPress(.return) {
+            if ui.stillWatchingAsk { continueWatching(); return .handled }
             if classicShowUpNext, let n = nextEp { play(n); return .handled }
             return .ignored
         }
@@ -353,7 +394,7 @@ struct ClassicPlayerView: View {
             if PlayerUIModel.takeQuietStart() { ui.startQuiet() } else { poke() }   // next episode: no controls
             await ui.loadEpisodes(emby, item)
         }
-        .task { await model.start(emby, req) }
+        .task { if await playIntrosFirst() { return }; await model.start(emby, req) }
         .onDisappear { model.stop(); if emby.playing == nil { RemoteControls.detach() } }   // keep keys when switching episodes
         // Closing the player window (red button or ⌘W) stops playback, like Esc (the Glass player does the same)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { n in
@@ -366,7 +407,8 @@ struct ClassicPlayerView: View {
         .onChange(of: Int(model.time / 10)) { RemoteControls.update(item, model) }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { _ in
             if emby.syncPlay.group.itemEnded() { return }   // SyncPlay phase 4: the group's next item
-            if let n = ui.shouldAutoPlayNext(autoNext: autoNext, item) { play(n) } else { close() }
+            if let c = req.cinema { PlayerUIModel.quietNextStart = true; model.stop(); emby.playing = c.next; return }   // Cinema mode
+            if let n = ui.shouldAutoPlayNext(autoNext: autoNext, item) { play(n, auto: true) } else { close() }
         }
     }
 
@@ -385,7 +427,7 @@ struct ClassicPlayerView: View {
                     Spinner(inPlayer: true).controlSize(.small)
                     Text("Loading subtitles…").cvFont(14, weight: .medium).glossyLettering()
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, Glass3DTokens.Space.m).padding(.vertical, Glass3DTokens.Space.s)
                 .modifier(TimeBubble(classic: true))   // dark glass, as the time above the timeline
                 .padding(.bottom, subLift(size))
             }.frame(maxWidth: .infinity).allowsHitTesting(false)
@@ -402,9 +444,9 @@ struct ClassicPlayerView: View {
                     .foregroundColor(color)
                     .multilineTextAlignment(.center)
                     .modifier(SubShadow(style: subShadow, color: shade))
-                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .padding(.horizontal, Glass3DTokens.Space.m).padding(.vertical, Glass3DTokens.Space.xs)
                     .background(Color.black.opacity(Self.bgs.first { $0.0 == subBg }?.2 ?? 0))
-                    .cornerRadius(4)
+                    .cornerRadius(Glass3DTokens.Radius.tag)
                     .padding(.horizontal, size.width * 0.08)
                     .padding(.bottom, subLift(size))
             }
@@ -438,7 +480,7 @@ struct ClassicPlayerView: View {
             }.frame(width: 160).handCursor()
             iconButton(ui.volumeIcon, size: 18) { ui.toggleMute() }.helpLabel(model.volume == 0 ? "Unmute" : "Mute")
         }
-        .padding(.horizontal, 20).padding(.top, 14)
+        .padding(.horizontal, Glass3DTokens.Space.xl).padding(.top, Glass3DTokens.Space.l)
     }
 
     // MARK: Bottom bar
@@ -469,7 +511,7 @@ struct ClassicPlayerView: View {
                 Spacer()
                 if !classic {   // Glass3D: subtitles, audio, quality & speed are in the glass bar
                     iconButton("captions.bubble", on: ui.panel != nil) {
-                        withAnimation(.easeOut(duration: 0.2)) { ui.toggleMediaPanel() }
+                        withAnimation(Glass3DTokens.Motion.spring) { ui.toggleMediaPanel() }
                     }.helpLabel("Subtitles, audio, quality & speed")
                 }
             }
@@ -516,9 +558,10 @@ struct ClassicPlayerView: View {
                     }.helpLabel(ui.isFullScreen ? "Exit full screen (F)" : "Full screen (F)")
                 }
             }
-            .padding(.top, 4)
+            .modifier(PlayerControlCapsule(on: false))   // owner: no big capsule, the controls as before round 2
+            .padding(.top, Glass3DTokens.Space.xs)
         }
-        .padding(.horizontal, 34).padding(.bottom, 24)
+        .padding(.horizontal, Glass3DTokens.Space.page).padding(.bottom, 24)
     }
 
     @ViewBuilder func iconButton(_ name: String, size: CGFloat = 22, on: Bool = false, _ action: @escaping () -> Void) -> some View {
@@ -549,33 +592,55 @@ struct ClassicPlayerView: View {
         switch ui.panel {
         case .subtitles:
             if classic {
-                // Right above its button (top right of the controls), growing from it
-                VStack { Spacer(); HStack { Spacer(); mediaPanel } }
-                    .padding(.top, 84).padding(.bottom, 196).padding(.trailing, 30)
-                    .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
+                if subsButton != .zero {
+                    // Directly above the Subtitles button, centred on it, growing from it (owner)
+                    GeometryReader { g in
+                        let o = g.frame(in: .global)
+                        let bottom = subsButton.minY - o.minY - Glass3DTokens.Space.xs - 2
+                        let edge = Glass3DTokens.Space.l
+                        // Offsets from the bottom-left corner (alignment guides of a lone ZStack child don't move it)
+                        // Placed like the bar's own menus (Audio, Quality): left edge on the button's left edge, 6 pt above it
+                        let x = min(max(edge, subsButton.minX - o.minX), max(edge, g.size.width - subsPanelWidth - edge))
+                        ZStack(alignment: .bottomLeading) {
+                            Color.clear
+                            mediaPanel.closesWhenPointerLeaves { ui.panel = nil }
+                                .fixedSize()
+                                .background(GeometryReader { p in Color.clear.preference(key: SubtitlesPanelWidthKey.self, value: p.size.width) })
+                                .modifier(PopsFromBottomLeading(ready: subsPanelWidth > 0))   // grows out of its button
+                                .offset(x: x, y: -(g.size.height - bottom))
+                        }
+                        .frame(width: g.size.width, height: g.size.height)
+                        .onPreferenceChange(SubtitlesPanelWidthKey.self) { subsPanelWidth = $0 }
+                    }
+                    .transition(.opacity)   // the panel itself grows from its button (PopsFromBottomLeading)
+                } else {
+                    VStack { Spacer(); HStack { Spacer(); mediaPanel.closesWhenPointerLeaves { ui.panel = nil } } }
+                        .padding(.top, 84).padding(.bottom, 196).padding(.trailing, Glass3DTokens.Space.xxl)
+                        .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
+                }
             } else {
-                HStack { Spacer(); mediaPanel }
+                HStack { Spacer(); mediaPanel.closesWhenPointerLeaves { ui.panel = nil } }
                     .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         case .appearance:
             if classic {   // placed and faded like the other panels
-                HStack { Spacer(); appearancePanel }
+                HStack { Spacer(); appearancePanel.closesWhenPointerLeaves { ui.panel = nil } }
                     .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
-                HStack { Spacer(); appearancePanel }.transition(.move(edge: .trailing))
+                HStack { Spacer(); appearancePanel.closesWhenPointerLeaves { ui.panel = nil } }.transition(.move(edge: .trailing))
             }
         case .episodes:
-            HStack { Spacer(); if ui.inCollection { collectionPanel } else { classicEpisodesPanel } }
+            HStack { Spacer(); Group { if ui.inCollection { collectionPanel } else { classicEpisodesPanel } }.closesWhenPointerLeaves { ui.panel = nil } }
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case .chapters:
-            HStack { Spacer(); classicChaptersPanel }
+            HStack { Spacer(); classicChaptersPanel.closesWhenPointerLeaves { ui.panel = nil } }
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case .syncPlay:
-            HStack { Spacer(); ClassicSyncPlayPanel(group: emby.syncPlay.group, classic: classic) { ui.panel = nil } }
+            HStack { Spacer(); ClassicSyncPlayPanel(group: emby.syncPlay.group, classic: classic) { ui.panel = nil }.closesWhenPointerLeaves { ui.panel = nil } }
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case nil: EmptyView()
@@ -586,10 +651,10 @@ struct ClassicPlayerView: View {
         let reset = { subTextSize = "normal"; subColor = "white"; subShadow = "drop"; subBg = "none"; subBottom = 10 }
         if classic {
             Button(action: reset) {
-                Text("Reset to Default").cvFont(13, weight: .semibold).padding(.horizontal, 16).frame(minHeight: 34).classicGlassPill()
+                Text("Reset to Default").cvFont(13, weight: .semibold).padding(.horizontal, Glass3DTokens.Space.l).frame(minHeight: 34).classicGlassPill()
             }.buttonStyle(HoverButton())
         } else {
-            Button("Reset to Default", action: reset)
+            Button("Reset to Default", action: reset).buttonStyle(GlassButtonStyle(.secondary))
         }
     }
 
@@ -599,7 +664,7 @@ struct ClassicPlayerView: View {
                 Label("Retry with transcoding", systemImage: "arrow.clockwise").classicGlassPill(size: 40, iconOnly: false)
             }.buttonStyle(HoverButton())
         } else {
-            Button("Retry with transcoding") { Task { await model.retryTranscoded(emby) } }
+            Button("Retry with transcoding") { Task { await model.retryTranscoded(emby) } }.buttonStyle(GlassButtonStyle(.secondary))
         }
     }
 
@@ -625,10 +690,10 @@ struct ClassicPlayerView: View {
     func sectionTitle(_ t: String) -> some View {
         Text(classic ? t.uppercased() : t).cvFont(classic ? 10 : 13, weight: .semibold).foregroundColor(.secondary)
             .kerning(classic ? 0.6 : 0)
-            .padding(.horizontal, classic ? 18 : 22).padding(.top, classic ? 8 : 10).padding(.bottom, 4)
+            .padding(.horizontal, classic ? 18 : 22).padding(.top, classic ? 8 : 10).padding(.bottom, Glass3DTokens.Space.xs)
     }
 
-    func panelDivider() -> some View { Divider().padding(.horizontal, 18).padding(.vertical, 6) }
+    func panelDivider() -> some View { Divider().padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.s) }
 
     /// One side panel with everything the old Subtitles, Speed and Settings popups had (Glass3D: Glass3DMediaPanel).
     @ViewBuilder var mediaPanel: some View {
@@ -656,11 +721,11 @@ struct ClassicPlayerView: View {
                         Text("\(model.subOffset) ms").cvFont(13).foregroundColor(.secondary)
                     }
                     Spacer()
-                    Button { model.subOffset -= 100 } label: { Image(systemName: "minus.circle") }.buttonStyle(.plainHand)
+                    Button { model.subOffset -= 100 } label: { Image(systemName: "minus.circle") }.buttonStyle(HoverButton(backing: true))
                         .helpLabel("Show subtitles 100 ms earlier")
-                    Button { model.subOffset = 0 } label: { Image(systemName: "arrow.counterclockwise") }.buttonStyle(.plainHand)
+                    Button { model.subOffset = 0 } label: { Image(systemName: "arrow.counterclockwise") }.buttonStyle(HoverButton(backing: true))
                         .opacity(model.subOffset == 0 ? 0.3 : 1).helpLabel("Reset offset")
-                    Button { model.subOffset += 100 } label: { Image(systemName: "plus.circle") }.buttonStyle(.plainHand)
+                    Button { model.subOffset += 100 } label: { Image(systemName: "plus.circle") }.buttonStyle(HoverButton(backing: true))
                         .helpLabel("Show subtitles 100 ms later")
                 }
                 .cvFont(classic ? 14 : 18)
@@ -698,14 +763,14 @@ struct ClassicPlayerView: View {
                                         Capsule().fill(on ? accent.opacity(0.55) : Color.white.opacity(0.06))
                                             .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0.4 : 0.15), lineWidth: 0.75))
                                     } else {
-                                        RoundedRectangle(cornerRadius: 8).fill(on ? accent : Color.white.opacity(0.1))
+                                        RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field).fill(on ? accent : Color.white.opacity(0.1))
                                     }
                                 }
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plainHand).helpLabel(PlayerUIModel.speedHelp(r))
                     }
                 }
-                .padding(.horizontal, classic ? 18 : 22).padding(.bottom, 6)
+                .padding(.horizontal, classic ? 18 : 22).padding(.bottom, Glass3DTokens.Space.s)
             }
             .padding(.vertical, classic ? 8 : 12)
         }
@@ -739,8 +804,8 @@ struct ClassicPlayerView: View {
                     Spacer()
                     Image(systemName: "chevron.down").cvFont(13, weight: .bold)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(Color.white.opacity(0.1)).cornerRadius(6)
+                .padding(.horizontal, Glass3DTokens.Space.l).padding(.vertical, Glass3DTokens.Space.m)
+                .background(Color.white.opacity(0.1)).cornerRadius(Glass3DTokens.Radius.thumb)
                 .contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).handCursor()
@@ -754,10 +819,10 @@ struct ClassicPlayerView: View {
         } else {
             HStack(spacing: 20) {
                 Button { withAnimation { ui.panel = .subtitles } } label: { Image(systemName: "xmark").cvFont(18, weight: .semibold) }
-                    .buttonStyle(.plainHand)
+                    .buttonStyle(HoverButton(backing: true))
                 Text("Subtitle Appearance").cvFont(18, weight: .bold)
             }
-            .padding(.horizontal, 28).padding(.vertical, 22)
+            .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.vertical, Glass3DTokens.Space.xl)
         }
     }
 
@@ -770,13 +835,13 @@ struct ClassicPlayerView: View {
                     dropdown("Text color", $subColor, Self.colors.map { ($0.0, $0.1) })
                     dropdown("Drop shadow", $subShadow, Self.shadows)
                     dropdown("Background color", $subBg, Self.bgs.map { ($0.0, $0.1) })
-                    Text("Subtitle Position").cvFont(20, weight: .bold).padding(.top, 8)
+                    Text("Subtitle Position").cvFont(20, weight: .bold).padding(.top, Glass3DTokens.Space.s)
                     VStack(alignment: .leading, spacing: 8) {
                         dropdown("Bottom Edge Position", $subBottom, PlayerUIModel.bottomPositions)
                         Text("Set the vertical position of the subtitles relative to the bottom of the screen.")
                             .cvFont(13).foregroundColor(.secondary)
                     }
-                    resetAppearanceButton.padding(.top, 6)
+                    resetAppearanceButton.padding(.top, Glass3DTokens.Space.s)
                 }
                 .padding(.horizontal, classic ? 20 : 28).padding(.bottom, classic ? 18 : 28)
             }
@@ -820,6 +885,7 @@ extension ClassicPlayerView {
     @ViewBuilder var classicExtraButtons: some View {
         if classic {
             Glass3DControlBar(group: emby.syncPlay.group, items: glass3DBarItems) { poke() }
+                .onPreferenceChange(SubtitlesButtonFrameKey.self) { subsButton = $0 }
         } else {
             plainExtraButtons
         }
@@ -830,18 +896,18 @@ extension ClassicPlayerView {
         var a: [Glass3DBarItem] = []
         if ui.hasEpisodeList(item) {
             a.append(Glass3DBarItem(id: "episodes", icon: "list.and.film", on: ui.panel == .episodes, help: ui.listHelp) {
-                withAnimation(.easeOut(duration: 0.2)) { ui.toggleEpisodes(item) }
+                withAnimation(Glass3DTokens.Motion.spring) { ui.toggleEpisodes(item) }
             })
         }
         if !model.chapterList.isEmpty {
             a.append(Glass3DBarItem(id: "chapters", icon: "list.bullet.rectangle", on: ui.panel == .chapters, help: "Chapters (C)") {
-                withAnimation(.easeOut(duration: 0.2)) { ui.toggleChapters() }
+                withAnimation(Glass3DTokens.Motion.spring) { ui.toggleChapters() }
             })
         }
         // Subtitles: a glass panel (tracks, then offset and appearance)
         let subsOpen = ui.panel == .subtitles || ui.panel == .appearance
         a.append(Glass3DBarItem(id: "subtitles", icon: "captions.bubble", on: subsOpen || model.sub != nil, help: "Subtitles") {
-            withAnimation(.easeOut(duration: 0.2)) { ui.panel = subsOpen ? nil : .subtitles }
+            withAnimation(Glass3DTokens.Motion.spring) { ui.panel = subsOpen ? nil : .subtitles }
         })
         if !model.audioStreams.isEmpty {
             let audio = model.audioStreams
@@ -854,7 +920,7 @@ extension ClassicPlayerView {
         a.append(Glass3DBarItem(id: "quality", icon: "dial.medium", on: model.quality != 0 || model.speed != 1,
                                 help: "Quality & speed", menu: qualitySpeedMenu))
         a.append(Glass3DBarItem(id: "syncplay", icon: "person.2.fill", on: ui.panel == .syncPlay, help: "Watch together", syncPlayOnly: true) {
-            withAnimation(.easeOut(duration: 0.2)) { ui.toggleSyncPlay() }
+            withAnimation(Glass3DTokens.Motion.spring) { ui.toggleSyncPlay() }
         })
         a.append(Glass3DBarItem(id: "info", icon: "info.circle", on: ui.showInfo, help: "Playback info (I)") { ui.showInfo.toggle() })
         if model.pipSupported {
@@ -862,7 +928,7 @@ extension ClassicPlayerView {
                                     help: "Picture in picture (P)") { model.togglePiP() })
         }
         a.append(Glass3DBarItem(id: "cast", icon: "tv.and.mediabox", on: CastPickerState.shared.open, help: "Cast") {
-            withAnimation(.easeOut(duration: 0.2)) { CastPickerState.shared.open.toggle() }
+            withAnimation(Glass3DTokens.Motion.spring) { CastPickerState.shared.open.toggle() }
         })
         a.append(Glass3DBarItem(id: "airplay", icon: "airplayvideo", on: model.airPlayActive, help: "AirPlay", routePlayer: model.player))
         a.append(Glass3DBarItem(id: "fullscreen", icon: ui.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -886,18 +952,18 @@ extension ClassicPlayerView {
         HStack(spacing: 22) {
             if ui.hasEpisodeList(item) {
                 iconButton("list.and.film", size: 18, on: ui.panel == .episodes) {
-                    withAnimation(.easeOut(duration: 0.2)) { ui.toggleEpisodes(item) }
+                    withAnimation(Glass3DTokens.Motion.spring) { ui.toggleEpisodes(item) }
                 }.helpLabel(ui.listHelp)
             }
             classicQualityMenu   // subtitles: only the floating captions button's panel
             if !model.chapterList.isEmpty {
                 iconButton("list.bullet.rectangle", size: 18, on: ui.panel == .chapters) {
-                    withAnimation(.easeOut(duration: 0.2)) { ui.toggleChapters() }
+                    withAnimation(Glass3DTokens.Motion.spring) { ui.toggleChapters() }
                 }.helpLabel("Chapters (C)")
             }
             SyncPlayPlayerButton(group: emby.syncPlay.group) {
                 iconButton("person.2.fill", size: 18, on: ui.panel == .syncPlay) {
-                    withAnimation(.easeOut(duration: 0.2)) { ui.toggleSyncPlay() }
+                    withAnimation(Glass3DTokens.Motion.spring) { ui.toggleSyncPlay() }
                 }.helpLabel("Watch together")
             }
             iconButton("info.circle", size: 18, on: ui.showInfo) { ui.showInfo.toggle() }.helpLabel("Playback info (I)")
@@ -954,6 +1020,14 @@ extension ClassicPlayerView {
     var classicCornerCards: some View {
         VStack(alignment: .trailing, spacing: 12) {
             Spacer()
+            if req.cinema != nil {
+                Button { skipCinemaIntros() } label: {
+                    Label("Skip intros", systemImage: "forward.end.fill").cvFont(16, weight: .semibold)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, Glass3DTokens.Space.xl).frame(height: 44)
+                        .searchGlass()
+                }.buttonStyle(HoverButton()).introPillConsumesClicks()
+            }
             if model.skippedIntro {
                 HStack(spacing: 12) {
                     Image(systemName: "forward.fill")
@@ -962,7 +1036,7 @@ extension ClassicPlayerView {
                         // A secondary glass pill, as Cancel on the Up next card (no bare accent text as a button)
                         Button { model.watchIntro() } label: {
                             Text("Watch intro").cvFont(14, weight: .semibold).foregroundColor(.white)
-                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .padding(.horizontal, Glass3DTokens.Space.l).padding(.vertical, Glass3DTokens.Space.s)
                                 .classicGlassPill()
                         }.buttonStyle(HoverButton())
                     } else {
@@ -970,21 +1044,23 @@ extension ClassicPlayerView {
                             .cvFont(15, weight: .semibold).foregroundColor(accent)
                     }
                 }
-                .padding(.horizontal, 18).frame(height: 44)
+                .padding(.horizontal, Glass3DTokens.Space.xl).frame(height: 44)
                 .searchGlass()
+                .introPillConsumesClicks()
+                .spaceWatchesIntro { model.watchIntro() }   // Space = Watch intro while this pill shows (owner)
                 .transition(.opacity)
             } else if model.inIntro {
                 Button { model.skipIntro() } label: {
                     Label("Skip Intro", systemImage: "forward.fill").cvFont(16, weight: .semibold)
                         .foregroundColor(.white)
-                        .padding(.horizontal, 22).frame(height: 44)
+                        .padding(.horizontal, Glass3DTokens.Space.xl).frame(height: 44)
                         .searchGlass()
-                }.buttonStyle(HoverButton())
+                }.buttonStyle(HoverButton()).introPillConsumesClicks()
             }
             if classicShowUpNext, let n = nextEp { classicUpNextCard(n).transition(.coveGlassPopIn) }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.trailing, 34)
+        .padding(.trailing, Glass3DTokens.Space.page)
         .padding(.bottom, ui.showUI ? 200 : 40)
         .animation(.easeOut(duration: 0.2), value: model.skippedIntro)
         .coveGlassPopIn(value: classicShowUpNext)   // as the bottom search pill
@@ -995,7 +1071,7 @@ extension ClassicPlayerView {
             CachedImage(url: ui.upNextImage(emby, n)) { img in
                 img.resizable().aspectRatio(contentMode: .fill)
             } placeholder: { Color.white.opacity(0.1) }
-            .frame(width: 160, height: 90).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .frame(width: 160, height: 90).clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field, style: .continuous))
             VStack(alignment: .leading, spacing: 6) {
                 Text(ui.upNextHeading(n)).cvFont(12, weight: .semibold).foregroundColor(.white.opacity(0.88))
                 Text(ui.upNextTitle(n))
@@ -1003,12 +1079,12 @@ extension ClassicPlayerView {
                 HStack(spacing: 10) {
                     Button { play(n) } label: {
                         Text("Play now").cvFont(14, weight: .semibold)
-                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .padding(.horizontal, Glass3DTokens.Space.l).padding(.vertical, Glass3DTokens.Space.s)
                             .classicGlassPill()
                     }.buttonStyle(HoverButton())
                     Button { ui.upNextCancelled = true } label: {
                         Text("Cancel").cvFont(14, weight: .semibold)
-                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .padding(.horizontal, Glass3DTokens.Space.l).padding(.vertical, Glass3DTokens.Space.s)
                             .classicGlassPill()
                     }.buttonStyle(HoverButton())
                     .helpLabel(emby.syncPlay.group.isInGroup ? GroupUpNext.cancelTip : "Cancel")
@@ -1018,7 +1094,7 @@ extension ClassicPlayerView {
             }
         }
         .modifier(Glass3DReadableText())   // the top bar tabs' text treatment (owner)
-        .padding(12)
+        .padding(Glass3DTokens.Space.m)
         .glassPanel()
         .environment(\.colorScheme, .dark)
         .onTapGesture {}
@@ -1039,13 +1115,13 @@ extension ClassicPlayerView {
                     }
                 }
                 .cvFont(12) { $0.monospacedDigit() }
-                .padding(14)
+                .padding(Glass3DTokens.Space.l)
                 .modifier(InfoSurface(classic: classic))
                 Spacer()
             }
             Spacer()
         }
-        .padding(.top, 70).padding(.leading, 20)
+        .padding(.top, 70).padding(.leading, Glass3DTokens.Space.xl)
         .allowsHitTesting(false)
     }
 
@@ -1067,12 +1143,12 @@ extension ClassicPlayerView {
                         }.labelsHidden().fixedSize()
                     }
                 }
-            }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
+            }.padding(.horizontal, Glass3DTokens.Space.xl).padding(.top, Glass3DTokens.Space.l).padding(.bottom, Glass3DTokens.Space.s)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(list) { ep in classicEpisodePickerRow(ep).id(ep.Id) }
-                    }.padding(.bottom, 10)
+                    }.padding(.bottom, Glass3DTokens.Space.m)
                 }
                 .classicScrollBars()   // thin overlay bars, only while scrolling
                 .onAppear { proxy.scrollTo(item.Id, anchor: .center) }
@@ -1089,14 +1165,14 @@ extension ClassicPlayerView {
         let played = emby.isPlayed(ep)
         return Button { if !current { ui.panel = nil; play(ep) } } label: {
             HStack(spacing: 12) {
-                CachedImage(url: emby.image(ep.Id, width: 320, plain: true)) { img in
+                CachedImage(url: emby.episodeImage(ep, width: 320)) { img in
                     img.resizable().aspectRatio(contentMode: .fill)
                 } placeholder: { Color.white.opacity(0.08) }
-                .frame(width: 120, height: 68).clipped().cornerRadius(5)
+                .frame(width: 120, height: 68).clipped().cornerRadius(Glass3DTokens.Radius.thumb)
                 .overlay {
                     if current {
                         Image(systemName: "speaker.wave.2.fill").cvFont(18).foregroundColor(.white)
-                            .padding(6).background(Circle().fill(Color.black.opacity(0.6)))
+                            .padding(Glass3DTokens.Space.s).background(Circle().fill(Color.black.opacity(0.6)))
                     }
                 }
                 .overlay {
@@ -1108,7 +1184,7 @@ extension ClassicPlayerView {
                 .overlay(alignment: .topTrailing) {
                     if played && !current {
                         Image(systemName: "checkmark.circle.fill").cvFont(14)
-                            .foregroundColor(.white).shadow(radius: 2).padding(4)
+                            .foregroundColor(.white).shadow(radius: 2).padding(Glass3DTokens.Space.xs)
                     }
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -1120,10 +1196,10 @@ extension ClassicPlayerView {
                 Spacer(minLength: 0)
             }
             .foregroundColor(classic || !current ? .white : accent)
-            .padding(.horizontal, 14).padding(.vertical, 6)
+            .padding(.horizontal, Glass3DTokens.Space.l).padding(.vertical, Glass3DTokens.Space.s)
             .background {
                 // Classic: the playing one on an accent glass band, as the chosen line in the glass lists
-                if classic && current { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accent.opacity(0.4)) }
+                if classic && current { RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card, style: .continuous).fill(accent.opacity(0.4)) }
                 else if current { Color.white.opacity(0.08) }
             }
             .contentShape(Rectangle())
@@ -1163,7 +1239,7 @@ extension ClassicPlayerView {
                         } placeholder: { Color.white.opacity(0.08) }
                     } else { Color.white.opacity(0.08) }
                 }
-                .frame(width: 112, height: 63).clipped().cornerRadius(5)
+                .frame(width: 112, height: 63).clipped().cornerRadius(Glass3DTokens.Radius.thumb)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(c.Name ?? "Chapter \(i + 1)").cvFont(15).lineLimit(2)
                     Text(fmt(c.start)).cvFont(13) { $0.monospacedDigit() }.foregroundColor(.secondary)
@@ -1171,9 +1247,9 @@ extension ClassicPlayerView {
                 Spacer()
             }
             .foregroundColor(classic || !current ? .white : accent)
-            .padding(.horizontal, classic ? 12 : 18).padding(.vertical, 7)
+            .padding(.horizontal, classic ? 12 : 18).padding(.vertical, Glass3DTokens.Space.s)
             .background {
-                if classic && current { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accent.opacity(0.4)) }
+                if classic && current { RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card, style: .continuous).fill(accent.opacity(0.4)) }
             }
             .contentShape(Rectangle())
         }.buttonStyle(PanelRowStyle(glass: classic)).padding(.horizontal, classic ? 6 : 0)
@@ -1184,4 +1260,57 @@ extension ClassicPlayerView {
 
 extension ClassicPlayerView {
     var collectionPanel: some View { CollectionPanel(ui: ui, current: item, classic: classic) { play($0) } }
+}
+
+
+/// A player panel closes by itself once the pointer has left it (owner: it stayed open until a click elsewhere).
+/// Opened with a click on its button, the pointer may never reach it: it then closes after a short while too.
+struct ClosesWhenPointerLeaves: ViewModifier {
+    let close: () -> Void
+    static let afterLeave: Double = 0.3
+    static let neverEntered: Double = 2.5
+    @State private var inside = false
+    @State private var task: Task<Void, Never>?
+    func body(content: Content) -> some View {
+        content
+            .onHover { h in
+                inside = h
+                schedule(h ? nil : Self.afterLeave)
+            }
+            .onAppear { schedule(Self.neverEntered) }
+            .onDisappear { task?.cancel() }
+    }
+    private func schedule(_ delay: Double?) {
+        task?.cancel()
+        guard let delay else { return }
+        task = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, !inside, !AirPlayMenu.open, DropdownCenter.openLists == 0 else { return }
+            withAnimation(Glass3DTokens.Motion.fast) { close() }
+        }
+    }
+}
+
+extension View {
+    func closesWhenPointerLeaves(_ close: @escaping () -> Void) -> some View { modifier(ClosesWhenPointerLeaves(close: close)) }
+}
+
+
+/// A panel growing out of the button under its bottom-left corner when it appears (owner: it popped in from the
+/// top left). Starts once the panel has been measured, so it never shows at a wrong place first.
+struct PopsFromBottomLeading: ViewModifier {
+    let ready: Bool
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown || reduceMotion ? 1 : 0.6, anchor: .bottomLeading)
+            .opacity(shown ? 1 : 0)
+            .onAppear { if ready { show() } }
+            .onChange(of: ready) { _, r in if r { show() } }
+    }
+    private func show() {
+        guard !shown else { return }
+        withAnimation(Glass3DTokens.Motion.resolved(Glass3DTokens.Motion.spring, reduceMotion: reduceMotion)) { shown = true }
+    }
 }

@@ -14,7 +14,7 @@ struct ClassicPillStyle: ViewModifier {
     let active: Bool
     func body(content: Content) -> some View {
         content.cvFont(12, weight: .medium)
-            .padding(.horizontal, 14).padding(.vertical, 8)
+            .padding(.horizontal, Glass3DTokens.Space.l).padding(.vertical, Glass3DTokens.Space.s)
             .classicGlassPill()
     }
 }
@@ -43,16 +43,31 @@ extension View {
 /// Top bar and switch hover: the chosen hover look (Settings) shaped like the selected section's pill, no pill itself.
 struct SectionHoverGlow: ViewModifier {
     let on: Bool
+    /// The section's id in the top bar: with Sliding light, the bar's sections share one gliding highlight
+    var slideId: String? = nil
     @State private var hover = false
+    @State private var location: CGPoint?
+    @AppStorage("classicHover") private var style = "fog"
+    @Environment(\.topBarSlide) private var slide
     func body(content: Content) -> some View {
         content
             .background {
-                // The chosen hover look, as the buttons
-                ClassicHoverEffect(shown: on && hover)
-                    .opacity(on && hover ? 1 : 0)
-                    .allowsHitTesting(false)
+                if HoverStyle.slides(style), let slide, let slideId {
+                    TopBarSlideHighlight(id: on ? slideId : "", slide: slide, state: slide.state)
+                } else {
+                    // The chosen hover look, as the buttons
+                    ClassicHoverEffect(shown: on && hover, location: location)
+                        .opacity(on && hover ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
             }
-            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+            .onHover { h in
+                withAnimation(Glass3DTokens.Motion.fast) { hover = h }
+                if let slide, let slideId, on { slide.state.hover(slideId, h) }
+            }
+            .onContinuousHover { phase in   // Spotlight follows the pointer
+                if case .active(let p) = phase { location = p } else { location = nil }
+            }
     }
 }
 
@@ -61,14 +76,14 @@ struct PanelSurface: ViewModifier {
     let classic: Bool
     @Environment(\.appBG) private var bg
     @ViewBuilder func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Glass3DTokens.Radius.hero, style: .continuous)
         if classic {
             content.background(shape.fill(bg.opacity(0.75))).clipShape(shape)
                 .modifier(ClassicClearGlass(shape: shape))
-                .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+                .g3Shadow(Glass3DTokens.Menu.shadow)   // the level-3 shadow
         } else {
             content.background(.ultraThinMaterial.opacity(0.95)).background(Color(white: 0.15).opacity(0.85))
-                .cornerRadius(14)
+                .cornerRadius(Glass3DTokens.Radius.panel)
         }
     }
 }
@@ -126,24 +141,24 @@ struct ClassicPosterCard: View {
     var body: some View {
         let played = emby.isPlayed(item)
         NavigationLink(value: item) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                 ZStack(alignment: .topTrailing) {
                     CachedImage(url: emby.image(item.posterId, width: 360)) { p in
                         p.resizable().aspectRatio(contentMode: .fill)
                     } placeholder: {
-                        ZStack { Color(white: 0.15); Text(item.Name).cvFont(10, weight: .regular).padding(6) }
+                        ZStack { Color(white: 0.15); Text(item.Name).cvFont(10, weight: .regular).padding(Glass3DTokens.Space.s) }
                     }
                     .frame(width: 150, height: 225).clipped()
                     .watchedDim(played)
                 }
-                .overlay(alignment: .bottom) {
-                    let f = emby.progressFraction(item)
-                    if f > 0, f < 1, !played {
-                        ProgressView(value: f).padding(.horizontal, 8).padding(.bottom, 8)
-                    }
+                .overlay {
+                    // the Resume ring (owner: no bottom progress lines)
+                    if emby.showsResume(item) { ResumeRingMark(fraction: emby.progressFraction(item)) }
                 }
-                .cornerRadius(8)
-                .modifier(ClassicLightCard(radius: 8, hover: hover, accent: Theme.accent(accentName), size: CGSize(width: 150, height: 225)))
+                .cornerRadius(Glass3DTokens.Radius.field)
+                .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.field, hover: hover, accent: Theme.accent(accentName), size: CGSize(width: 150, height: 225)))
+                // Soft light following the pointer on the hovered poster, under the badges (owner: no tilt)
+                .posterShine(hover: hover, radius: Glass3DTokens.Radius.field)
                 // ♡ ★ ✓ as on the library grid: after the clip and the glass edge, so their soft shadow isn't cut off
                 // and the lit hover edge / sheen never wash over their dark glass (the grid masks them out too)
                 .overlay { PosterBadgesOverlay(item: item, hover: hover).environment(\.posterBadgeHalo, hover) }
@@ -167,8 +182,8 @@ struct ClassicPosterCard: View {
 
 extension View {
     /// `play`: size of the play button shown on hover (0 = none).
-    func classicHoverLift(play: CGFloat = 0, playTip: String? = nil, onPlay: (() -> Void)? = nil) -> some View {
-        modifier(SelfHoverLift(play: play, onPlay: onPlay, playTip: playTip))
+    func classicHoverLift(play: CGFloat = 0, playTip: String? = nil, lift: Bool = true, onPlay: (() -> Void)? = nil) -> some View {
+        modifier(SelfHoverLift(play: play, onPlay: onPlay, playTip: playTip, lift: lift))
     }
 }
 
@@ -176,15 +191,8 @@ extension View {
 struct ClassicPageTitle: View {
     let text: String
     var icon: String? = nil
-    static func icon(_ kind: String?) -> String {
-        switch kind {
-        case "movies": return "film"
-        case "tvshows": return "tv"
-        case "boxsets": return "square.stack"
-        case "music": return "music.note"
-        case "homevideos": return "video"
-        default: return "folder"
-        }
+    static func icon(_ kind: String?, name: String = "", style: ToolbarStyle = .classic) -> String {
+        LibraryIcon.symbol(kind: kind, name: name, style: style)
     }
     var body: some View {
         HStack(spacing: 8) {
@@ -204,7 +212,7 @@ struct Text3D: View {
     var thick = false
     var weight: Font.Weight = .heavy
     @ViewBuilder var glyph: some View {
-        if let image { image.cvFont(size * 0.85, weight: .bold) } else { Text(text).cvFont(size, weight: weight) }
+        if let image { image.cvFont(size * 0.85, weight: .bold) } else { Text(text).cvFont(size, weight: weight).lineLimit(1).fixedSize() }   // never wraps (owner: "Pla/y")
     }
     var body: some View {
         let depth = max(2, Int(size / 6))

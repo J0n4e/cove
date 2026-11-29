@@ -120,12 +120,17 @@ struct SeasonDeck: View {
             img.resizable().aspectRatio(contentMode: .fill)
         } placeholder: { ZStack { Color(white: 0.15); Text(title(n)).cvFont(10, weight: .regular) } }
         .frame(width: w, height: h).clipped()   // no name on the card: season and movie covers show their own
-        .cornerRadius(10)
+        .cornerRadius(Glass3DTokens.Radius.row)
         .modifier(ClassicLightCard(radius: 10, accent: Theme.accent(accentName), size: CGSize(width: w, height: h),
                                    tracksHover: k == 0))   // the posters' light glass edge; glow on the front card
-        .overlay(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(Double(k) * 0.22)))
+        .overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.row).fill(Color.black.opacity(Double(k) * 0.22)))
         .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
     }
+}
+
+/// Which card the deck's see-through link layer opens: only the front card (k == 0) of a collection.
+enum DeckFrontLink {
+    static func target<T>(k: Int, item: T?) -> T? { k == 0 ? item : nil }
 }
 
 /// A two-finger trackpad swipe over a card deck: one card per swipe (left = next, right = previous), whatever
@@ -179,7 +184,7 @@ struct ClassicCastTile: View {
     @State private var hover = false
     var body: some View {
         let big = castSize == "large"
-        VStack(spacing: 6) {
+        VStack(spacing: Glass3DTokens.Space.s) {
             CachedImage(url: emby.image(p.Id, width: big ? 360 : 240)) { img in
                 img.resizable().aspectRatio(contentMode: .fill)
             } placeholder: {
@@ -270,13 +275,14 @@ struct ClassicDetailView: View {
                 // Fill the page width without growing it: a filled image sized by its own width made the whole
                 // page wider than the window (pushing the Top bar's Search and Settings off screen)
                 Color.clear.frame(height: 520)
-                    .overlay { ClassicBackdrop(id: item.backdropId ?? item.Id) }
+                    .overlay { ClassicBackdrop(id: item.backdropId ?? item.Id).kenBurns(seed: item.id) }
                     .clipped().opacity(0.35)
                 LinearGradient(colors: [Color.clear, bg], startPoint: .top, endPoint: .bottom)
             }.frame(height: 520) }
         }
         .background(bg)
         .task { model.bind(emby); await model.load() }
+        .modifier(RefreshAfterPlayback { await model.refreshEpisodes() })
         .onChange(of: model.srcIdx) { model.sourceChanged() }
         .onChange(of: model.season) { model.seasonChanged() }
         .navigationBarBackButtonHidden(true)
@@ -291,12 +297,12 @@ struct ClassicDetailView: View {
     var showBanner: some View {
         ZStack(alignment: .bottomLeading) {
             Color.clear.frame(maxWidth: .infinity).frame(height: max(pageH, 420))
-                .overlay { Backdrop(id: item.backdropId ?? item.Id, width: 2560) }.clipped()
+                .overlay { Backdrop(id: item.backdropId ?? item.Id, width: 2560).kenBurns(seed: item.id) }.clipped()
             LinearGradient(stops: [.init(color: .black.opacity(0.75), location: 0), .init(color: .clear, location: 0.6)],
                            startPoint: .leading, endPoint: .trailing)
             LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: bg.opacity(0.7), location: 0.8),
                                    .init(color: bg, location: 1)], startPoint: .top, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
                 TitleLogo(item: item, height: 110, font: 56)
                 meta
                 // A movie keeps its version, audio, subtitle and quality choices (a show picks per episode)
@@ -306,10 +312,12 @@ struct ClassicDetailView: View {
                     streamsRow.frame(width: 900, alignment: .leading)
                 }
                 buttons
+                resumeProgress
                 if !item.isSeries, let tag = model.full?.Taglines?.first { Text(tag).cvFont(13, weight: .bold) }
                 Text(item.Overview ?? "").cvFont(15).lineLimit(3)
                     .foregroundColor(.white.opacity(0.85)).frame(maxWidth: 520, alignment: .leading)
             }
+            .modifier(DetailInfoPanel())   // layered depth: the info on a glass panel over the backdrop
             .padding(.leading, 80).padding(.bottom, 56).padding(.trailing, item.isSeries || item.isBox ? 600 : 80)
             if item.isBox && !model.boxMovies.isEmpty {
                 // A collection's movies as a deck, oldest first, the year under the front one
@@ -326,7 +334,7 @@ struct ClassicDetailView: View {
                            watched: { emby.isPlayed(movies[$0]) },
                            noun: "movie")
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(.trailing, 44).padding(.bottom, 30)
+                    .padding(.trailing, 44).padding(.bottom, Glass3DTokens.Space.xxl)
                     .transition(.opacity)
             }
             if model.seasonNumbers.count > 1 {
@@ -363,26 +371,27 @@ struct ClassicDetailView: View {
                        badge: { model.unwatched($0) },
                        seasonItem: { n in model.seasonItem(n) },
                        episodes: { n in model.episodes(inSeason: n) })
-                    .padding(.trailing, 40)   // in line with the episodes' right edge
+                    .padding(.trailing, Glass3DTokens.Space.pageWide)   // in line with the episodes' right edge
                 }
             }
     }
 
     var headerBody: some View {
-        HStack(alignment: .top, spacing: 28) {
+        HStack(alignment: .top, spacing: Glass3DTokens.Space.xxl) {
             CachedImage(url: emby.image(item.id, width: 500)) { img in
                 img.resizable().aspectRatio(contentMode: .fill)
             } placeholder: { ZStack { Color(white: 0.15); Text(item.Name).padding() } }
             .frame(width: item.isEpisode ? 320 : 220, height: item.isEpisode ? 180 : 330)
-            .clipped().cornerRadius(10)
-            .modifier(ClassicLightCard(radius: 10,
+            .clipped().cornerRadius(Glass3DTokens.Radius.row)
+            .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.row,
                                        size: item.isEpisode ? CGSize(width: 320, height: 180) : CGSize(width: 220, height: 330)))   // the posters' light glass edge and sheen, as the cards
-            .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
-            VStack(alignment: .leading, spacing: 14) {
+            .g3Shadow(Glass3DTokens.shadowLarge)   // level-2 depth under the poster
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
                 Text(item.Name).cvFont(46, weight: .black)
                 meta
                 if !model.simple { streamsRow }
                 buttons
+                resumeProgress
                 if let tag = model.full?.Taglines?.first { Text(tag).cvFont(13, weight: .bold) }
                 Text(item.Overview ?? "").frame(maxWidth: 760, alignment: .leading)
                 let directors = (model.full?.People ?? []).filter { $0.`Type` == "Director" }.map { $0.Name }
@@ -391,7 +400,8 @@ struct ClassicDetailView: View {
                         .cvFont(12, weight: .regular)
                 }
             }
-        }.padding(.horizontal, 40).padding(.top, 40)
+            .modifier(DetailInfoPanel())   // layered depth: the info on a glass panel over the backdrop
+        }.padding(.horizontal, Glass3DTokens.Space.pageWide).padding(.top, Glass3DTokens.Space.pageWide)
     }
 
     var meta: some View {
@@ -403,8 +413,8 @@ struct ClassicDetailView: View {
             if let y = item.ProductionYear { Text(String(y)) }
             if let t = model.full?.RunTimeTicks { Text(runtimeText(t)) }
             if let o = model.full?.OfficialRating {
-                Text(o).cvFont(10, weight: .regular).padding(.horizontal, 5).padding(.vertical, 1)
-                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary))
+                Text(o).cvFont(10, weight: .regular).padding(.horizontal, Glass3DTokens.Space.xs).padding(.vertical, 1)
+                    .overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.tag).stroke(Color.secondary))
             }
             if let g = model.full?.Genres?.first { Text(g) }
             if let t = model.full?.RunTimeTicks, !model.simple { Text("Ends at " + endsAtText(t)) }
@@ -426,7 +436,7 @@ struct ClassicDetailView: View {
                 }
             }
             if let v = model.streams("Video").first {
-                HStack(spacing: 6) { Text("Video").foregroundColor(.secondary); Text(v.DisplayTitle ?? "") }
+                HStack(spacing: Glass3DTokens.Space.s) { Text("Video").foregroundColor(.secondary); Text(v.DisplayTitle ?? "") }
             }
             if !model.streams("Audio").isEmpty {
                 labeled("Audio") {
@@ -454,41 +464,75 @@ struct ClassicDetailView: View {
         }
     }
 
+    /// Under the buttons when there is a resume point (owner's example): a thin bar of how far you got and
+    /// "1h 4m remaining" (for a show: the episode Play/Resume starts).
+    @ViewBuilder var resumeProgress: some View {
+        // Collections: the film the Resume button continues (same rule as that button)
+        let target: Item? = item.isBox
+            ? CollectionPlay.resumeIndex(films: model.kids, position: { emby.showsResume($0) ? emby.resumeAt($0) : 0 }, played: { _ in false }).map { model.kids[$0] }
+            : model.playTarget
+        if let t = target, emby.resumeAt(t) > 0 {
+            let f = emby.progressFraction(t)
+            let total = Double(t.RunTimeTicks ?? 0) / 10_000_000
+            if f > 0 && f < 1 && total > 0 {
+                HStack(spacing: Glass3DTokens.Space.m) {
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.25))
+                        Capsule().fill(Theme.accent(accentName)).frame(width: Self.progressWidth * f)
+                    }
+                    .frame(width: Self.progressWidth, height: 4)
+                    Text((item.isBox ? t.Name + " · " : "") + Self.remainingText(seconds: total - emby.resumeAt(t))).cvFont(13, weight: .medium)
+                        .foregroundColor(Glass3DTokens.Grey.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+    static let progressWidth: CGFloat = 210
+    /// "1h 4m remaining", "23m remaining", "<1m remaining"
+    static func remainingText(seconds: Double) -> String {
+        let m = Int(max(0, seconds) / 60), h = m / 60
+        if m < 1 { return "<1m remaining" }
+        return h > 0 ? "\(h)h \(m % 60)m remaining" : "\(m)m remaining"
+    }
+
     var buttons: some View {
         let played = emby.isPlayed(item)
         let fav = emby.isFav(item)
-        // All the same size and shape: 44-pt glass pills
-        return HStack(spacing: 10) {
+        // All the same height (DetailInfoPanel.buttonHeight), one button family (HoverButton = GlassButtonStyle.lift)
+        return HStack(spacing: Glass3DTokens.Space.m) {
             let r = model.resumePoint
             if item.isBox {   // Play collection (+ Resume <film>): collection mode, Glass3DCollectionPlay.swift
                 CollectionPlayButtons(collection: item, films: model.kids)
             } else {
                 Button { model.playNow(from: r > 0 ? 0 : nil) } label: {
-                    Label(model.playLabel, systemImage: "play.fill").classicGlassPill(size: 44, iconOnly: false)
+                    // Primary: solid accent with the glossy top edge (owner), same 44-pt height as the rest
+                    Label(model.playLabel, systemImage: "play.fill").classicGlassPill(size: DetailInfoPanel.buttonHeight, iconOnly: false)   // glass like the other buttons, no red fill (owner)
                 }.buttonStyle(HoverButton()).accessibilityLabel(r > 0 ? model.playLabel + " from the beginning" : model.playLabel)
             }
             if r > 0 {
                 Button { model.playNow() } label: {
                     // Short (owner): the time alone says a resume is there; the full text is the tooltip
-                    Label(timeString(r), systemImage: "arrow.uturn.forward").classicGlassPill(size: 44, iconOnly: false)
+                    Label(timeString(r), systemImage: "arrow.uturn.forward").classicGlassPill(size: DetailInfoPanel.buttonHeight, iconOnly: false)
                 }.buttonStyle(HoverButton()).tip("Resume from \(timeString(r))").accessibilityLabel("Resume from \(timeString(r))")
             }
             WatchTogetherButton(item: model.playTarget, start: r, classic: true)
             if model.playTarget != nil || item.isBox { DetailTvButtons(model: model) }
             if let u = SafeLink.url(model.full?.RemoteTrailers?.first?.Url) {
                 Button { Trailer.open(u, item: item, emby: emby) } label: {
-                    Label("Trailer", systemImage: "film").classicGlassPill(size: 44).glass3DRoundOutline()
+                    Label("Trailer", systemImage: "film").classicGlassPill(size: DetailInfoPanel.buttonHeight).glass3DRoundOutline()
                 }.buttonStyle(HoverButton()).helpLabel("Trailer")
             }
             Button { Task { await emby.setItemPlayed(item, !played, name: item.Name, rollback: false) } } label: {
                 Label(played ? "Watched" : "Mark as Watched", systemImage: played ? "checkmark.circle.fill" : "checkmark.circle")
-                    .classicGlassPill(size: 44).glass3DRoundOutline()
+                    .symbolSwap()
+                    .classicGlassPill(size: DetailInfoPanel.buttonHeight).glass3DRoundOutline()
             }.buttonStyle(HoverButton()).helpLabel(item.isBox ? CollectionWatched.tip(played: played, count: emby.boxFilms[item.id]?.count) : played ? "Mark as unwatched" : "Mark as watched")
             Button { Task { await emby.setFav(item.id, !fav, name: item.Name) } } label: {
                 Label { Text(fav ? "Favorite" : "Add to Favorites") } icon: {
                     if fav { FavHeart(size: 17) } else { Image(systemName: "heart") }
                 }
-                .classicGlassPill(size: 44).glass3DRoundOutline()
+                .classicGlassPill(size: DetailInfoPanel.buttonHeight).glass3DRoundOutline()
             }.buttonStyle(HoverButton()).helpLabel(fav ? "Remove from Favorites" : "Add to Favorites")
             // Admins: the ⋯ tools right after ♡, with the other actions (owner), before the divider and ★
             ItemAdminButton(item: item) { Task { await model.load() } }
@@ -514,11 +558,11 @@ struct ClassicDetailView: View {
                 } placeholder: {
                     ZStack { Color(white: 0.15); Text(title) }
                 }
-                .frame(width: 170, height: 255).clipped().cornerRadius(8)
+                .frame(width: 170, height: 255).clipped().cornerRadius(Glass3DTokens.Radius.field)
                 .modifier(ClassicLightCard(radius: 8, accent: Theme.accent(accentName), size: CGSize(width: 170, height: 255),
                                            tracksHover: true))   // the posters' light glass edge   // glass card, as the posters
                 // Selected season: an accent ring (it used to come out white)
-                .overlay { if selected { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent(accentName), lineWidth: 2.5) } }
+                .overlay { if selected { RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field).strokeBorder(Theme.accent(accentName), lineWidth: 2.5) } }
                 .classicHoverLift()
                 // v1.19.0: ♡ / ✓ badge buttons as on posters (✓ marks the whole season; shows the unwatched count)
                 .itemBadges(sItem, .season, children: model.episodes(inSeason: n), unwatched: model.unwatched(n) ?? 0)
@@ -529,13 +573,13 @@ struct ClassicDetailView: View {
 
     var seasonRow: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Glass3DRowHeading(title: "Seasons").padding(.horizontal, 40)
+            Glass3DRowHeading(title: "Seasons").padding(.horizontal, Glass3DTokens.Space.pageWide)
             if seasonLayout == "grid" {
                 // All seasons at once, wrapped onto as many lines as needed
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 170), spacing: 18, alignment: .top)],
                           alignment: .leading, spacing: 18) {
                     ForEach(model.seasonNumbers, id: \.self) { n in seasonPoster(n) }
-                }.padding(.horizontal, 40).padding(.vertical, 8)
+                }.padding(.horizontal, Glass3DTokens.Space.pageWide).padding(.vertical, Glass3DTokens.Space.s)
             } else {
                 ArrowScrollRow(ids: model.seasonNumbers, itemWidth: 170) { n in seasonPoster(n) }
             }
@@ -546,12 +590,15 @@ struct ClassicDetailView: View {
         let multi: Bool = model.seasonNumbers.count > 1
         let heading: String = multi ? model.seasonTitle(model.currentSeason) : "Episodes"
         return HStack(spacing: 16) {
-            Text(heading).cvFont(Glass3DTokens.Text.section, weight: .bold)
+            SectionHeader(title: heading, style: .page)
+            // Many seasons: jump straight to one (owner: swiping 30 cards is too much)
+            if multi { SeasonPickerMenu(seasons: model.seasonNumbers, title: { model.seasonTitle($0) },
+                                        selected: model.currentSeason) { model.season = $0 } }
             if model.canFilterWatched {
                 // A secondary glass pill (no bare accent text as a button)
                 Button { model.showAllEps.toggle() } label: {
                     Text(model.showAllEps ? "Hide watched" : "Show all").cvFont(12, weight: .semibold).foregroundColor(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .padding(.horizontal, Glass3DTokens.Space.m).padding(.vertical, Glass3DTokens.Space.xs)
                         .classicGlassPill()
                 }.buttonStyle(HoverButton())
             }
@@ -563,19 +610,19 @@ struct ClassicDetailView: View {
                             options: [("", defaultSubLabel)] + (subAlwaysOn ? [("off", "Off")] : [])
                                 + model.epLangs.map { ($0.code, $0.name) })
             }
-        }.padding(.horizontal, 40).padding(.top, 10)
+        }.padding(.horizontal, Glass3DTokens.Space.pageWide).padding(.top, Glass3DTokens.Space.m)
     }
 
     /// Netflix-style episode row: big number, clean 16:9 still with progress, title + length, summary.
     func episodeRow(_ ep: Item) -> some View {
         let played: Bool = emby.isPlayed(ep)
         let pct: Double = emby.progressFraction(ep) * 100
-        let hasProgress: Bool = pct > 0 && pct < 100 && !played
+        let hasProgress: Bool = emby.showsResume(ep)   // same rule as the Resume button (owner)
         return NavigationLink(value: ep) {
             HStack(alignment: .center, spacing: 18) {
                 Text("\(ep.IndexNumber ?? 0)").cvFont(26, weight: .semibold)
                     .foregroundColor(.secondary).frame(width: 40)
-                CachedImage(url: emby.image(ep.id, width: 480, plain: true)) { img in
+                CachedImage(url: emby.episodeImage(ep, width: 480)) { img in
                     img.resizable().aspectRatio(contentMode: .fill)
                 } placeholder: { Color(white: 0.15) }
                 .frame(width: 220, height: 124).clipped()
@@ -587,7 +634,7 @@ struct ClassicDetailView: View {
                     model.playEpisode(ep, from: ProgressStyle.centreStart(hasProgress: hasProgress))
                 }
                 .itemBadges(ep, .episode, inset: 6)   // ♡ / ✓ top right, as on posters
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(ep.Name).cvFont(16, weight: .semibold).lineLimit(1)
                         Spacer()
@@ -596,11 +643,11 @@ struct ClassicDetailView: View {
                     if showEpDesc { Text(ep.Overview ?? "").lineLimit(3).cvFont(12, weight: .regular).foregroundColor(.secondary) }
                 }
             }
-            .padding(.vertical, 14)
+            .padding(.vertical, Glass3DTokens.Space.l)
             .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1) }
             .contentShape(Rectangle())
         }.handCursor()
-        .buttonStyle(.plainHand).padding(.horizontal, 40)
+        .buttonStyle(.plainHand).padding(.horizontal, Glass3DTokens.Space.pageWide)
     }
 
     var episodesList: some View {
@@ -616,9 +663,9 @@ struct ClassicDetailView: View {
                         if let ep = eps.first(where: { $0.id == id }) { episodeTile(ep).frame(width: 300) }
                     }
                 } else if epLayout == "grid" {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 18)], spacing: 22) {
-                        ForEach(eps) { ep in episodeTile(ep) }
-                    }.padding(.horizontal, 40)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 18) {
+                        ForEach(eps) { ep in episodeTile(ep, grid: true) }
+                    }.padding(.horizontal, Glass3DTokens.Space.pageWide - Glass3DTokens.Space.edgeRoom)   // the cards' 2 pt room keeps the old alignment
                 } else {
                     VStack(alignment: .leading, spacing: 12) { ForEach(eps) { ep in episodeRow(ep) } }
                 }
@@ -642,7 +689,7 @@ struct ClassicDetailView: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(.plainHand).helpLabel(m.0 == "row" ? "Row view" : m.0 == "grid" ? "Grid view" : "List view")
             }
-        }.padding(4).frame(height: 44).classicClearGlass()
+        }.padding(Glass3DTokens.Space.xs).frame(height: 44).classicClearGlass()
     }
 
 
@@ -663,67 +710,98 @@ struct ClassicDetailView: View {
         }
     }
 
-    func episodeTile(_ ep: Item) -> some View {
+    /// `grid`: the series page grid's Netflix-style card — a dark level-2 glass panel holding the rounded 16:9 still,
+    /// a bold "N. Title" line and up to 3 lines of Overview. The text area has a fixed height (1 + 3 lines) so every
+    /// card in a grid row is equally tall. The row layout (grid: false) is unchanged.
+    func episodeTile(_ ep: Item, grid: Bool = false) -> some View {
         let played: Bool = emby.isPlayed(ep)
         let pct: Double = emby.progressFraction(ep) * 100
-        let hasProgress: Bool = pct > 0 && pct < 100 && !played
+        let hasProgress: Bool = emby.showsResume(ep)   // same rule as the Resume button (owner)
         return NavigationLink(value: ep) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topTrailing) {
-                    CachedImage(url: emby.image(ep.id, width: 520, plain: true)) { img in
-                        img.resizable().aspectRatio(contentMode: .fill)
-                    } placeholder: { Color(white: 0.15) }
-                    .frame(minWidth: 0, maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
-                    .clipped()
+                    // A fixed 16:9 frame; the picture fills it and is cut to it, so a portrait poster can't make
+                    // its card (and the whole grid row) taller
+                    Color.clear.frame(minWidth: 0, maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
+                        .overlay {
+                            CachedImage(url: emby.episodeImage(ep, width: 520)) { img in
+                                img.resizable().aspectRatio(contentMode: .fill)
+                            } placeholder: { Color(white: 0.15) }
+                            .modifier(ZoomInsideOnHover(active: grid))   // grid: zooms inside its frame on hover (owner)
+                        }
+                        .clipped()
                     .watchedDim(played)
                     ThumbnailScrim()   // soft dark gradient behind the code and the title
                 }
                 // Episode name in the bottom-left corner of the thumbnail
-                .overlay(alignment: .bottomLeading) {
+                .overlay(alignment: .bottomLeading) { if !grid {
                     // No background: a black outline keeps it readable (as on Continue Watching)
                     Text(ep.Name).cvFont(14, weight: .semibold).foregroundColor(.white).lineLimit(2)
                         .classicBlackOutline()
-                        .padding(.leading, 10).padding(.trailing, 10)
-                        .padding(.bottom, 9)
+                        .padding(.leading, Glass3DTokens.Space.m).padding(.trailing, Glass3DTokens.Space.m)
+                        .padding(.bottom, Glass3DTokens.Space.m)
                         .modifier(ProgressRingClearance(active: hasProgress))   // clear of the ring
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                } }
                 // Episode number in the top-left corner
                 .overlay(alignment: .topLeading) {
                     Text(episodeInfo(ep, hasProgress: hasProgress)).cvFont(10, weight: .semibold).foregroundColor(.white)
                         .classicBlackOutline()
-                        .padding(10)
+                        .padding(Glass3DTokens.Space.m)
                 }
                 // How far you got: glow line along the bottom, Resume ring bottom-right
                 .overlay { if hasProgress { epProgress(ep, pct) } }
-                .clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.thumb))
-                .modifier(ClassicLightCard(radius: 6, accent: Theme.accent(accentName), tracksHover: true))   // the posters' light glass edge
-                .classicHoverLift(play: 40, playTip: ProgressStyle.centreTip(hasProgress: hasProgress)) {
+                .clipShape(RoundedRectangle(cornerRadius: grid ? Glass3DTokens.Radius.card : Glass3DTokens.Radius.thumb, style: .continuous))
+                .modifier(ClassicLightCard(radius: grid ? Glass3DTokens.Radius.card : 6, accent: Theme.accent(accentName), tracksHover: !grid))   // the posters' light glass edge (grid: the card's edge lights instead)
+                .classicHoverLift(play: 40, playTip: ProgressStyle.centreTip(hasProgress: hasProgress), lift: !grid) {
                     model.playEpisode(ep, from: ProgressStyle.centreStart(hasProgress: hasProgress))
                 }
                 // ♡ / ✓ badge buttons in the top-right corner, as on posters (the watched tick lives in ✓ now)
                 .itemBadges(ep, .episode, inset: 6)
-                if showEpDesc {
+                if grid {
+                    episodeGridText(ep)
+                } else if showEpDesc {
                     Text(ep.Overview ?? "").cvFont(10, weight: .regular).foregroundColor(.secondary).lineLimit(2)
                 }
-            }.contentShape(Rectangle())
+            }
+            .modifier(EpisodeGridPanel(active: grid))
+            .contentShape(Rectangle())
         }.handCursor()
         .buttonStyle(.plainHand)
     }
 
 
+    /// Grid card text: bold "N. Title" (1 line) + Overview (lineLimit(3)) in a fixed-height area, so all cards match.
+    func episodeGridText(_ ep: Item) -> some View {
+        let num: String = ep.IndexNumber.map { "\($0). " } ?? ""
+        // The grid card always shows the short description (owner: it is the point of this card)
+        let overview: String = (ep.Overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+            Text(num + ep.Name).cvFont(14, weight: .semibold).foregroundColor(Glass3DTokens.Grey.primary).lineLimit(1)
+            ZStack(alignment: .topLeading) {
+                // Invisible 3 lines reserve the description's height whether or not there is an Overview
+                Text("A\nA\nA").cvFont(12, weight: .regular).lineLimit(3).hidden().accessibilityHidden(true)
+                if !overview.isEmpty {
+                    Text(overview).cvFont(12, weight: .regular).foregroundColor(Glass3DTokens.Grey.secondary)
+                        .lineLimit(3).truncationMode(.tail).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var boxGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 18) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.l)], spacing: 18) {
             ForEach(model.kids) { ClassicPosterCard(item: $0) }
-        }.padding(.horizontal, 40)
+        }.padding(.horizontal, Glass3DTokens.Space.pageWide)
     }
 
     @AppStorage("castSize") private var castSize = "normal"
     @ViewBuilder var castSection: some View {
         let people = Array((model.full?.People ?? []).prefix(30))
         if !people.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Glass3DRowHeading(title: "Cast & Crew").padding(.horizontal, 40)
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
+                Glass3DRowHeading(title: "Cast & Crew").padding(.horizontal, Glass3DTokens.Space.pageWide)
                 ArrowScrollRow(ids: Array(people.indices), itemWidth: CastTile.width(castSize)) { i in
                     NavigationLink(value: PersonRef(id: people[i].Id, name: people[i].Name)) { ClassicCastTile(p: people[i]) }
                         .buttonStyle(.plainHand).accessibilityLabel("Show everything with \(people[i].Name)")   // no tooltip on actors
@@ -732,82 +810,31 @@ struct ClassicDetailView: View {
         }
     }
 
-    /// "About": one clear-glass card with a grid of tiles (last played, added, genres, studios, file, links).
+    /// "About": one clear-glass card about as wide as 4 cast cards, left-aligned like the cast row: a key-facts line,
+    /// a plain two-column list (every audio/subtitle track), the link pills and a hidden-by-default file path.
     @ViewBuilder var aboutSection: some View {
         if let f = model.full {
-            let played = classicParseDate(f.UserData?.LastPlayedDate)
             let added = classicParseDate(f.DateCreated)
-            let genres = f.Genres ?? []
-            let studios = (f.Studios ?? []).map { $0.Name }
             let links: [(String, URL)] = (f.ExternalUrls ?? []).compactMap { l in
                 guard let n = l.Name, let u = SafeLink.url(l.Url) else { return nil }
                 return (n, u)
             }
-            let tiles = AboutCard.tiles(lastPlayed: played, added: added, genres: genres, studios: studios,
-                                        hasFile: model.src != nil, links: links.count)
-            if !tiles.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+            let s = model.src
+            let streams = s?.MediaStreams ?? []
+            let facts = AboutCard.keyFacts(video: streams.first { $0.`Type` == "Video" },
+                                           audio: streams.filter { $0.`Type` == "Audio" },
+                                           runTimeTicks: f.RunTimeTicks, size: s?.Size)
+            let rows = AboutCard.rows(streams: streams, container: s?.Container, size: s?.Size, added: added,
+                                      hasFile: s != nil, genres: f.Genres ?? [], studios: (f.Studios ?? []).map { $0.Name })
+            if !facts.isEmpty || !rows.isEmpty || !links.isEmpty {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                     Glass3DRowHeading(title: "About")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 22, alignment: .topLeading)],
-                              alignment: .leading, spacing: 18) {
-                        ForEach(tiles, id: \.self) { t in
-                            aboutTile(t, played: played, added: added, genres: genres, studios: studios, links: links)
-                        }
-                    }
-                    .padding(18)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.03)))
-                    .modifier(ClassicClearGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
-                                                interactive: false, frost: false))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
+                    AboutCardContent(facts: facts, rows: rows, links: links, path: s?.Path)
+                        // Frosted glass over the film's own blurred backdrop (owner), on the level-2 card
+                        .frostedAboutCard(backdropId: item.backdropId ?? item.Id)
+                        .frame(maxWidth: AboutCard.cardWidth(castCardWidth: CastTile.width(castSize)), alignment: .leading)
                 }
-                .padding(.horizontal, 40).frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    @ViewBuilder func aboutTile(_ t: AboutCard.Tile, played: Date?, added: Date?, genres: [String], studios: [String],
-                                links: [(String, URL)]) -> some View {
-        switch t {
-        case .lastPlayed:
-            if let d = played {
-                AboutTileView(icon: "clock.arrow.circlepath", label: "Last played") {
-                    Text(d.formatted(.relative(presentation: .named))).cvFont(13, weight: .semibold)
-                        .foregroundColor(.white)
-                        .helpLabel(d.formatted(date: .abbreviated, time: .shortened))
-                }
-            }
-        case .added:
-            if let d = added {
-                AboutTileView(icon: "calendar.badge.plus", label: "Added") {
-                    Text(d.formatted(date: .abbreviated, time: .shortened)).cvFont(13, weight: .semibold)
-                        .foregroundColor(.white).textSelection(.enabled)
-                }
-            }
-        case .genres:
-            AboutTileView(icon: "theatermasks", label: "Genres") {
-                FlowLayout(hSpacing: 6, vSpacing: 6) { ForEach(genres, id: \.self) { AboutChip(text: $0) } }
-            }
-        case .studios:
-            AboutTileView(icon: "building.2", label: "Studios") {
-                FlowLayout(hSpacing: 6, vSpacing: 6) { ForEach(Array(studios.enumerated()), id: \.offset) { AboutChip(text: $0.element) } }
-            }
-        case .file:
-            if let s = model.src {
-                let v = s.MediaStreams?.first { $0.`Type` == "Video" }
-                AboutTileView(icon: "doc", label: "File") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        let sum = AboutCard.fileSummary(container: s.Container, size: s.Size, videoHeight: v?.Height, videoWidth: v?.Width)
-                        if !sum.isEmpty { Text(sum).cvFont(13, weight: .semibold).foregroundColor(.white).textSelection(.enabled) }
-                        if let p = s.Path, !p.isEmpty { AboutPathLine(path: p) }
-                    }
-                }
-            }
-        case .links:
-            AboutTileView(icon: "link", label: "Links") {
-                FlowLayout(hSpacing: 6, vSpacing: 6) {
-                    ForEach(Array(links.enumerated()), id: \.offset) { AboutLinkPill(name: $0.element.0, url: $0.element.1) }
-                }
+                .padding(.horizontal, Glass3DTokens.Space.pageWide).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -815,32 +842,32 @@ struct ClassicDetailView: View {
     /// "Included In": the collections this title belongs to; a click opens the collection's page.
     @ViewBuilder var includedInSection: some View {
         if !model.includedIn.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Included In").cvFont(Glass3DTokens.Text.section, weight: .bold).padding(.horizontal, 40)
-                ArrowScrollRow(ids: Array(model.includedIn.indices), itemWidth: 150, spacing: 14) { ClassicPosterCard(item: model.includedIn[$0]) }
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
+                SectionHeader(title: "Included In", style: .page).padding(.horizontal, Glass3DTokens.Space.pageWide)
+                ArrowScrollRow(ids: Array(model.includedIn.indices), itemWidth: 150, spacing: Glass3DTokens.Space.l) { ClassicPosterCard(item: model.includedIn[$0]) }
             }
         }
     }
 
     @ViewBuilder var similarSection: some View {
         if !model.similar.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                 HStack {
-                    Text("More Like This").cvFont(Glass3DTokens.Text.section, weight: .bold)
+                    SectionHeader(title: "More Like This", style: .page)
                     Spacer()
                     similarLayoutToggle
-                }.padding(.horizontal, 40)
+                }.padding(.horizontal, Glass3DTokens.Space.pageWide)
                 // Extra space below, and the header kept in front: a hovered poster grows a little (hover lift)
                 // and could otherwise cover the view buttons and swallow their clicks
-                .padding(.bottom, 14).zIndex(1)
+                .padding(.bottom, Glass3DTokens.Space.l).zIndex(1)
                 if similarLayout == "grid" {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], alignment: .leading, spacing: 18) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.l)], alignment: .leading, spacing: 18) {
                         ForEach(model.similar) { ClassicPosterCard(item: $0) }
-                    }.padding(.horizontal, 40)
+                    }.padding(.horizontal, Glass3DTokens.Space.pageWide)
                 } else if similarLayout == "list" {
-                    LazyVStack(spacing: 6) { ForEach(model.similar) { Glass3DListRow(item: $0) } }.padding(.horizontal, 40)
+                    LazyVStack(spacing: Glass3DTokens.Space.s) { ForEach(model.similar) { Glass3DListRow(item: $0) } }.padding(.horizontal, Glass3DTokens.Space.pageWide)
                 } else {
-                    ArrowScrollRow(ids: Array(model.similar.indices), itemWidth: 150, spacing: 14) { ClassicPosterCard(item: model.similar[$0]) }
+                    ArrowScrollRow(ids: Array(model.similar.indices), itemWidth: 150, spacing: Glass3DTokens.Space.l) { ClassicPosterCard(item: model.similar[$0]) }
                 }
             }
         }
@@ -860,7 +887,7 @@ struct ClassicDetailView: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(.plainHand).helpLabel(m.0 == "row" ? "Row view" : m.0 == "grid" ? "Grid view" : "List view")
             }
-        }.padding(4).frame(height: 44).classicClearGlass()
+        }.padding(Glass3DTokens.Space.xs).frame(height: 44).classicClearGlass()
     }
 }
 
@@ -868,5 +895,83 @@ extension ClassicDetailView {
     /// The Subtitles picker's lines, saying where each comes from ("Romanian · SRT (file)").
     static func subtitleChoices(_ subs: [MStream]) -> [(Int, String)] {
         Array(zip(subs.map(\.Index), Glass3DTrackLabel.sourcedSubtitles(subs)))
+    }
+}
+
+/// Detail pages, layered depth (UI polish round 2): backdrop → fades → the info on a level-3 glass panel → the
+/// buttons. The panel only adds a surface around the text; it never changes the buttons' sizes.
+struct DetailInfoPanel: ViewModifier {
+    /// The height every button in the row shares (Play, Resume, ♡, ✓, ★, ⋯)
+    static let buttonHeight: CGFloat = 44
+    func body(content: Content) -> some View {
+        content   // no glass panel behind the info: the owner wants the text straight on the backdrop (as before round 2)
+    }
+}
+
+
+
+
+/// '▤ Season 30 ⌄': every season of the show in a menu (✓ on the shown one), the glass pill of the other dropdowns.
+struct SeasonPickerMenu: View {
+    let seasons: [Int]
+    let title: (Int) -> String
+    let selected: Int
+    let select: (Int) -> Void
+    var body: some View {
+        Menu {
+            ForEach(seasons, id: \.self) { n in
+                Toggle(title(n), isOn: Binding(get: { selected == n }, set: { if $0 { select(n) } }))
+            }
+        } label: {
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Image(systemName: "rectangle.stack").cvFont(12, weight: .semibold)
+                Text(title(selected)).cvFont(13, weight: .semibold)
+                Image(systemName: "chevron.down").cvFont(10, weight: .bold).opacity(0.8)
+            }
+            .padding(.horizontal, Glass3DTokens.Space.m).frame(height: 32)
+            .modifier(ClassicClearGlass(shape: Capsule()))
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .helpLabel("Choose a season")
+    }
+}
+
+/// Reloads the episodes' watch state when a playback ends, so rings and Resume match Continue Watching (owner).
+struct RefreshAfterPlayback: ViewModifier {
+    let action: () async -> Void
+    @ObservedObject private var playback = PlaybackFlag.shared
+    func body(content: Content) -> some View {
+        content.onChange(of: playback.active) { _, on in
+            if !on { Task { await action() } }
+        }
+    }
+}
+
+/// Dark level-2 glass back panel (glassCard look) around a series-page grid episode card; a no-op elsewhere.
+struct EpisodeGridPanel: ViewModifier {
+    let active: Bool
+    @State private var hover = false
+    @AppStorage("accent") private var accentName = "red"
+    func body(content: Content) -> some View {
+        if active {
+            // Same card as before, only with the bigger rounded corners of the owner's example; on hover the card
+            // itself lights up (accent edge) and keeps its size — the picture zooms inside its frame (owner)
+            // The lit edge: 2 pt, drawn 1 pt inside the card and above the glass (its own layer), with a little room
+            // around the card, so no edge of it can be clipped (it was cut on the left on macOS 27; owner)
+            content.glassCard(padding: Glass3DTokens.Space.s, radius: Glass3DTokens.Radius.hero, level: 2)
+                .overlay {
+                    RoundedRectangle(cornerRadius: Glass3DTokens.Radius.hero - 1, style: .continuous)
+                        .inset(by: 1)
+                        .stroke(Theme.accent(accentName).opacity(hover ? 0.85 : 0), lineWidth: 2)
+                        .compositingGroup()
+                        .allowsHitTesting(false)
+                }
+                .padding(Glass3DTokens.Space.edgeRoom)
+                .onHover { hover = $0 }
+                .animation(Glass3DTokens.Motion.fast, value: hover)
+        } else {
+            content
+        }
     }
 }
