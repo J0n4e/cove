@@ -144,7 +144,8 @@ final class CoveHelperManageTests: XCTestCase {
         XCTAssertTrue(tab.contains("GlassMessage.confirm(\"Restart Emby now?\", \"Playback on all devices stops.\""))
         XCTAssertTrue(tab.contains("Admin rights needed"))
         XCTAssertTrue(tab.contains("await model.poll()"))
-        XCTAssertTrue(try src("Sources/Classic/Glass3DCoveHelperCard.swift").contains("ServerAdmin.Tab.coveHelper.rawValue"))
+        // Owner: no Manage button on the Overview card; the Cove Helper tab is reached through the tab bar
+        XCTAssertFalse(try src("Sources/Classic/Glass3DCoveHelperCard.swift").contains("ServerAdmin.Tab.coveHelper.rawValue"))
         XCTAssertTrue(try src("Sources/Help/HelpTopics.swift").contains("Manage server → Cove Helper tab"))
     }
 }
