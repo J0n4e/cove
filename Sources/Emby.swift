@@ -432,6 +432,8 @@ final class Emby: ObservableObject {
     }
     /// Resume positions (seconds) saved during this session; overrides what the server sent with the item.
     @Published var positions: [String: Double] = [:]
+    /// Subtitle track identities (see cueFile)
+    var subtitleFingerprints: [String: String] = [:]
     var loggedIn: Bool { !token.isEmpty }
 
     /// Why the last server request failed, shown on Home with Retry (nil again after one succeeds).
@@ -1567,7 +1569,26 @@ final class Emby: ObservableObject {
     }
 
     private func cueFile(_ itemId: String, _ sourceId: String, _ index: Int) -> URL? {
-        SubtitleCache.shared.file("\(server)|\(itemId)|\(sourceId)|\(index)")
+        // The track's identity is part of the key: adding a subtitle file renumbers the tracks, and the old
+        // cue file of another track at the same number was used (owner: an added subtitle out of sync)
+        let fp = subtitleFingerprints[Self.subKey(itemId, sourceId, index)] ?? ""
+        return SubtitleCache.shared.file("\(server)|\(itemId)|\(sourceId)|\(index)" + (fp.isEmpty ? "" : "|" + fp))
+    }
+
+    nonisolated static func subKey(_ itemId: String, _ sourceId: String, _ index: Int) -> String { "\(itemId)|\(sourceId)|\(index)" }
+
+    /// What a subtitle track is (external file or embedded, format, language, title): remembered from the item's
+    /// streams so the cached cues of one track are never served for another.
+    nonisolated static func subtitleFingerprint(_ s: MStream) -> String {
+        [s.IsExternal == true ? "ext" : "emb", s.Codec ?? "", s.Language ?? "", s.DisplayTitle ?? "", s.Title ?? ""]
+            .joined(separator: "~")
+    }
+
+    func noteSubtitleStreams(_ itemId: String, _ sourceId: String?, _ streams: [MStream]) {
+        guard let sourceId else { return }
+        for s in streams where s.`Type` == "Subtitle" {
+            subtitleFingerprints[Self.subKey(itemId, sourceId, s.Index)] = Self.subtitleFingerprint(s)
+        }
     }
 
     /// A whole track downloaded before.
