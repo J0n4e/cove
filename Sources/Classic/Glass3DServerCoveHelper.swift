@@ -1,0 +1,210 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Cove Helper tab: status, Pause Keeper and update settings of the Cove Helper Emby plugin
+
+struct ServerCoveHelperTab: View {
+    @StateObject private var model: CoveHelperManageModel
+    @ObservedObject private var admin: ServerAdmin
+    @EnvironmentObject var emby: Emby
+    @AppStorage("accent") private var accentName = "red"
+
+    init(admin: ServerAdmin, pluginId: String) {
+        self.admin = admin
+        _model = StateObject(wrappedValue: CoveHelperManageModel(api: admin.api, pluginId: pluginId))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
+            if model.forbidden {
+                ServerAdminNotice(icon: "lock", text: "Admin rights needed")
+            } else if model.config == nil && model.status == nil && model.configError == nil && model.statusError == nil {
+                SkeletonShimmer(rows: 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).skeletonCrossfade()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
+                        statusCard
+                        if let e = model.configError {
+                            ServerAdminCard { Text(e).cvFont(13).foregroundColor(Glass3DTokens.Status.danger) }
+                        } else {
+                            pauseKeeperCard
+                        }
+                        updatesCard
+                        if emby.coveHelper?.hasNewerSettings == true {
+                            Text("Some settings of this Cove Helper version can only be changed in the Emby dashboard.")
+                                .cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.bottom, Glass3DTokens.Space.s)
+                }
+                .scrollIndicators(.never)
+                if model.config != nil { footer }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task { await model.load() }
+        .task { await model.poll() }   // every 5 s while the tab is shown; cancelled when it goes away
+        .keepsWindowOpen(model.dirty || model.saving || model.restart == .restarting)
+    }
+
+    // MARK: Status
+
+    var statusCard: some View {
+        ServerAdminCard(title: "Status") {
+            if let s = model.status {
+                let pk = s.pauseKeeper
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Circle().fill(dotColor(pk?.state ?? .notRunning)).frame(width: 8, height: 8)
+                    Text("Cove Helper" + (s.version.map { " " + $0 } ?? "")).cvFont(13, weight: .semibold).foregroundColor(.white)
+                    Text("· Pause Keeper " + (pk?.stateText ?? "Not running").lowercased())
+                        .cvFont(13).foregroundColor(Glass3DTokens.Grey.primary)
+                }
+                if let d = pk?.started, pk?.running == true {
+                    ServerMetaLine(label: "Running since", value: ServerAdminDate.relative(d))
+                }
+                Text(s.countsLine).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary)
+                Text("Paused now").cvFont(12, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
+                    .padding(.top, Glass3DTokens.Space.xs)
+                let paused = pk?.paused ?? []
+                if paused.isEmpty {
+                    Text("Nothing paused right now").cvFont(12).foregroundColor(Glass3DTokens.Grey.tertiary)
+                } else {
+                    ForEach(Array(paused.enumerated()), id: \.offset) { _, p in
+                        HStack(spacing: Glass3DTokens.Space.s) {
+                            Image(systemName: "pause.circle").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                            Text(p.line).cvFont(12).foregroundColor(.white).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                }
+            } else {
+                Text(model.statusError ?? "Loading…").cvFont(13).foregroundColor(Glass3DTokens.Status.danger)
+            }
+        }
+    }
+
+    func dotColor(_ s: CoveHelperStatus.PauseKeeper.State) -> Color {
+        switch s {
+        case .running: return Glass3DTokens.Status.success
+        case .disabled: return Glass3DTokens.Status.warning
+        case .notRunning: return Glass3DTokens.Status.danger
+        }
+    }
+
+    // MARK: Pause Keeper
+
+    var pauseKeeperCard: some View {
+        ServerAdminCard(title: "Pause Keeper") {
+            toggle("Keep paused sessions alive", $model.edit.enabled)
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Text("Max pause").cvFont(13).foregroundColor(.white)
+                TextField("", value: minutes, format: .number).textFieldStyle(.roundedBorder).cvFont(12).frame(width: 70)
+                Stepper("", value: minutes, in: 0...CoveHelperSettings.maxMinutes, step: 5).labelsHidden()
+                Text("minutes · 0 = unlimited").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+            }
+            toggle("Stop the player when the limit is reached", $model.edit.stopPlayerAtMax)
+            toggle("Show a message before stopping", $model.edit.showStopMessage)
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Text("Message").cvFont(13).foregroundColor(model.edit.showStopMessage ? .white : Glass3DTokens.Grey.tertiary)
+                TextField("Message", text: $model.edit.stopMessage).textFieldStyle(.roundedBorder).cvFont(12)
+                    .disabled(!model.edit.showStopMessage)
+            }
+            toggle("Verbose logging", $model.edit.verboseLogging)
+        }
+    }
+
+    var minutes: Binding<Int> {
+        Binding(get: { model.edit.maxPauseMinutes }, set: { model.edit.maxPauseMinutes = CoveHelperSettings.clampMinutes($0) })
+    }
+
+    func toggle(_ title: String, _ b: Binding<Bool>) -> some View {
+        Toggle(isOn: b) { Text(title).cvFont(13).foregroundColor(.white) }.toggleStyle(.switch).controlSize(.small)
+    }
+
+    // MARK: Updates
+
+    var updatesCard: some View {
+        ServerAdminCard(title: "Updates") {
+            let u = model.status?.update
+            if let line = u?.restartPendingLine {
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Image(systemName: "arrow.clockwise.circle.fill").cvFont(12).foregroundColor(Glass3DTokens.Status.warning)
+                    Text(line).cvFont(12, weight: .semibold).foregroundColor(.white)
+                }
+                .padding(.horizontal, Glass3DTokens.Space.m).padding(.vertical, Glass3DTokens.Space.s)
+                .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field, style: .continuous)
+                    .fill(Glass3DTokens.Status.warning.opacity(0.15)))
+            }
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                ServerMetaLine(label: "Installed", value: u?.installedVersion ?? model.status?.version ?? "—")
+                ServerMetaLine(label: "Latest seen", value: u?.latestSeenVersion ?? "—")
+                ServerMetaLine(label: "Last check", value: u?.lastCheck.map { ServerAdminDate.relative($0) } ?? "Never")
+                if let r = u?.lastResult, !r.isEmpty { ServerMetaLine(label: "Last result", value: r) }
+                ServerMetaLine(label: "Channel", value: u?.channelText ?? "Stable")
+            }
+            if model.config != nil {
+                toggle("Install updates automatically", $model.edit.autoUpdate)
+                toggle("Restart Emby after an update when nothing is playing", $model.edit.autoRestart)
+                toggle("Get beta versions", $model.edit.betaUpdates)
+            }
+            HStack(spacing: Glass3DTokens.Space.m) {
+                Button { Task { await check() } } label: { Label("Check now", systemImage: "arrow.triangle.2.circlepath") }
+                    .buttonStyle(AboutButton(accentName: accentName)).disabled(model.checking || u?.checking == true)
+                if model.checking || u?.checking == true { Spinner().controlSize(.small) }
+                Spacer()
+                if u?.canSelfRestart == true {
+                    Button { Task { await confirmRestart() } } label: { Label("Restart Emby now", systemImage: "arrow.clockwise") }
+                        .buttonStyle(GlassButtonStyle(.destructive)).disabled(model.restart == .restarting)
+                }
+            }
+            restartStatus
+        }
+    }
+
+    @ViewBuilder var restartStatus: some View {
+        switch model.restart {
+        case .none: EmptyView()
+        case .restarting:
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Spinner().controlSize(.small)
+                Text("Restarting…").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+            }
+        case .back: Text("Emby is back.").cvFont(12).foregroundColor(Glass3DTokens.Status.success)
+        case .failed(let m): Text(m).cvFont(12).foregroundColor(Glass3DTokens.Status.danger)
+        }
+    }
+
+    // MARK: Footer
+
+    var footer: some View {
+        HStack(spacing: Glass3DTokens.Space.s) {
+            Spacer()
+            if model.saving { Spinner().controlSize(.small) }
+            Button("Revert") { model.revert() }
+                .buttonStyle(AboutButton(accentName: accentName)).disabled(!model.dirty || model.saving)
+            Button("Save") { Task { await save() } }
+                .buttonStyle(AboutButton(primary: true, accentName: accentName))
+                .disabled(!model.dirty || model.saving).opacity(model.dirty ? 1 : 0.5)
+                .keyboardShortcut("s", modifiers: .command)
+        }
+    }
+
+    // MARK: Actions
+
+    func save() async {
+        if let e = await model.save() {
+            GlassMessage.show("Couldn't save the Cove Helper settings", e)
+        } else {
+            admin.message = "Cove Helper settings saved"
+            await emby.probeCoveHelper(force: true)   // the Overview card shows the new Pause Keeper state
+        }
+    }
+
+    func check() async {
+        if let e = await model.checkNow() { GlassMessage.show("Couldn't check for updates", e) }
+    }
+
+    func confirmRestart() async {
+        guard await GlassMessage.confirm("Restart Emby now?", "Playback on all devices stops.", confirm: "Restart") else { return }
+        await model.restartEmby { [emby] in await emby.probeCoveHelper(force: true) }
+    }
+}

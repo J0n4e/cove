@@ -280,6 +280,7 @@ extension Emby {
 final class ServerAdmin: ObservableObject {
     enum Tab: Int, CaseIterable, Identifiable {
         case overview, users, libraries, tasks, devices, plugins, logs, trash   // Trash last (owner: easy to find)
+        case coveHelper   // shown after Overview, only when the plugin can be managed (Tab.visible); raw values stay stable
         var id: Int { rawValue }
         var title: String {
             switch self {
@@ -291,6 +292,7 @@ final class ServerAdmin: ObservableObject {
             case .plugins: return "Plugins"
             case .logs: return "Logs"
             case .trash: return "Trash"
+            case .coveHelper: return "Cove Helper"
             }
         }
     }

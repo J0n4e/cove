@@ -14,6 +14,13 @@ struct CoveHelperCard: View {
                         Circle().fill(Glass3DTokens.Status.success).frame(width: 8, height: 8)
                         Text("Cove Helper" + (h.version.map { " " + $0 } ?? ""))
                             .cvFont(13, weight: .semibold).foregroundColor(.white)
+                        Spacer(minLength: 0)
+                        if h.canManage {
+                            Button { ServerAdminNav.shared.tab = ServerAdmin.Tab.coveHelper.rawValue } label: {
+                                Label("Manage", systemImage: "slider.horizontal.3")
+                            }
+                            .buttonStyle(AboutButton(accentName: accentName)).help("Open the Cove Helper tab")
+                        }
                     }
                     Text(h.pauseKeeperLine).cvFont(13).foregroundColor(Glass3DTokens.Grey.primary)
                     if let c = h.countsLine { Text(c).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary) }

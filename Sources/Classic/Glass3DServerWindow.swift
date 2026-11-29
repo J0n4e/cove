@@ -68,6 +68,17 @@ struct ServerAdminRoot: View {
         self.title = title
     }
 
+    /// The tabs shown (Cove Helper only for a manageable plugin); nav.tab keeps the raw value, the segments an index.
+    var tabs: [ServerAdmin.Tab] { ServerAdmin.Tab.visible(kind: model.kind, isAdmin: !model.forbidden, helper: emby.coveHelper) }
+    var currentTab: ServerAdmin.Tab {
+        let t = ServerAdmin.Tab(rawValue: nav.tab) ?? .overview
+        return tabs.contains(t) ? t : .overview
+    }
+    var tabIndex: Binding<Int> {
+        Binding(get: { tabs.firstIndex(of: currentTab) ?? 0 },
+                set: { i in if tabs.indices.contains(i) { nav.tab = tabs[i].rawValue } })
+    }
+
     var body: some View {
         ZStack {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
@@ -78,14 +89,14 @@ struct ServerAdminRoot: View {
                     }
                     Spacer()
                     if !model.forbidden {
-                        Glass3DSegmentTabs(titles: ServerAdmin.Tab.allCases.map(\.title), selection: $nav.tab,
-                                           badges: ServerTrashTab.badge(emby: emby).map { [ServerAdmin.Tab.trash.rawValue: $0] } ?? [:])
+                        Glass3DSegmentTabs(titles: tabs.map(\.title), selection: tabIndex,
+                                           badges: ServerTrashTab.badge(emby: emby).flatMap { b in tabs.firstIndex(of: .trash).map { [$0: b] } } ?? [:])
                     }
                 }
                 if model.forbidden {
                     ServerAdminNotice(icon: "lock", text: "You need to be an administrator to manage this server.")
                 } else {
-                    switch ServerAdmin.Tab(rawValue: nav.tab) ?? .overview {
+                    switch currentTab {
                     case .overview: ServerOverviewTab(model: model)
                     case .tasks: ServerTasksTab(model: model)
                     case .users: ServerUsersTab(admin: model)
@@ -94,6 +105,7 @@ struct ServerAdminRoot: View {
                     case .plugins: ServerPluginsTab(admin: model)
                     case .logs: ServerLogsTab(admin: model)
                     case .trash: ServerTrashTab()
+                    case .coveHelper: ServerCoveHelperTab(admin: model, pluginId: emby.coveHelper?.configPluginId ?? CoveHelperInfo.defaultPluginId)
                     }
                 }
             }
@@ -103,6 +115,7 @@ struct ServerAdminRoot: View {
         }
         .animation(Glass3DTokens.Toast.animation, value: model.message)
         .task { await model.checkAdmin() }
+        .task { await emby.probeCoveHelper() }   // cached: decides whether the Cove Helper tab shows
         .environment(\.appBG, Theme.bg(bgName))
         .tint(Theme.accent(accentName))
         .frame(width: ServerAdminWindow.size.width, height: ServerAdminWindow.size.height)
