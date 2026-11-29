@@ -966,9 +966,10 @@ final class Emby: ObservableObject {
         lastFailure = nil
         await ensureLibs()
         var rows: [Row] = []
-        if let r: ItemList = try? await get("/Users/\(userId)/Items/Resume",
-            ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"]),
-           !r.Items.isEmpty { rows.append(Row(title: "Continue Watching", items: r.Items, feed: .resume)) }
+        let fromServer: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
+            ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"])
+        let resume = Array(await withLocalResume(fromServer?.Items ?? []).prefix(20))
+        if !resume.isEmpty { rows.append(Row(title: "Continue Watching", items: resume, feed: .resume)) }
         // Up Next (Apple TV): the next episode of each show you're watching, minus ones already in Continue Watching
         let started = Set(rows.first?.items.map { $0.id } ?? [])
         // Settings → Libraries → Sections → Up Next row (on by default)
@@ -984,6 +985,26 @@ final class Emby: ObservableObject {
         return rows
     }
 
+    /// Continue Watching = the server's list + what Cove has a saved position for that the server leaves out
+    /// (Emby lists an item only past its "Min resume percentage", 5 % by default; owner: a film stopped at 2:03
+    /// showed Resume on its page but not on Home). Same rule as the Resume button; newest first.
+    func withLocalResume(_ serverItems: [Item]) async -> [Item] {
+        let have = Set(serverItems.map(\.id))
+        let local = LocalResume.entries(server: server, user: userId).filter { !have.contains($0.id) }
+        guard !local.isEmpty else { return serverItems }
+        let r: ItemList? = try? await get("/Users/\(userId)/Items",
+            ["Ids": local.map(\.id).joined(separator: ","), "Fields": "Overview,Genres"])
+        let byId = Dictionary((r?.Items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var merged: [(Date, Item)] = serverItems.map { (Date.distantPast, $0) }
+        for e in local {
+            guard let it = byId[e.id], showsResume(it) else { continue }
+            merged.append((e.date, it))
+        }
+        // Local ones are recent (they were just played here): put them first, newest first; then the server's order
+        let mine = merged.filter { $0.0 != .distantPast }.sorted { $0.0 > $1.0 }.map(\.1)
+        return mine + serverItems
+    }
+
     /// Items for a feed page (Continue Watching, Up Next, Recently Added).
     func feed(_ f: Feed, limit: Int = 100) async -> [Item] {
         let fields = "Overview,Genres"
@@ -991,7 +1012,7 @@ final class Emby: ObservableObject {
         case .resume:
             let r: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
                 ["Fields": fields, "Limit": "\(limit)", "MediaTypes": "Video", "Recursive": "true"])
-            return r?.Items ?? []
+            return await withLocalResume(r?.Items ?? [])
         case .nextUp:
             let r: ItemList? = try? await get("/Shows/NextUp", ["UserId": userId, "Fields": fields, "Limit": "\(limit)", "Legacynextup": "true"])
             return r?.Items ?? []
@@ -1162,6 +1183,7 @@ final class Emby: ObservableObject {
         if s.server == server {                     // not after a switch: item ids belong to that server
             positions[s.itemId] = finished ? 0 : sec
             if finished { played[s.itemId] = true }
+            LocalResume.record(server: server, user: userId, id: s.itemId, seconds: finished ? 0 : sec)
             // Detail pages, Home's Continue Watching / Next Up and series pages refresh what they show
             NotificationCenter.default.post(name: .covePlaybackStopped, object: nil,
                                             userInfo: ["id": s.itemId, "finished": finished])
@@ -1733,5 +1755,28 @@ struct Cue {
             if !text.isEmpty { out.append(Cue(start: a, end: e, text: text)) }
         }
         return out.sorted { $0.start < $1.start }
+    }
+}
+
+
+/// Positions Cove saved when playback stopped, kept across launches (per server and user, last 40), so Continue
+/// Watching can show items the server doesn't list yet. Finished items are dropped.
+enum LocalResume {
+    struct Entry: Codable, Equatable { let id: String; let seconds: Double; let date: Date }
+    static let limit = 40
+    static func key(server: String, user: String) -> String { "localResume|" + server + "|" + user }
+
+    static func entries(server: String, user: String, defaults: UserDefaults = .standard) -> [Entry] {
+        guard let d = defaults.data(forKey: key(server: server, user: user)),
+              let list = try? JSONDecoder().decode([Entry].self, from: d) else { return [] }
+        return list
+    }
+
+    static func record(server: String, user: String, id: String, seconds: Double, now: Date = Date(),
+                       defaults: UserDefaults = .standard) {
+        var list = entries(server: server, user: user, defaults: defaults).filter { $0.id != id }
+        if seconds > 30 { list.insert(Entry(id: id, seconds: seconds, date: now), at: 0) }
+        list = Array(list.prefix(limit))
+        if let d = try? JSONEncoder().encode(list) { defaults.set(d, forKey: key(server: server, user: user)) }
     }
 }
