@@ -20,9 +20,23 @@ struct CoveHelperInfo: Decodable, Equatable {
     var version: String?
     var capabilities: [String]?
     var pauseKeeper: PauseKeeper?
+    var pluginId: String?
+    var settingsSchema: Int?
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", capabilities = "Capabilities", pauseKeeper = "PauseKeeper"
+        case pluginId = "PluginId", settingsSchema = "SettingsSchema"
     }
+
+    /// The plugin's id in Emby (its settings live at /Plugins/{id}/Configuration).
+    static let defaultPluginId = "4918235a-c0e2-445d-9b1d-8d8e8b9d472d"
+    /// The settings schema this version of Cove knows. A newer plugin may have settings Cove doesn't show.
+    static let knownSettingsSchema = 1
+
+    /// Manage server → Cove Helper tab: the plugin offers the management API Cove understands.
+    var canManage: Bool { has("manage") && (settingsSchema ?? 0) >= 1 }
+    /// The plugin has settings this Cove doesn't know (they're kept on save, changed in the Emby dashboard).
+    var hasNewerSettings: Bool { (settingsSchema ?? 0) > Self.knownSettingsSchema }
+    var configPluginId: String { (pluginId?.isEmpty == false ? pluginId : nil) ?? Self.defaultPluginId }
 
     static let learnMoreURL = URL(string: "https://github.com/J0n4e/cove-helper")!
 
