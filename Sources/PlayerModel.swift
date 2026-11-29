@@ -168,6 +168,7 @@ final class PlayerModel: ObservableObject {
         if let f {
             let src = f.MediaSources?.first { $0.Id == req.sourceId } ?? f.MediaSources?.first
             if streams.isEmpty { streams = src?.MediaStreams ?? [] }
+            emby.noteSubtitleStreams(req.item.id, src?.Id ?? req.sourceId, src?.MediaStreams ?? [])
             if metaFor != req.item.id {
                 metaFor = req.item.id
                 forceTranscode = false

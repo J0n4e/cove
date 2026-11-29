@@ -15,3 +15,11 @@ final class LocalResumeTests: XCTestCase {
         XCTAssertTrue(LocalResume.entries(server: "other", user: "u", defaults: d).isEmpty)
     }
 }
+
+final class SubtitleFingerprintTests: XCTestCase {
+    func testFingerprintDiffersBetweenExternalAndEmbedded() {
+        let json = #"[{"Index":5,"Type":"Subtitle","Codec":"subrip","Language":"rum","IsExternal":true,"DisplayTitle":"Romanian (SRT)"},{"Index":5,"Type":"Subtitle","Codec":"subrip","Language":"rum","DisplayTitle":"Romanian"}]"#
+        let s = try! JSONDecoder().decode([MStream].self, from: Data(json.utf8))
+        XCTAssertNotEqual(Emby.subtitleFingerprint(s[0]), Emby.subtitleFingerprint(s[1]))
+    }
+}
