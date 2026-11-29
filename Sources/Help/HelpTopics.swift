@@ -446,6 +446,7 @@ enum HelpTopics {
                     HelpSection(heading: "The ⋯ menu", blocks: [
                         .bullets(["Edit metadata…: title, story, dates, genres and other fields.",
                                   "Refresh metadata…: fetch the information and images again.",
+                                  "Look for new subtitles: one click; picks up subtitle files you added next to the video (movies, shows, seasons, episodes).",
                                   "Identify…: search by name, year or IMDb/TMDb/TVDb id and pick the right match (movies and shows).",
                                   "Edit images…: change the poster, backdrops, logo and more.",
                                   "Open in web dashboard.",

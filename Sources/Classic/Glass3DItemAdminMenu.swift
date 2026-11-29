@@ -92,6 +92,18 @@ enum ItemAdminWindows {
         switch a {
         case .editMetadata: MetadataEditorWindow.open(item.id, name: item.Name, emby: emby, onChange: onChange)
         case .refresh: refresh(item, emby: emby, onChange: onChange)
+        case .subtitles:
+            // One click, no window: the scan picks up subtitle files added next to the video; the page then reloads
+            Task {
+                emby.toast = Emby.Toast(text: "Looking for new subtitles for \u{201C}\(item.Name)\u{201D}…", icon: "captions.bubble")
+                if let err = await ItemAdminService.refresh(item.id, name: item.Name, mode: .scan, replaceImages: false,
+                                                            emby: emby, toast: false) {
+                    emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
+                } else {
+                    emby.toast = Emby.Toast(text: "Subtitles checked for \u{201C}\(item.Name)\u{201D}", icon: "checkmark.circle.fill")
+                    onChange()
+                }
+            }
         case .identify: identify(item, emby: emby, onChange: onChange)
         case .images: images(item, emby: emby, onChange: onChange)
         case .web: ItemAdminService.openWeb(item.id, emby: emby)
