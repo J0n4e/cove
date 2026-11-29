@@ -33,9 +33,16 @@ struct CoveHelperInfo: Decodable, Equatable {
         var scans: Int64?
         enum CodingKeys: String, CodingKey { case enabled = "Enabled", running = "Running", folders = "Folders", scans = "Scans" }
     }
+    /// Plugin 0.3.0-beta.6+: announces new movies and episodes on Emby's socket (Added Feed).
+    struct AddedFeed: Decodable, Equatable {
+        var enabled: Bool?
+        var announced: Int64?
+        enum CodingKeys: String, CodingKey { case enabled = "Enabled", announced = "Announced" }
+    }
     var name: String?
     var version: String?
     var capabilities: [String]?
+    var addedFeed: AddedFeed?
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
     var subtitleWatcher: SubtitleWatcher?
@@ -43,7 +50,7 @@ struct CoveHelperInfo: Decodable, Equatable {
     var settingsSchema: Int?
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", capabilities = "Capabilities", pauseKeeper = "PauseKeeper"
-        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher"
+        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", addedFeed = "AddedFeed"
         case pluginId = "PluginId", settingsSchema = "SettingsSchema"
     }
 
@@ -94,6 +101,16 @@ struct CoveHelperInfo: Decodable, Equatable {
         guard has("subtitleWatcher"), subtitleWatcher?.enabled != false else { return "Subtitle Watcher: off" }
         let n = subtitleWatcher?.scans ?? 0
         return "Subtitle Watcher: on · \(n) scan" + (n == 1 ? "" : "s")
+    }
+
+    /// The plugin announces new items right now (capability listed only while it's on).
+    var addedFeedOn: Bool { has("addedFeed") && addedFeed?.enabled != false }
+
+    /// "Added Feed: on · 12 announced" — nil when this plugin doesn't have the feature (older plugin).
+    var addedFeedLine: String? {
+        guard addedFeed != nil || has("addedFeed") else { return nil }
+        guard addedFeedOn else { return "Added Feed: off" }
+        return "Added Feed: on · \(addedFeed?.announced ?? 0) announced"
     }
 
     var countsLine: String? {

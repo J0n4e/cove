@@ -163,15 +163,46 @@ struct CoveHelperStatus: Decodable, Equatable {
         }
     }
 
+    /// Plugin 0.3.0-beta.6+: new movies and episodes announced to Cove.
+    struct AddedFeed: Decodable, Equatable {
+        var enabled: Bool?
+        var running: Bool?
+        var announced: Int64?
+        var deduped: Int64?
+        var lastAnnouncedUtc: String?
+        var lastItems: [String]?
+        var error: String?
+        enum CodingKeys: String, CodingKey {
+            case enabled = "Enabled", running = "Running", announced = "Announced", deduped = "Deduped"
+            case lastAnnouncedUtc = "LastAnnouncedUtc", lastItems = "LastItems", error = "Error"
+        }
+        var lastAnnounced: Date? { lastAnnouncedUtc.flatMap(ServerAdminDate.parse) }
+        var errorText: String? { error.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+
+        /// "12 announced · 3 duplicates merged · last: Dune, Severance 5 min ago", or the error.
+        func line(now: Date = Date()) -> String {
+            if let e = errorText { return e }
+            let n = announced ?? 0, d = deduped ?? 0
+            var s = "\(n) announced · \(d) duplicate" + (d == 1 ? "" : "s") + " merged"
+            var last: [String] = []
+            let names = (lastItems ?? []).filter { !$0.isEmpty }
+            if !names.isEmpty { last.append(names.prefix(3).joined(separator: ", ") + (names.count > 3 ? "…" : "")) }
+            if let t = lastAnnounced { last.append(ServerAdminDate.relative(t, now: now)) }
+            if !last.isEmpty { s += " · last: " + last.joined(separator: " ") }
+            return s
+        }
+    }
+
     var name: String?
     var version: String?
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
     var subtitleWatcher: SubtitleWatcher?
+    var addedFeed: AddedFeed?
     var update: Update?
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", pauseKeeper = "PauseKeeper", update = "Update"
-        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher"
+        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", addedFeed = "AddedFeed"
     }
 
     static func decode(_ data: Data) -> CoveHelperStatus? { try? JSONDecoder().decode(CoveHelperStatus.self, from: data) }
@@ -208,6 +239,8 @@ struct CoveHelperSettings: Equatable {
     var keepShortResume = true
     var minResumeSeconds = 60
     var watchSubtitles = true
+    // Plugin 0.3.0-beta.6+ (only written back when the plugin's configuration has the key)
+    var notifyAdded = true
 
     static let maxResumeSeconds = 3600
     static func clampSeconds(_ s: Int) -> Int { min(max(s, 0), maxResumeSeconds) }
@@ -248,13 +281,16 @@ struct CoveHelperConfig {
                                   betaUpdates: bool("BetaUpdates", d.betaUpdates),
                                   keepShortResume: bool("KeepShortResume", d.keepShortResume),
                                   minResumeSeconds: CoveHelperSettings.clampSeconds(int("MinResumeSeconds", d.minResumeSeconds)),
-                                  watchSubtitles: bool("WatchSubtitles", d.watchSubtitles))
+                                  watchSubtitles: bool("WatchSubtitles", d.watchSubtitles),
+                                  notifyAdded: bool("NotifyAdded", d.notifyAdded))
     }
 
     /// The plugin has Resume Keeper settings (older plugins don't: the card stays hidden).
     var hasResumeKeeper: Bool { raw["KeepShortResume"] != nil }
     /// The plugin has the Subtitle Watcher setting (older plugins don't: the card stays hidden).
     var hasSubtitleWatcher: Bool { raw["WatchSubtitles"] != nil }
+    /// The plugin has the Added Feed setting (older plugins don't: the card stays hidden).
+    var hasAddedFeed: Bool { raw["NotifyAdded"] != nil }
 
     /// The received object with the known keys replaced; unknown keys stay as they were.
     func applying(_ s: CoveHelperSettings) -> [String: Any] {
@@ -272,6 +308,7 @@ struct CoveHelperConfig {
         if raw["KeepShortResume"] != nil { o["KeepShortResume"] = s.keepShortResume }
         if raw["MinResumeSeconds"] != nil { o["MinResumeSeconds"] = CoveHelperSettings.clampSeconds(s.minResumeSeconds) }
         if raw["WatchSubtitles"] != nil { o["WatchSubtitles"] = s.watchSubtitles }
+        if raw["NotifyAdded"] != nil { o["NotifyAdded"] = s.notifyAdded }
         return o
     }
 

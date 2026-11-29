@@ -61,7 +61,7 @@ struct CoveApp: App {
                 .frame(minWidth: 1000, minHeight: 650)
                 .sessionExpiredAlert(emby)
                 // New movies / episodes as macOS notifications (Sources/Notifications)
-                .task { NewMediaService.shared.attach(to: emby) }
+                .task { NewMediaService.shared.attach(to: emby); HelperFeedService.shared.attach(to: emby) }
                 .task { ServerAlertService.shared.attach(to: emby) }   // server alerts (admins)
                 .task {
                     await WhatsNew.onLaunch()

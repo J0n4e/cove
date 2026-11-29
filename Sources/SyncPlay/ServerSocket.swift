@@ -130,6 +130,9 @@ enum SocketMessage: Equatable {
     // --- New-media notifications (Sources/Notifications): Jellyfin's LibraryChanged, the ItemsAdded ids ---
     case libraryChanged([String])
     // --- end new-media notifications ---
+    // --- Cove Helper Added Feed (Emby + plugin): CoveHelperItemsAdded ---
+    case helperItemsAdded(HelperAddedBatch)
+    // --- end Cove Helper Added Feed ---
     /// Anything else (Playstate, GeneralCommand, UserDataChanged…): ignored in phase 1.
     case other(String)
     // >>> v1.19.0 Now Playing live (Sessions)
@@ -176,6 +179,10 @@ struct SocketEnvelope: Decodable {
         // --- New-media notifications: LibraryChanged ---
         case "LibraryChanged": message = .libraryChanged((try? c.decode(LibraryChangedData.self, forKey: .Data))?.ItemsAdded ?? [])
         // --- end new-media notifications ---
+        // --- Cove Helper Added Feed: an odd payload stays .other ---
+        case "CoveHelperItemsAdded":
+            message = (try? c.decode(HelperAddedBatch.self, forKey: .Data)).map { .helperItemsAdded($0) } ?? .other(type)
+        // --- end Cove Helper Added Feed ---
         default: message = .other(type)
         }
     }
@@ -201,12 +208,12 @@ final class ServerSocket {
 
     /// ws(s)://<server>/socket?deviceId=…, with the token in the Authorization header (never in the link).
     /// nil when the server address isn't http(s) or the socket link wouldn't be same-origin with it.
-    static func request(server: String, deviceId: String, authorization: String) -> URLRequest? {
+    static func request(server: String, deviceId: String, authorization: String, path: String = "/socket") -> URLRequest? {
         guard let base = URL(string: server), var c = URLComponents(url: base, resolvingAgainstBaseURL: false),
               let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
         c.scheme = scheme == "https" ? "wss" : "ws"
         c.user = nil; c.password = nil; c.fragment = nil
-        c.path = (c.path.hasSuffix("/") ? String(c.path.dropLast()) : c.path) + "/socket"
+        c.path = (c.path.hasSuffix("/") ? String(c.path.dropLast()) : c.path) + path
         c.queryItems = [URLQueryItem(name: "deviceId", value: deviceId)]
         guard let ws = c.url, sameOrigin(ws: ws, server: base) else { return nil }
         var r = URLRequest(url: ws)
@@ -319,6 +326,7 @@ final class ServerSocket {
         // --- New-media notifications: published on SyncPlayService.messages ---
         case .libraryChanged(let ids): if !ids.isEmpty { onMessage(env.message) }
         // --- end new-media notifications ---
+        case .helperItemsAdded: onMessage(env.message)   // Cove Helper Added Feed (Emby socket)
         }
     }
 

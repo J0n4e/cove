@@ -20,6 +20,7 @@ struct CoveHelperCard: View {
                     if let c = h.countsLine { Text(c).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary) }
                     if let r = h.resumeKeeperLine { Text(r).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary) }
                     if let w = h.subtitleWatcherLine { Text(w).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary) }
+                    if let a = h.addedFeedLine { Text(a).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary) }
                 } else {
                     HStack(spacing: Glass3DTokens.Space.s) {
                         Text("Cove Helper is not installed on this server").cvFont(13).foregroundColor(Glass3DTokens.Grey.primary)

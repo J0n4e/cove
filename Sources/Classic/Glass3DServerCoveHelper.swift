@@ -30,6 +30,7 @@ struct ServerCoveHelperTab: View {
                             pauseKeeperCard
                             if model.config?.hasResumeKeeper == true { resumeKeeperCard }
                             if model.config?.hasSubtitleWatcher == true { subtitleWatcherCard }
+                            if model.config?.hasAddedFeed == true { addedFeedCard }
                         }
                         updatesCard
                         if emby.coveHelper?.hasNewerSettings == true {
@@ -142,6 +143,19 @@ struct ServerCoveHelperTab: View {
             if let w = model.status?.subtitleWatcher {
                 Text(w.line()).cvFont(12)
                     .foregroundColor(w.unavailable ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
+
+    // MARK: Added Feed (plugin 0.3.0-beta.6+; hidden for older plugins)
+
+    var addedFeedCard: some View {
+        ServerAdminCard(title: "Added Feed") {
+            toggle("Notify Cove instantly about new films and episodes", $model.edit.notifyAdded)
+            if let a = model.status?.addedFeed {
+                Text(a.line()).cvFont(12)
+                    .foregroundColor(a.errorText != nil ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
                     .lineLimit(1).truncationMode(.middle)
             }
         }
