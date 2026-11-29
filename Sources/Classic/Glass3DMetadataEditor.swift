@@ -62,7 +62,8 @@ struct MetadataEditorView: View {
             }
             footer
         }
-        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.l)
+        // The button row sits clear of the window's rounded bottom edge, as wide a margin as at the sides (owner)
+        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.xxl)
         .foregroundColor(.white)
         .task { await load() }
         .keepsWindowOpen(busy || (!loading && d != original))
