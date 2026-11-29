@@ -45,7 +45,7 @@ struct AboutView: View {
                 Text("© 2026 J0n4e · GNU GPL-3.0")
                     .coveFont(size: 11).foregroundColor(Color.white.opacity(0.85)).glassReadable()
             }
-            .buttonStyle(.plainHand).padding(.top, Glass3DTokens.Space.l).padding(.bottom, Glass3DTokens.Space.xl)
+            .buttonStyle(.plainHand).padding(.top, Glass3DTokens.Space.l).padding(.bottom, Glass3DTokens.Space.xxl)
         }
         .frame(width: AboutWindow.size.width)
         .frame(height: AboutWindow.size.height, alignment: .top)

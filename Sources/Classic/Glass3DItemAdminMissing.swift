@@ -33,7 +33,7 @@ struct ItemMissingView: View {
                 LazyVStack(spacing: Glass3DTokens.Space.s) { ForEach(rows) { row($0) } }.padding(.bottom, Glass3DTokens.Space.m)
             }.classicScrollBars()
         }
-        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.m)
+        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.xxl)
         .foregroundColor(.white)
         .task { await scan() }
         .keepsWindowOpen(refreshing)

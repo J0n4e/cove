@@ -153,7 +153,7 @@ struct ReportIssueView: View {
             HStack { Spacer(); Button("Open GitHub report") { submit() }.buttonStyle(AboutButton(primary: true, accentName: accentName)) }
         }
         .glassReadable()
-        .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.top, Glass3DTokens.Space.pageWide).padding(.bottom, Glass3DTokens.Space.xl)
+        .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.top, Glass3DTokens.Space.pageWide).padding(.bottom, Glass3DTokens.Space.xxl)
         .frame(width: ReportIssueWindow.size.width, height: ReportIssueWindow.size.height, alignment: .top)
         .ignoresSafeArea(.container, edges: .top)
         .tint(Theme.accent(accentName))

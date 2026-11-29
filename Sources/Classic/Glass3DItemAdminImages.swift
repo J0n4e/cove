@@ -34,7 +34,7 @@ struct ItemImagesView: View {
                 }.classicScrollBars()
             }
         }
-        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.m)
+        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.xxl)
         .foregroundColor(.white)
         .task { await reload() }
         .keepsWindowOpen(busy != nil)

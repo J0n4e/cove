@@ -166,7 +166,7 @@ struct UpdateWindowView: View {
             .disabled(installing)
             .opacity(installing ? 0.45 : 1)   // visibly dimmed while installing
         }
-        .padding(EdgeInsets(top: 34, leading: 20, bottom: 16, trailing: 20))   // below the transparent title bar
+        .padding(EdgeInsets(top: 34, leading: Glass3DTokens.Space.xxl, bottom: Glass3DTokens.Space.xxl, trailing: Glass3DTokens.Space.xxl))   // below the transparent title bar
         .frame(minWidth: 420, minHeight: 320)
         .ignoresSafeArea(.container, edges: .top)
         .keepsWindowOpen(up.status == .installing)
@@ -201,7 +201,7 @@ struct WhatsNewView: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(EdgeInsets(top: 34, leading: 20, bottom: 16, trailing: 20))   // below the transparent title bar
+        .padding(EdgeInsets(top: 34, leading: Glass3DTokens.Space.xxl, bottom: Glass3DTokens.Space.xxl, trailing: Glass3DTokens.Space.xxl))   // below the transparent title bar
         .frame(minWidth: 420, minHeight: 320)
         .ignoresSafeArea(.container, edges: .top)
     }

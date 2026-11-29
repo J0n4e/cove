@@ -342,7 +342,7 @@ struct CleanupBatchView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else { content }
         }
-        .padding(.horizontal, Glass3DTokens.Space.xl).padding(.bottom, Glass3DTokens.Space.xl)
+        .padding(.horizontal, Glass3DTokens.Space.xl).padding(.bottom, Glass3DTokens.Space.xxl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task {
             var out: [DeleteEverywhereService.Plan] = []
