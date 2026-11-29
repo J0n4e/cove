@@ -192,6 +192,7 @@ final class HelperAddedFeedTests: XCTestCase {
         XCTAssertTrue(tab.contains("if model.config?.hasNewItems == true { newItemsCard }"))
         XCTAssertTrue(tab.contains("ServerAdminCard(title: \"New Items\")"))
         XCTAssertTrue(tab.contains("Wait before announcing"))
+        XCTAssertTrue(tab.contains("Notify Cove instantly about new films and episodes"))
     }
 
     // MARK: Socket auth fallback
@@ -212,7 +213,6 @@ final class HelperAddedFeedTests: XCTestCase {
         XCTAssertTrue(ServerSocket.retriesWithFallback(status: 403))
         XCTAssertFalse(ServerSocket.retriesWithFallback(status: 500))
         XCTAssertFalse(ServerSocket.retriesWithFallback(status: nil))
-        XCTAssertTrue(tab.contains("Notify Cove instantly about new films and episodes"))
     }
 
     private static func source(_ rel: String) -> String {
