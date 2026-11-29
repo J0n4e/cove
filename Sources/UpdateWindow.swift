@@ -89,7 +89,7 @@ enum CoveWindows {
         windows[id]?.close()
         let accent = UserDefaults.standard.string(forKey: "accent") ?? "red"
         // The same glass + fixed 75% background fill as Settings and About (owner); fixed size, no auto-sizing
-        let host = NSHostingView(rootView: view.tint(Theme.accent(accent)).preferredColorScheme(.dark)
+        let host = NSHostingView(rootView: view.tint(Theme.accent(accent)).preferredColorScheme(.dark).focusEffectDisabled()
             .padding(.top, Glass3DTokens.Space.xl))   // room under the transparent title bar's buttons
         host.sizingOptions = []
         let w = PanelWindow(contentRect: NSRect(origin: .zero, size: size),

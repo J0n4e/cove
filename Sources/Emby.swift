@@ -1159,10 +1159,15 @@ final class Emby: ObservableObject {
         await send("DELETE", "/Videos/ActiveEncodings?DeviceId=\(deviceId)&PlaySessionId=\(s.id)", on: s)
     }
 
-    private func progressBody(_ s: PlaySession, _ sec: Double, paused: Bool = false) -> [String: Any] {
+    /// Why a progress report is sent (Emby's EventName: Pause, Unpause, TimeUpdate), so the server sees a paused
+    /// player as still there and doesn't end the session as idle (owner: "finished playing" on every pause)
+    enum ProgressEvent: String { case timeUpdate = "TimeUpdate", pause = "Pause", unpause = "Unpause" }
+
+    private func progressBody(_ s: PlaySession, _ sec: Double, paused: Bool = false, event: ProgressEvent? = nil) -> [String: Any] {
         var b: [String: Any] = ["ItemId": s.itemId, "PositionTicks": Int64(max(0, sec) * 10_000_000),
                                 "IsPaused": paused, "CanSeek": true,
                                 "PlaySessionId": s.id, "PlayMethod": s.method]
+        if let event { b["EventName"] = event.rawValue }
         if let sourceId = s.sourceId { b["MediaSourceId"] = sourceId }
         return b
     }
@@ -1172,8 +1177,8 @@ final class Emby: ObservableObject {
         if s.server == server { await Trakt.shared.scrobble("start", itemId: s.itemId, session: s.id, at: sec, emby: self) }
     }
 
-    func reportProgress(_ s: PlaySession, _ sec: Double, paused: Bool) async {
-        await postJSON("/Sessions/Playing/Progress", progressBody(s, sec, paused: paused), on: s)
+    func reportProgress(_ s: PlaySession, _ sec: Double, paused: Bool, event: ProgressEvent = .timeUpdate) async {
+        await postJSON("/Sessions/Playing/Progress", progressBody(s, sec, paused: paused, event: event), on: s)
         if s.server == server {
             await Trakt.shared.scrobble(paused ? "pause" : "start", itemId: s.itemId, session: s.id, at: sec, emby: self)
         }
