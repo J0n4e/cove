@@ -157,7 +157,7 @@ struct Glass3DPanelHeading<Trailing: View>: View {
         HStack(spacing: Glass3DTokens.Space.m) {
             if let back {
                 Button(action: back) { Image(systemName: "chevron.left").cvFont(14, weight: .bold).frame(width: 24, height: 24) }
-                    .buttonStyle(.plainHand).helpLabel("Back")
+                    .buttonStyle(HoverButton(backing: true)).helpLabel("Back")
             }
             Text(title).cvFont(18, weight: .bold).lineLimit(1)
             Spacer(minLength: 8)

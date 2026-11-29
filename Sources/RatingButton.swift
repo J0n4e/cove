@@ -249,7 +249,7 @@ struct RatingPicker: View {
                     .onHover { if $0 { hover = n } else if hover == n { hover = nil } }
                 }
             }
-            if current != nil { Button("Clear Rating") { pick(0) }.buttonStyle(.plainHand).foregroundColor(.secondary) }
+            if current != nil { Button("Clear Rating") { pick(0) }.buttonStyle(GlassButtonStyle(.secondary)) }
             if !connected {
                 Text("Saved on this Mac. Connect Trakt in Settings → Connect to sync it.")
                     .coveFont(size: 10).foregroundColor(.secondary).multilineTextAlignment(.center)

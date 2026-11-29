@@ -654,7 +654,7 @@ struct ClassicPlayerView: View {
                 Text("Reset to Default").cvFont(13, weight: .semibold).padding(.horizontal, Glass3DTokens.Space.l).frame(minHeight: 34).classicGlassPill()
             }.buttonStyle(HoverButton())
         } else {
-            Button("Reset to Default", action: reset)
+            Button("Reset to Default", action: reset).buttonStyle(GlassButtonStyle(.secondary))
         }
     }
 
@@ -664,7 +664,7 @@ struct ClassicPlayerView: View {
                 Label("Retry with transcoding", systemImage: "arrow.clockwise").classicGlassPill(size: 40, iconOnly: false)
             }.buttonStyle(HoverButton())
         } else {
-            Button("Retry with transcoding") { Task { await model.retryTranscoded(emby) } }
+            Button("Retry with transcoding") { Task { await model.retryTranscoded(emby) } }.buttonStyle(GlassButtonStyle(.secondary))
         }
     }
 
@@ -721,11 +721,11 @@ struct ClassicPlayerView: View {
                         Text("\(model.subOffset) ms").cvFont(13).foregroundColor(.secondary)
                     }
                     Spacer()
-                    Button { model.subOffset -= 100 } label: { Image(systemName: "minus.circle") }.buttonStyle(.plainHand)
+                    Button { model.subOffset -= 100 } label: { Image(systemName: "minus.circle") }.buttonStyle(HoverButton(backing: true))
                         .helpLabel("Show subtitles 100 ms earlier")
-                    Button { model.subOffset = 0 } label: { Image(systemName: "arrow.counterclockwise") }.buttonStyle(.plainHand)
+                    Button { model.subOffset = 0 } label: { Image(systemName: "arrow.counterclockwise") }.buttonStyle(HoverButton(backing: true))
                         .opacity(model.subOffset == 0 ? 0.3 : 1).helpLabel("Reset offset")
-                    Button { model.subOffset += 100 } label: { Image(systemName: "plus.circle") }.buttonStyle(.plainHand)
+                    Button { model.subOffset += 100 } label: { Image(systemName: "plus.circle") }.buttonStyle(HoverButton(backing: true))
                         .helpLabel("Show subtitles 100 ms later")
                 }
                 .cvFont(classic ? 14 : 18)
@@ -819,7 +819,7 @@ struct ClassicPlayerView: View {
         } else {
             HStack(spacing: 20) {
                 Button { withAnimation { ui.panel = .subtitles } } label: { Image(systemName: "xmark").cvFont(18, weight: .semibold) }
-                    .buttonStyle(.plainHand)
+                    .buttonStyle(HoverButton(backing: true))
                 Text("Subtitle Appearance").cvFont(18, weight: .bold)
             }
             .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.vertical, Glass3DTokens.Space.xl)

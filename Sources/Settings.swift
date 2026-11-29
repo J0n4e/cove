@@ -950,10 +950,8 @@ struct ServerSettings: View {
             case .expired: emby.switchServer(); dismiss()    // the server list asks for the password again
             case .unreachable:
                 // Stay on the current server instead of signing out of it
-                let a = NSAlert()
-                a.messageText = "Couldn't reach \(srv.name)"
-                a.informativeText = "Check that the server is running and try again. You're still connected to \(emby.currentServerName)."
-                a.runModal()
+                GlassMessage.show("Couldn't reach \(srv.name)",
+                                  "Check that the server is running and try again. You're still connected to \(emby.currentServerName).")
             }
         }
     }
@@ -1000,7 +998,7 @@ struct ServerSettings: View {
                             } else {
                                 Button("Connect") { connect(srv) }
                                 Button { emby.removeServer(srv) } label: { Image(systemName: "minus.circle") }
-                                    .buttonStyle(.plainHand).tip("Remove this server and its sign-in")
+                                    .buttonStyle(HoverButton(backing: true)).tip("Remove this server and its sign-in")
                             }
                         }
                         .padding(.horizontal, Glass3DTokens.Space.m).padding(.vertical, Glass3DTokens.Space.m)
@@ -1113,7 +1111,7 @@ struct ServerSettings: View {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(redirectURI, forType: .string)
                             } label: { Image(systemName: "doc.on.doc") }
-                                .buttonStyle(.plainHand).tip("Copy")
+                                .buttonStyle(HoverButton(backing: true)).tip("Copy")
                         }.padding(.leading, Glass3DTokens.Space.xl)
                         step(3) { Text("Leave the rest empty and click **Save App**.") }
                         step(4) { Text("Copy the **Client ID** (there's no secret), paste it above and click **Save**.") }
