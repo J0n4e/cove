@@ -137,6 +137,10 @@ Cove works without them, but these optional server plugins add features:
 - **TheIntroDB** or **EmbyCredits** (Emby): intro and credits markers, used for intro skipping and the Up next card in Play collection. [TheIntroDB/emby-plugin](https://github.com/TheIntroDB/emby-plugin), [yocksers/EmbyCredits](https://github.com/yocksers/EmbyCredits).
 - **Intro Skipper** (Jellyfin): intro and credits (Outro) segments. [intro-skipper/intro-skipper](https://github.com/intro-skipper/intro-skipper).
 
+### Optional: Cove Helper server plugin
+
+**Cove Helper** (Emby) keeps paused sessions alive so they aren't reported as stopped, can stop the player after a long pause, and updates itself. Cove works without it; Manage server → Overview shows whether it is installed. [J0n4e/cove-helper](https://github.com/J0n4e/cove-helper).
+
 ## Build from source
 
 Requires macOS 14+ and Xcode 15+ (Swift 5.9).
