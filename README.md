@@ -20,6 +20,7 @@ After that, Cove keeps itself up to date. It checks for new releases at launch a
 
 - A Mac with Apple Silicon, **macOS 14 or later**. Liquid Glass (the Glass setting and the glass player controls) needs **macOS 26** or later; on older macOS Cove uses its own frosted look.
 - An **Emby** or **Jellyfin** server.
+- Optional (Emby): the [Cove Helper](https://github.com/J0n4e/cove-helper) server plugin — see [Cove Helper](#cove-helper-optional-emby-server-plugin) below. Cove works without it.
 - **Watch together** (SyncPlay) needs **Jellyfin 10.8 or later** and a user account that is allowed to use SyncPlay (Jellyfin Dashboard → Users → the user → SyncPlay access).
 
 ## Logs and bug reports
@@ -136,6 +137,12 @@ Cove works without them, but these optional server plugins add features:
 - **Playback Reporting**: the Overview, History and Users tabs in Activity. Emby: [faush01/playback_reporting](https://github.com/faush01/playback_reporting); Jellyfin: [jellyfin-plugin-playbackreporting](https://github.com/jellyfin/jellyfin-plugin-playbackreporting).
 - **TheIntroDB** or **EmbyCredits** (Emby): intro and credits markers, used for intro skipping and the Up next card in Play collection. [TheIntroDB/emby-plugin](https://github.com/TheIntroDB/emby-plugin), [yocksers/EmbyCredits](https://github.com/yocksers/EmbyCredits).
 - **Intro Skipper** (Jellyfin): intro and credits (Outro) segments. [intro-skipper/intro-skipper](https://github.com/intro-skipper/intro-skipper).
+
+## Cove Helper (optional Emby server plugin)
+
+[**Cove Helper**](https://github.com/J0n4e/cove-helper) keeps paused sessions alive, so the server doesn't report them as stopped, and can optionally stop the player after a long pause. It updates itself, with an opt-in beta channel. Cove works without it; Manage server → Overview shows whether it is installed.
+
+Install: copy `CoveHelper.dll` into the Emby server's `plugins` folder and restart Emby.
 
 ## Build from source
 
