@@ -112,7 +112,7 @@ enum ProfilePictureWindow {
         }
         guard let w = window else { return }
         if !w.isVisible {
-            let host = NSHostingView(rootView: ProfilePictureView(close: { window?.close() }).environmentObject(emby))
+            let host = NSHostingView(rootView: ProfilePictureView(close: { window?.close() }).environmentObject(emby).focusEffectDisabled())
             host.sizingOptions = []
             CoveWindowLook.applyGlass(w, content: host, size: size)
             w.center()
