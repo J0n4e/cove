@@ -128,7 +128,7 @@ enum ProfilePictureWindow {
             let err = await ProfilePictureService.send(ProfileImageAPI.remove(userId: t.userId, jellyfin: t.jellyfin, version: t.version),
                                                        server: t.url, name: t.name, token: t.token, emby: emby)
             if let err {
-                let a = NSAlert(); a.messageText = "Couldn't remove the picture"; a.informativeText = err; a.runModal()
+                GlassMessage.show("Couldn't remove the picture", err)
             } else { await ProfileModel.shared.pictureChanged(emby) }
         }
     }
@@ -176,11 +176,11 @@ struct ProfilePictureView: View {
             HStack {
                 if busy { Spinner().controlSize(.small) }
                 Spacer()
-                Button("Save") { save() }.buttonStyle(AboutButton(primary: true, accentName: accentName))
+                Button("Save") { save() }.buttonStyle(AboutButton(primary: true, accentName: accentName)).keyboardShortcut(.defaultAction)
                     .disabled(image == nil || busy).opacity(image == nil || busy ? 0.5 : 1)
             }
         }
-        .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xl)
+        .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl)
         .frame(width: ProfilePictureWindow.size.width, height: ProfilePictureWindow.size.height)
         .foregroundColor(.white)
         .keepsWindowOpen(busy || image != nil)

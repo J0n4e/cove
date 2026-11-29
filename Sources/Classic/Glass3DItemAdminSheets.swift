@@ -43,12 +43,12 @@ struct ItemRefreshView: View {
             HStack {
                 if busy { Spinner().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { close() }.buttonStyle(AboutButton(accentName: accentName))
+                Button("Cancel") { close() }.buttonStyle(AboutButton(accentName: accentName)).keyboardShortcut(.cancelAction)
                 Button(confirming ? "Yes, replace all" : "Refresh") { start() }
-                    .buttonStyle(AboutButton(primary: true, accentName: accentName)).disabled(busy)
+                    .buttonStyle(AboutButton(primary: true, accentName: accentName)).keyboardShortcut(.defaultAction).disabled(busy)
             }
         }
-        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.xl)
+        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.xxl)
         .foregroundColor(.white)
         .keepsWindowOpen(busy)
     }
@@ -124,12 +124,12 @@ struct ItemIdentifyView: View {
             .classicScrollBars()
             HStack {
                 Spacer()
-                Button("Cancel") { close() }.buttonStyle(AboutButton(accentName: accentName))
-                Button("Use this match") { apply() }.buttonStyle(AboutButton(primary: true, accentName: accentName))
+                Button("Cancel") { close() }.buttonStyle(AboutButton(accentName: accentName)).keyboardShortcut(.cancelAction)
+                Button("Use this match") { apply() }.buttonStyle(AboutButton(primary: true, accentName: accentName)).keyboardShortcut(.defaultAction)
                     .disabled(picked == nil || busy).opacity(picked == nil ? 0.5 : 1)
             }
         }
-        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.xl)
+        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.xxl)
         .foregroundColor(.white)
         .onAppear {
             name = item.Name

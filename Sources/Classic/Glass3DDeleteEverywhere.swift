@@ -55,7 +55,7 @@ struct DeleteConfirmView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.horizontal, 24).padding(.top, Glass3DTokens.Space.s).padding(.bottom, Glass3DTokens.Space.xl)
+        .padding(.horizontal, 24).padding(.top, Glass3DTokens.Space.s).padding(.bottom, Glass3DTokens.Space.xxl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { if plan == nil { plan = await DeleteEverywhereService.prepare(item, emby: emby) } }
         .keepsWindowOpen(busy)

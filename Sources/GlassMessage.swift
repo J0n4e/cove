@@ -5,6 +5,7 @@ struct GlassMessageView: View {
     let title: String
     let text: String
     let close: () -> Void
+    @AppStorage("accent") private var accentName = "red"
     var body: some View {
         // An even square (owner): icon on top, title, text, OK across the bottom — everything centred
         VStack(spacing: Glass3DTokens.Space.m) {
@@ -13,11 +14,14 @@ struct GlassMessageView: View {
             Text(text).coveFont(size: 12).foregroundColor(.white.opacity(0.85)).glassReadable()
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
+            // The app's 3D glass primary button (same look as Save in Edit Metadata), not a flat system button
             Button(action: close) { Text("OK").frame(maxWidth: .infinity) }
-                .controlSize(.large).keyboardShortcut(.defaultAction)
+                .buttonStyle(AboutButton(primary: true, accentName: accentName))
+                .keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, Glass3DTokens.Space.xl).padding(.bottom, Glass3DTokens.Space.xl).padding(.top, Glass3DTokens.Space.s)
+        .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl).padding(.top, Glass3DTokens.Space.s)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onExitCommand(perform: close)   // Esc closes, Return = OK
     }
 }
 
