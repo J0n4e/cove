@@ -134,7 +134,7 @@ struct MetadataEditorView: View {
                         .textFieldStyle(.roundedBorder).cvFont(12)
                     if let u = API.providerURL(k, id: d.providerIds[k] ?? "", type: type) {
                         Button { NSWorkspace.shared.open(u) } label: { Image(systemName: "arrow.up.right.square") }
-                            .buttonStyle(.plain).helpLabel("Open on \(API.providerTitle(k))")
+                            .buttonStyle(HoverButton(backing: true)).helpLabel("Open on \(API.providerTitle(k))")
                     } else { Color.clear.frame(width: 16, height: 1) }
                 }
             }
@@ -379,10 +379,10 @@ struct PeopleEditor: View {
                         ForEach(MetadataEditorAPI.personTypes, id: \.self) { t in Button(t) { p.type = t } }
                     } label: { Text(p.type).cvFont(12) }
                         .menuStyle(.borderlessButton).frame(width: 100)
-                    Button { move(p.id, -1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(i == 0)
-                    Button { move(p.id, 1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(i == people.count - 1)
+                    Button { move(p.id, -1) } label: { Image(systemName: "chevron.up") }.buttonStyle(HoverButton(backing: true)).disabled(i == 0)
+                    Button { move(p.id, 1) } label: { Image(systemName: "chevron.down") }.buttonStyle(HoverButton(backing: true)).disabled(i == people.count - 1)
                     Button { let id = p.id; people.removeAll { $0.id == id } } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.plain).helpLabel("Remove")
+                        .buttonStyle(HoverButton(backing: true)).helpLabel("Remove")
                 }
             }
             HStack(spacing: Glass3DTokens.Space.s) {

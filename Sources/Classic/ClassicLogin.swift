@@ -109,7 +109,7 @@ struct ClassicLoginView: View {
         Task {
             // https when the server has it; warn before a password goes out unencrypted over the internet
             let address = await Emby.resolveAddress(server)
-            if ConnectionSecurity.kind(address) == .remotePlain, !ConnectionSecurity.confirmPlainHTTP(address) { busy = false; return }
+            if ConnectionSecurity.kind(address) == .remotePlain, !(await ConnectionSecurity.confirmPlainHTTP(address)) { busy = false; return }
             do { try await emby.login(server: address, user: user, pw: pw, name: serverLabel); pw = ""; adding = false }
             catch { self.error = (error as? LoginError)?.errorDescription ?? Emby.describe(error) }
             busy = false

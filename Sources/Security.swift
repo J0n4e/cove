@@ -175,16 +175,13 @@ enum ConnectionSecurity {
     }
 
     /// Asked before a password is sent unencrypted over the internet. true = go ahead.
-    @MainActor static func confirmPlainHTTP(_ address: String) -> Bool {
-        let a = NSAlert()
-        a.alertStyle = .warning
-        a.messageText = "This connection isn't encrypted"
-        a.informativeText = "\(address) uses plain http and isn't on your home network, so your password and the "
+    /// A glass confirm window (no system alert): Cancel is the default (Return / Esc), "Sign In Anyway" is red.
+    @MainActor static func confirmPlainHTTP(_ address: String) async -> Bool {
+        await GlassMessage.confirm("This connection isn't encrypted",
+            "\(address) uses plain http and isn't on your home network, so your password and the "
             + "sign-in can be read by anyone on the networks in between (for example public Wi-Fi).\n\n"
-            + "If the server has an https address, use that instead."
-        a.addButton(withTitle: "Cancel")
-        a.addButton(withTitle: "Sign In Anyway")
-        return a.runModal() == .alertSecondButtonReturn
+            + "If the server has an https address, use that instead.",
+            confirm: "Sign In Anyway")
     }
 }
 

@@ -81,7 +81,7 @@ struct ServerLibrariesTab: View {
                         Text(p).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer()
                         Button { sheet = .removePath(l, p) } label: { Image(systemName: "minus.circle").foregroundColor(Glass3DTokens.Grey.secondary) }
-                            .buttonStyle(.plainHand).help("Remove this folder from the library")
+                            .buttonStyle(HoverButton(backing: true)).help("Remove this folder from the library")
                     }
                 }
                 if l.paths.isEmpty { Text("No folders").cvFont(12).foregroundColor(Glass3DTokens.Grey.tertiary) }

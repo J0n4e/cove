@@ -283,7 +283,7 @@ struct CastRemoteBar: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Glass3DTokens.Status.warning)
                     Text(e).cvFont(13, weight: .medium).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     Button { cast.error = nil } label: { Image(systemName: "xmark").cvFont(12, weight: .bold) }
-                        .buttonStyle(.plain).helpLabel("Dismiss")
+                        .buttonStyle(HoverButton(backing: true)).helpLabel("Dismiss")
                 }
                 .foregroundColor(.white)
                 .padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.m).frame(maxWidth: 560)

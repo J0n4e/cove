@@ -54,8 +54,8 @@ struct TrailerPlayerView: View {
                 backButton.helpLabel("Back (Esc)")
                 Spacer()
                 Button { NSWorkspace.shared.open(link); close() } label: {
-                    Label("Watch on YouTube", systemImage: "arrow.up.right.square")
-                }.buttonStyle(.plainHand).foregroundStyle(.secondary)
+                    Label("Watch on YouTube", systemImage: "arrow.up.right.square").classicGlassPill(size: 34, iconOnly: false)
+                }.buttonStyle(HoverButton())
                 Button { if let w = playerWin.window { toggleFullScreen(w) } } label: {
                     Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         .coveFont(size: 16, weight: .semibold).frame(width: 34, height: 34)

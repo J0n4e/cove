@@ -90,7 +90,7 @@ struct NotificationCard: View {
                     Button { if let onClose { onClose() } else { store.remove(n.id) } } label: {
                         Image(systemName: "xmark").cvFont(11, weight: .bold).foregroundColor(Glass3DTokens.Grey.secondary)
                             .frame(width: 22, height: 22).contentShape(Circle())
-                    }.buttonStyle(.plainHand).helpLabel(toast ? "Close" : "Remove")
+                    }.buttonStyle(HoverButton(backing: true)).helpLabel(toast ? "Close" : "Remove")
                 }
                 Text(n.cardDetail).cvFont(Glass3DTokens.Text.meta + 1).foregroundColor(Color.white.opacity(0.88))
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -105,14 +105,12 @@ struct NotificationCard: View {
                     NotificationActionButton(title: "Open") { Task { await NewMediaService.shared.openStored(n) } }
                     if toast {
                         Spacer(minLength: 4)
-                        Button {
+                        NotificationActionButton(title: "Show all") {
                             store.toast = nil
                             ClassicNavState.shared.query = ""; ClassicNavState.shared.searchOpen = false
                             ClassicNavState.shared.sel = "nowplaying"; ClassicNavState.shared.popToRoot()
                             store.requestShowList()
-                        } label: {
-                            Text("Show all").cvFont(12, weight: .semibold).underline(hover).foregroundColor(Glass3DTokens.Grey.primary)
-                        }.buttonStyle(.plainHand)
+                        }
                     }
                 }.padding(.top, Glass3DTokens.Space.xs)
             }
@@ -137,9 +135,7 @@ struct NotificationsTabView: View {
                 Spacer()
                 if store.unread > 0 { NotificationActionButton(title: "Mark all as read", icon: "checkmark") { store.markAllRead() } }
                 if !store.items.isEmpty {
-                    Button { store.clearAll() } label: {
-                        Text("Clear all").cvFont(11, weight: .medium).foregroundColor(Glass3DTokens.Grey.secondary)
-                    }.buttonStyle(.plainHand)
+                    NotificationActionButton(title: "Clear all", icon: "trash") { store.clearAll() }
                 }
             }
             if store.items.isEmpty {
