@@ -48,7 +48,7 @@ After that, Cove keeps itself up to date. It checks for new releases at launch a
 - **Report an Issue** (Help menu): a prefilled GitHub report with an optional cleaned debug log.
 - **Watch together** (SyncPlay, Jellyfin 10.8+): create or join a group and play in sync with others. Playback starts at the same moment on every Mac, pause, play and seek are shared, drift is corrected, everyone waits while someone buffers (unless **Don't wait for others** is on), and you can rejoin a group. A series (or a collection) can be watched together: near the end the next-episode card shows the group's countdown ("Next episode for everyone in 0:12"), the same on every Mac. **Play now** from the Jellyfin Dashboard while in a group starts the item for everyone.
 - **Remote control from the Jellyfin Dashboard:** play/pause/seek/stop, volume and mute, audio and subtitle tracks, full screen and **Send message**. Needs **Settings → Playback → Live connection to the server**.
-- **Notifications** for new movies and episodes (Settings → Home → Notifications). Banners show the poster or episode picture; clicking one opens the movie, or the series on that season (switching server if needed). Several new episodes of one series arrive as one banner ("3 new episodes · S2:E4–E6"), and 4 or more new movies as one. Each library can be switched on or off, and for TV you choose **All new episodes** or **Only series I'm watching or in Favorites**. macOS asks for permission the first time. On Emby Cove checks every 10 minutes; on Jellyfin it uses the live connection. Only the server you're signed in to is watched.
+- **Notifications** for new movies and episodes (Settings → Home → Notifications). Banners show the poster or episode picture; clicking one opens the movie, or the series on that season (switching server if needed). Several new episodes of one series arrive as one banner ("3 new episodes · S2:E4–E6"), and 4 or more new movies as one. Each library can be switched on or off, and for TV you choose **All new episodes** or **Only series I'm watching or in Favorites**. macOS asks for permission the first time. On Emby, notifications are instant with Cove Helper (New Items) over the live connection, otherwise Cove checks every 10 minutes; on Jellyfin it uses the live connection. Only the server you're signed in to is watched.
 - **Updates** are signed and verified; after an update **What's New** shows the release notes.
 - **Subtitle cache:** downloaded subtitles are kept on your Mac; Settings → About → Storage shows the size and clears it.
 
@@ -140,9 +140,24 @@ Cove works without them, but these optional server plugins add features:
 
 ## Cove Helper (optional Emby server plugin)
 
-[**Cove Helper**](https://github.com/J0n4e/cove-helper) keeps paused sessions alive, so the server doesn't report them as stopped, and can optionally stop the player after a long pause. It updates itself, with an opt-in beta channel. Cove works without it; Manage server → Overview shows whether it is installed.
+[**Cove Helper**](https://github.com/J0n4e/cove-helper) is a small Emby server plugin that makes Cove work better on Emby:
 
-Install: copy `CoveHelper.dll` into the Emby server's `plugins` folder and restart Emby.
+- **Pause Keeper** – keeps paused sessions alive, so the server doesn't report them as stopped, and can optionally stop the player after a long pause.
+- **Resume Keeper** – keeps short resume points that Emby drops below its minimum resume percentage, on every device.
+- **Subtitle Watcher** – new subtitle files are picked up automatically.
+- **New Items** – instant notifications for new movies and episodes, one per item even when it is in several libraries.
+- **Self-updating**, with opt-in beta versions.
+
+Manage it from Cove: **Manage server → Cove Helper** tab (admins) – live status, all settings, **Check for updates** and **Restart Emby**. Manage server → Overview shows a summary card.
+
+Without Cove Helper:
+
+- Cove saves resume points locally.
+- Admin menu → **Look for new subtitles**.
+- Cove checks for new items every 10 minutes.
+- Everything else works the same.
+
+Install: copy `CoveHelper.dll` (from the [releases](https://github.com/J0n4e/cove-helper/releases)) into the Emby server's `plugins` folder and restart Emby.
 
 ## Build from source
 
