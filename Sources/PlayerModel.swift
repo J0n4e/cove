@@ -874,7 +874,7 @@ final class PlayerModel: ObservableObject {
         guard let ps = session, reportedStart else { return }
         let t = now, e = emby
         lastReport = t
-        Task { await e?.reportProgress(ps, t, paused: on) }
+        Task { await e?.reportProgress(ps, t, paused: on, event: on ? .pause : .unpause) }
         guard on else { return }
         keepAlive = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in
