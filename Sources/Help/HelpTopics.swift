@@ -432,7 +432,7 @@ enum HelpTopics {
                         .place("Manage server… → Overview → Cove Helper"),
                     ]),
                     HelpSection(heading: "Manage server → Cove Helper tab", blocks: [
-                        .text("Admins on an Emby server with a Cove Helper that can be managed get a Cove Helper tab after Overview (or Manage on the Overview card)."),
+                        .text("Admins on an Emby server with a Cove Helper that can be managed get a Cove Helper tab after Overview."),
                         .bullets(["Status: the version, whether Pause Keeper is running (green), switched off (orange) or not running (red), since when, its counts and who is paused right now. Refreshes every 5 seconds while the tab is open.",
                                   "Pause Keeper: keep paused sessions alive, the longest pause in minutes (0 = unlimited), stop the player at that limit, show a message first (and its text), verbose logging.",
                                   "Updates: installed and latest version, last check and result, channel; install updates automatically, restart Emby after an update when nothing is playing, get beta versions. Check now looks for an update; Restart Emby now (when the plugin can) restarts the server after you confirm.",
