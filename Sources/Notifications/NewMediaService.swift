@@ -49,7 +49,7 @@ final class NewMediaService: ObservableObject {
     static let socketDelay: TimeInterval = 30
     /// At most this many socket ids are looked up per round
     static let maxSocketIds = 30
-    /// While Cove Helper's Added Feed is live the poll is only a safety net (never switched off)
+    /// While Cove Helper's New Items feed is live the poll is only a safety net (never switched off)
     static let helperPollInterval: TimeInterval = 1800
 
     /// The poll's wait: 10 min as always, 30 min while the helper feed is live.
@@ -81,7 +81,7 @@ final class NewMediaService: ObservableObject {
     private var wasOn: Bool
     private weak var emby: Emby?
     private var checking = false
-    /// Cove Helper's Added Feed is live for this session (HelperFeedService)
+    /// Cove Helper's New Items feed is live for this session (HelperFeedService)
     private(set) var helperFeedActive = false
 
     init(enabled: Bool = NSClassFromString("XCTestCase") == nil,
@@ -235,7 +235,7 @@ final class NewMediaService: ObservableObject {
         }
     }
 
-    // MARK: Cove Helper Added Feed
+    // MARK: Cove Helper New Items
 
     /// The feed went live (polling slows to a safety net) or away (polling as before, starting with a round now).
     func setHelperFeed(_ on: Bool) {

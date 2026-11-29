@@ -130,9 +130,9 @@ enum SocketMessage: Equatable {
     // --- New-media notifications (Sources/Notifications): Jellyfin's LibraryChanged, the ItemsAdded ids ---
     case libraryChanged([String])
     // --- end new-media notifications ---
-    // --- Cove Helper Added Feed (Emby + plugin): CoveHelperItemsAdded ---
+    // --- Cove Helper New Items (Emby + plugin): CoveHelperItemsAdded ---
     case helperItemsAdded(HelperAddedBatch)
-    // --- end Cove Helper Added Feed ---
+    // --- end Cove Helper New Items ---
     /// Anything else (Playstate, GeneralCommand, UserDataChanged…): ignored in phase 1.
     case other(String)
     // >>> v1.19.0 Now Playing live (Sessions)
@@ -179,10 +179,10 @@ struct SocketEnvelope: Decodable {
         // --- New-media notifications: LibraryChanged ---
         case "LibraryChanged": message = .libraryChanged((try? c.decode(LibraryChangedData.self, forKey: .Data))?.ItemsAdded ?? [])
         // --- end new-media notifications ---
-        // --- Cove Helper Added Feed: an odd payload stays .other ---
+        // --- Cove Helper New Items: an odd payload stays .other ---
         case "CoveHelperItemsAdded":
             message = (try? c.decode(HelperAddedBatch.self, forKey: .Data)).map { .helperItemsAdded($0) } ?? .other(type)
-        // --- end Cove Helper Added Feed ---
+        // --- end Cove Helper New Items ---
         default: message = .other(type)
         }
     }
@@ -221,6 +221,22 @@ final class ServerSocket {
         return r
     }
 
+    /// The same socket request with Emby's query auth (api_key + deviceId, as Emby's web client connects); headers kept.
+    /// Never log its URL: it holds the token.
+    static func queryAuthRequest(_ r: URLRequest, token: String) -> URLRequest? {
+        guard let u = r.url, var c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
+        var q = (c.queryItems ?? []).filter { $0.name != "api_key" }
+        q.append(URLQueryItem(name: "api_key", value: token))
+        c.queryItems = q
+        guard let url = c.url else { return nil }
+        var out = r
+        out.url = url
+        return out
+    }
+
+    /// Whether a refused upgrade should be retried with the fallback request (auth refused).
+    static func retriesWithFallback(status: Int?) -> Bool { status == 401 || status == 403 }
+
     /// The socket link, read back as http(s), must have the server's scheme, host and port.
     static func sameOrigin(ws: URL, server: URL) -> Bool {
         guard var c = URLComponents(url: ws, resolvingAgainstBaseURL: false) else { return false }
@@ -233,7 +249,9 @@ final class ServerSocket {
         return Net.sameOrigin(http, server)
     }
 
-    let request: URLRequest
+    private(set) var request: URLRequest
+    /// Tried once when the upgrade is refused with 401/403 (Emby's query auth)
+    private var fallbackRequest: URLRequest?
     private let makeTransport: (URLRequest) -> SocketTransport
     private let sleep: (TimeInterval) async throws -> Void
     var onConnect: () -> Void = {}
@@ -250,9 +268,11 @@ final class ServerSocket {
     private var transport: SocketTransport?
 
     init(request: URLRequest,
+         fallbackRequest: URLRequest? = nil,
          makeTransport: @escaping (URLRequest) -> SocketTransport = { URLSessionSocketTransport(request: $0) },
          sleep: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
         self.request = request
+        self.fallbackRequest = fallbackRequest
         self.makeTransport = makeTransport
         self.sleep = sleep
     }
@@ -296,6 +316,15 @@ final class ServerSocket {
                 if !Task.isCancelled {
                     let status = (t as? URLSessionSocketTransport)?.handshakeStatus.map { ", HTTP \($0)" } ?? ""
                     log("SyncPlay: socket error \((error as NSError).domain) \((error as NSError).code)\(status)")
+                    let code = (t as? URLSessionSocketTransport)?.handshakeStatus
+                    if let f = fallbackRequest, Self.retriesWithFallback(status: code) {
+                        fallbackRequest = nil
+                        request = f
+                        t.close()
+                        transport = nil
+                        log("SyncPlay: socket auth refused (HTTP \(code ?? 0)), retrying once with query auth")
+                        continue
+                    }
                 }
             }
             t.close()
@@ -326,7 +355,7 @@ final class ServerSocket {
         // --- New-media notifications: published on SyncPlayService.messages ---
         case .libraryChanged(let ids): if !ids.isEmpty { onMessage(env.message) }
         // --- end new-media notifications ---
-        case .helperItemsAdded: onMessage(env.message)   // Cove Helper Added Feed (Emby socket)
+        case .helperItemsAdded: onMessage(env.message)   // Cove Helper New Items (Emby socket)
         }
     }
 

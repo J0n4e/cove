@@ -2,25 +2,26 @@ import Foundation
 import Combine
 import AppKit
 
-// Cove Helper's Added Feed (Emby + plugin 0.3.0-beta.6 with the "addedFeed" capability): the plugin announces new
+// Cove Helper's New Items (Emby + plugin 0.3.0-beta.6 with the "newItems" capability): the plugin announces new
 // movies and episodes on Emby's own socket (CoveHelperItemsAdded) and answers a catch-up (GET /CoveHelper/Added).
 // Both feed NewMediaService's existing pipeline (same cards, toasts, banners and dedupe). Without the plugin, on
 // Jellyfin, with the feature off, on errors or while the socket is down, the normal polling runs exactly as before.
 
-/// One new item as the plugin sends it. Every field is optional (Emby omits nulls).
+/// One new item as the plugin sends it (C# NewItemDto). Every field is optional (Emby omits nulls).
 struct HelperAddedEntry: Decodable, Equatable, Hashable {
     var Id: String?
+    /// The ids of the same film/episode's other copies this user can see
+    var OtherIds: [String]?
     var Name: String?
     var `Type`: String?
+    var Year: Int?
     var SeriesName: String?
     var SeriesId: String?
-    var ParentIndexNumber: Int?
-    var IndexNumber: Int?
-    var ProductionYear: Int?
+    var SeasonNumber: Int?
+    var EpisodeNumber: Int?
+    /// When Emby added the file (UTC)
     var DateCreated: String?
-    var Announced: String?
-    /// The ids of the same film/episode's copies in other libraries
-    var OtherIds: [String]?
+    var LibraryNames: [String]?
 
     /// Every id this item is known by (its own first).
     var allIds: [String] { ([Id].compactMap { $0 } + (OtherIds ?? [])).filter { !$0.isEmpty } }
@@ -29,16 +30,24 @@ struct HelperAddedEntry: Decodable, Equatable, Hashable {
     var item: NewMediaItem? {
         guard let id = Id, !id.isEmpty else { return nil }
         return NewMediaItem(Id: id, Name: Name ?? "", type: `Type`, SeriesId: SeriesId, SeriesName: SeriesName,
-                            ParentIndexNumber: ParentIndexNumber, IndexNumber: IndexNumber,
-                            ProductionYear: ProductionYear, DateCreated: DateCreated ?? Announced)
+                            ParentIndexNumber: SeasonNumber, IndexNumber: EpisodeNumber,
+                            ProductionYear: Year, DateCreated: DateCreated)
     }
 }
 
-/// CoveHelperItemsAdded's Data and the catch-up answer: {"Items":[…],"Utc":"…"}.
+/// CoveHelperItemsAdded's Data ({"Items":[…]}) and the catch-up answer ({"Items":[…],"Now":"…"}).
 struct HelperAddedBatch: Decodable, Equatable, Hashable {
     var Items: [HelperAddedEntry]?
-    var Utc: String?
+    /// Catch-up only: the server's time, the next catch-up's `since`
+    var Now: String?
     var entries: [HelperAddedEntry] { Items ?? [] }
+
+    /// The next `since`: the catch-up's Now; for a socket message the newest DateCreated (never later than now), else now.
+    func nextSince(now: Date = Date()) -> String {
+        if let n = Now, !n.isEmpty { return n }
+        let newest = entries.compactMap { $0.DateCreated.flatMap(NewMediaDetector.parseDate) }.max()
+        return HelperFeedSince.iso(min(newest ?? now, now))
+    }
 
     static func decode(_ d: Data) -> HelperAddedBatch? { try? JSONDecoder().decode(HelperAddedBatch.self, from: d) }
 }
@@ -47,9 +56,9 @@ struct HelperAddedBatch: Decodable, Equatable, Hashable {
 enum HelperFeedMode: Equatable {
     case helper, polling
 
-    /// Whether to open Emby's socket for the feed: Emby, the plugin announces "addedFeed" and the live connection is on.
+    /// Whether to open Emby's socket for the feed: Emby, the plugin lists "newItems" and the live connection is on.
     static func wantsSocket(isJellyfin: Bool, info: CoveHelperInfo?, liveSetting: Bool) -> Bool {
-        !isJellyfin && liveSetting && info?.addedFeedOn == true
+        !isJellyfin && liveSetting && info?.newItemsOn == true
     }
 
     /// .helper only while the socket is up and nothing failed; anything else = today's polling.
@@ -58,7 +67,7 @@ enum HelperFeedMode: Equatable {
     }
 }
 
-/// The last feed time seen ("Utc"), per server and user, for the catch-up's Since.
+/// The last feed time seen (the catch-up's "Now"), per server and user, for the next catch-up's `since`.
 struct HelperFeedSince {
     static let key = "helperAddedSince"
     let defaults: UserDefaults
@@ -109,7 +118,7 @@ extension NewMediaDetector {
 
 // MARK: - The feed (Emby's socket + catch-up)
 
-/// Opens Emby's socket only when the plugin offers the Added Feed, and tells NewMediaService which mode is on.
+/// Opens Emby's socket only when the plugin offers New Items, and tells NewMediaService which mode is on.
 @MainActor
 final class HelperFeedService {
     static let shared = HelperFeedService()
@@ -186,7 +195,9 @@ final class HelperFeedService {
         }
         r.setValue(token, forHTTPHeaderField: "X-Emby-Token")
         current = key
-        let s = ServerSocket(request: r)
+        // Emby's web client authenticates the socket with api_key + deviceId in the query: used once if the
+        // header-only upgrade is refused (401/403). The URL is never logged (only the host).
+        let s = ServerSocket(request: r, fallbackRequest: ServerSocket.queryAuthRequest(r, token: token))
         s.log = { DebugLog.write("helper feed: " + $0) }
         s.onConnect = { [weak self] in
             guard let self else { return }
@@ -206,7 +217,7 @@ final class HelperFeedService {
     }
 
     private func received(_ b: HelperAddedBatch, server: String, userId: String, catchUp: Bool) {
-        since.set(b.Utc ?? HelperFeedSince.iso(Date()), server: server, userId: userId)
+        since.set(b.nextSince(), server: server, userId: userId)
         failed = false
         publish()
         let entries = b.entries
@@ -223,7 +234,7 @@ final class HelperFeedService {
             return
         }
         guard var c = URLComponents(string: server + "/CoveHelper/Added") else { return }
-        c.queryItems = [URLQueryItem(name: "Since", value: last), URLQueryItem(name: "Limit", value: "100")]
+        c.queryItems = [URLQueryItem(name: "since", value: last), URLQueryItem(name: "limit", value: "100")]
         guard let u = c.url else { return }
         var r = URLRequest(url: u, timeoutInterval: 15)
         emby.authorize(&r, token: token)
@@ -242,7 +253,7 @@ final class HelperFeedService {
         }
         // A catch-up after days away would be a burst of old news: the poll re-baselines such libraries too
         if let d = NewMediaDetector.parseDate(last), Date().timeIntervalSince(d) > NewMediaDetector.staleAfter {
-            since.set(batch.Utc ?? HelperFeedSince.iso(Date()), server: server, userId: userId)
+            since.set(batch.nextSince(), server: server, userId: userId)
             DebugLog.write("notify: helper catch-up 0 (too long ago)")
             failed = false
             publish()
