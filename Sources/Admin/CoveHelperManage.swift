@@ -194,8 +194,45 @@ struct CoveHelperStatus: Decodable, Equatable {
         }
     }
 
+    /// Plugin 0.3.0-beta.7+: the Marker Filler (C# MarkersStatusDto).
+    struct Markers: Decodable, Equatable {
+        var enabled: Bool?
+        var fillCreditsFromSeason: Bool?
+        var running: Bool?
+        var busy: Bool?
+        var introsFilled: Int?
+        var creditsFilled: Int?
+        var lastRunUtc: String?
+        var lastRunItems: Int?
+        var lastRunIntros: Int?
+        var lastRunCredits: Int?
+        var error: String?
+        enum CodingKeys: String, CodingKey {
+            case enabled = "Enabled", fillCreditsFromSeason = "FillCreditsFromSeason", running = "Running", busy = "Busy"
+            case introsFilled = "IntrosFilled", creditsFilled = "CreditsFilled", lastRunUtc = "LastRunUtc"
+            case lastRunItems = "LastRunItems", lastRunIntros = "LastRunIntros", lastRunCredits = "LastRunCredits", error = "Error"
+        }
+        var lastRun: Date? { lastRunUtc.flatMap(ServerAdminDate.parse) }
+        var errorText: String? { error.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+
+        /// "12 intros · 30 credits filled · last run 5 min ago (240 items)", "Running…", or the error.
+        func line(now: Date = Date()) -> String {
+            if let e = errorText { return e }
+            if busy == true { return "Running…" }
+            var s = "\(introsFilled ?? 0) intro" + (introsFilled == 1 ? "" : "s") + " · \(creditsFilled ?? 0) credits filled"
+            if let d = lastRun {
+                s += " · last run " + ServerAdminDate.relative(d, now: now)
+                if let n = lastRunItems { s += " (\(n) item" + (n == 1 ? "" : "s") + ")" }
+            } else {
+                s += " · not run yet"
+            }
+            return s
+        }
+    }
+
     var name: String?
     var version: String?
+    var markers: Markers?
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
     var subtitleWatcher: SubtitleWatcher?
@@ -203,9 +240,10 @@ struct CoveHelperStatus: Decodable, Equatable {
     var update: Update?
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", pauseKeeper = "PauseKeeper", update = "Update"
-        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", newItems = "NewItems"
+        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", newItems = "NewItems", markers = "Markers"
     }
 
+    static func decodeMarkers(_ data: Data) -> Markers? { try? JSONDecoder().decode(Markers.self, from: data) }
     static func decode(_ data: Data) -> CoveHelperStatus? { try? JSONDecoder().decode(CoveHelperStatus.self, from: data) }
     static func decodeUpdate(_ data: Data) -> Update? { try? JSONDecoder().decode(Update.self, from: data) }
 
@@ -223,6 +261,27 @@ struct CoveHelperRestartAnswer: Decodable, Equatable {
     var reason: String?
     enum CodingKeys: String, CodingKey { case restarting = "Restarting", reason = "Reason" }
     static func decode(_ data: Data) -> CoveHelperRestartAnswer? { try? JSONDecoder().decode(CoveHelperRestartAnswer.self, from: data) }
+}
+
+/// POST /CoveHelper/Markers/Undo → {ItemsChanged, MarkersRemoved, FillMarkersTurnedOff, Error}
+struct CoveHelperMarkersUndo: Decodable, Equatable {
+    var itemsChanged: Int?
+    var markersRemoved: Int?
+    var fillMarkersTurnedOff: Bool?
+    var error: String?
+    enum CodingKeys: String, CodingKey {
+        case itemsChanged = "ItemsChanged", markersRemoved = "MarkersRemoved", fillMarkersTurnedOff = "FillMarkersTurnedOff", error = "Error"
+    }
+    static func decode(_ data: Data) -> CoveHelperMarkersUndo? { try? JSONDecoder().decode(CoveHelperMarkersUndo.self, from: data) }
+    var errorText: String? { error.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+
+    /// "Removed 42 markers from 30 items. Filling is turned off."
+    var toast: String {
+        let m = markersRemoved ?? 0, i = itemsChanged ?? 0
+        var s = "Removed \(m) marker" + (m == 1 ? "" : "s") + " from \(i) item" + (i == 1 ? "" : "s") + "."
+        if fillMarkersTurnedOff == true { s += " Filling is turned off." }
+        return s
+    }
 }
 
 /// The settings Cove shows. Everything else in the plugin's configuration is kept untouched.
@@ -243,6 +302,9 @@ struct CoveHelperSettings: Equatable {
     // Plugin 0.3.0-beta.6+ (only written back when the plugin's configuration has the key)
     var notifyNewItems = true
     var notifyDelaySeconds = 60
+    // Plugin 0.3.0-beta.7+ (only written back when the plugin's configuration has the key)
+    var fillMarkers = true
+    var fillCreditsFromSeason = true
 
     static let delayRange = 10...600
     static func clampDelay(_ s: Int) -> Int { min(max(s, delayRange.lowerBound), delayRange.upperBound) }
@@ -287,7 +349,9 @@ struct CoveHelperConfig {
                                   minResumeSeconds: CoveHelperSettings.clampSeconds(int("MinResumeSeconds", d.minResumeSeconds)),
                                   watchSubtitles: bool("WatchSubtitles", d.watchSubtitles),
                                   notifyNewItems: bool("NotifyNewItems", d.notifyNewItems),
-                                  notifyDelaySeconds: CoveHelperSettings.clampDelay(int("NotifyDelaySeconds", d.notifyDelaySeconds)))
+                                  notifyDelaySeconds: CoveHelperSettings.clampDelay(int("NotifyDelaySeconds", d.notifyDelaySeconds)),
+                                  fillMarkers: bool("FillMarkers", d.fillMarkers),
+                                  fillCreditsFromSeason: bool("FillCreditsFromSeason", d.fillCreditsFromSeason))
     }
 
     /// The plugin has Resume Keeper settings (older plugins don't: the card stays hidden).
@@ -296,6 +360,8 @@ struct CoveHelperConfig {
     var hasSubtitleWatcher: Bool { raw["WatchSubtitles"] != nil }
     /// The plugin has the New Items setting (older plugins don't: the card stays hidden).
     var hasNewItems: Bool { raw["NotifyNewItems"] != nil }
+    /// The plugin has the Marker Filler setting (older plugins don't: the card stays hidden).
+    var hasMarkers: Bool { raw["FillMarkers"] != nil }
 
     /// The received object with the known keys replaced; unknown keys stay as they were.
     func applying(_ s: CoveHelperSettings) -> [String: Any] {
@@ -315,6 +381,8 @@ struct CoveHelperConfig {
         if raw["WatchSubtitles"] != nil { o["WatchSubtitles"] = s.watchSubtitles }
         if raw["NotifyNewItems"] != nil { o["NotifyNewItems"] = s.notifyNewItems }
         if raw["NotifyDelaySeconds"] != nil { o["NotifyDelaySeconds"] = CoveHelperSettings.clampDelay(s.notifyDelaySeconds) }
+        if raw["FillMarkers"] != nil { o["FillMarkers"] = s.fillMarkers }
+        if raw["FillCreditsFromSeason"] != nil { o["FillCreditsFromSeason"] = s.fillCreditsFromSeason }
         return o
     }
 
@@ -346,6 +414,8 @@ final class CoveHelperManageModel: ObservableObject {
     @Published var edit = CoveHelperSettings()
     @Published var configError: String?
     @Published var checking = false
+    @Published var runningMarkers = false
+    @Published var undoingMarkers = false
     @Published var saving = false
     @Published var restart: RestartState = .none
 
@@ -435,6 +505,48 @@ final class CoveHelperManageModel: ObservableObject {
         await loadStatus()
         return nil
     }
+
+    /// Marker Filler "Run now": queues a run, takes the returned status, then refreshes. nil = done, else the error.
+    func runMarkers() async -> String? {
+        runningMarkers = true
+        defer { runningMarkers = false }
+        let (d, st) = await send("POST", "/CoveHelper/Markers/Run")
+        if denied(st) { return "Admin rights needed." }
+        guard (200..<300).contains(st) else { return st == 0 ? "The server didn't answer." : "The server answered with error \(st)." }
+        if let d, let m = CoveHelperStatus.decodeMarkers(d) {
+            if status == nil { status = CoveHelperStatus() }
+            status?.markers = m
+        }
+        await loadStatus()
+        return nil
+    }
+
+    /// "Remove added markers": the plugin removes its markers and turns FillMarkers off, so the settings are reloaded
+    /// (unsaved edits elsewhere are kept). Returns the answer, or an error text.
+    func undoMarkers() async -> Result<CoveHelperMarkersUndo, UndoError> {
+        undoingMarkers = true
+        defer { undoingMarkers = false }
+        let (d, st) = await send("POST", "/CoveHelper/Markers/Undo")
+        if denied(st) { return .failure(UndoError(text: "Admin rights needed.")) }
+        guard (200..<300).contains(st) else {
+            return .failure(UndoError(text: st == 0 ? "The server didn't answer." : "The server answered with error \(st)."))
+        }
+        let a = d.flatMap(CoveHelperMarkersUndo.decode) ?? CoveHelperMarkersUndo()
+        if let e = a.errorText { await loadStatus(); return .failure(UndoError(text: e)) }
+        let pending = edit
+        let wasDirty = dirty
+        await loadConfig()
+        if wasDirty {   // keep the other unsaved edits; the marker switches follow the server
+            var e = pending
+            e.fillMarkers = saved.fillMarkers
+            e.fillCreditsFromSeason = saved.fillCreditsFromSeason
+            edit = e
+        }
+        await loadStatus()
+        return .success(a)
+    }
+
+    struct UndoError: Error, Equatable { var text: String }
 
     /// Asks the plugin to restart Emby, then waits ~20 s and probes until the server answers again.
     func restartEmby(reprobe: @escaping () async -> Void) async {

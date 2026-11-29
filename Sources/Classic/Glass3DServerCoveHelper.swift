@@ -31,6 +31,7 @@ struct ServerCoveHelperTab: View {
                             if model.config?.hasResumeKeeper == true { resumeKeeperCard }
                             if model.config?.hasSubtitleWatcher == true { subtitleWatcherCard }
                             if model.config?.hasNewItems == true { newItemsCard }
+                            if model.config?.hasMarkers == true { markersCard }
                         }
                         updatesCard
                         if emby.coveHelper?.hasNewerSettings == true {
@@ -170,6 +171,32 @@ struct ServerCoveHelperTab: View {
         }
     }
 
+    // MARK: Markers (plugin 0.3.0-beta.7+; hidden for older plugins)
+
+    var markersCard: some View {
+        ServerAdminCard(title: "Markers") {
+            toggle("Fill missing intro and credits markers", $model.edit.fillMarkers)
+            if model.config?.raw["FillCreditsFromSeason"] != nil {
+                toggle("Use the season for missing credits", $model.edit.fillCreditsFromSeason)
+                    .disabled(!model.edit.fillMarkers)
+            }
+            if let m = model.status?.markers {
+                Text(m.line()).cvFont(12)
+                    .foregroundColor(m.errorText != nil ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            HStack(spacing: Glass3DTokens.Space.m) {
+                Button { Task { await runMarkers() } } label: { Label("Run now", systemImage: "play.circle") }
+                    .buttonStyle(AboutButton(accentName: accentName))
+                    .disabled(model.runningMarkers || model.undoingMarkers || model.status?.markers?.busy == true)
+                if model.runningMarkers || model.undoingMarkers || model.status?.markers?.busy == true { Spinner().controlSize(.small) }
+                Spacer()
+                Button { Task { await confirmUndoMarkers() } } label: { Label("Remove added markers", systemImage: "trash") }
+                    .buttonStyle(GlassButtonStyle(.destructive)).disabled(model.undoingMarkers || model.runningMarkers)
+            }
+        }
+    }
+
     var delaySeconds: Binding<Int> {
         Binding(get: { model.edit.notifyDelaySeconds }, set: { model.edit.notifyDelaySeconds = CoveHelperSettings.clampDelay($0) })
     }
@@ -267,6 +294,23 @@ struct ServerCoveHelperTab: View {
 
     func check() async {
         if let e = await model.checkNow() { GlassMessage.show("Couldn't check for updates", e) }
+    }
+
+    func runMarkers() async {
+        if let e = await model.runMarkers() { GlassMessage.show("Couldn't run the marker filler", e) }
+    }
+
+    func confirmUndoMarkers() async {
+        guard await GlassMessage.confirm("Remove added markers?",
+                                         "Remove all markers Cove Helper added? Markers from Emby stay. Filling is turned off.",
+                                         confirm: "Remove") else { return }
+        switch await model.undoMarkers() {
+        case .success(let a):
+            admin.message = a.toast
+            await emby.probeCoveHelper(force: true)   // the Overview card shows the new Markers state
+        case .failure(let e):
+            GlassMessage.show("Couldn't remove the added markers", e.text)
+        }
     }
 
     func confirmRestart() async {

@@ -40,9 +40,22 @@ struct CoveHelperInfo: Decodable, Equatable {
         var sent: Int64?
         enum CodingKeys: String, CodingKey { case enabled = "Enabled", delaySeconds = "DelaySeconds", sent = "Sent" }
     }
+    /// Plugin 0.3.0-beta.7+: fills missing intro/credits markers (Marker Filler, C# MarkersInfoDto).
+    struct Markers: Decodable, Equatable {
+        var enabled: Bool?
+        var fillCreditsFromSeason: Bool?
+        var introsFilled: Int?
+        var creditsFilled: Int?
+        var lastRunUtc: String?
+        enum CodingKeys: String, CodingKey {
+            case enabled = "Enabled", fillCreditsFromSeason = "FillCreditsFromSeason", introsFilled = "IntrosFilled"
+            case creditsFilled = "CreditsFilled", lastRunUtc = "LastRunUtc"
+        }
+    }
     var name: String?
     var version: String?
     var capabilities: [String]?
+    var markers: Markers?
     var newItems: NewItems?
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
@@ -52,13 +65,13 @@ struct CoveHelperInfo: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", capabilities = "Capabilities", pauseKeeper = "PauseKeeper"
         case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", newItems = "NewItems"
-        case pluginId = "PluginId", settingsSchema = "SettingsSchema"
+        case pluginId = "PluginId", settingsSchema = "SettingsSchema", markers = "Markers"
     }
 
     /// The plugin's id in Emby (its settings live at /Plugins/{id}/Configuration).
     static let defaultPluginId = "4918235a-c0e2-445d-9b1d-8d8e8b9d472d"
     /// The settings schema this version of Cove knows. A newer plugin may have settings Cove doesn't show.
-    static let knownSettingsSchema = 2
+    static let knownSettingsSchema = 3
 
     /// Manage server → Cove Helper tab: the plugin offers the management API Cove understands.
     var canManage: Bool { has("manage") && (settingsSchema ?? 0) >= 1 }
@@ -112,6 +125,13 @@ struct CoveHelperInfo: Decodable, Equatable {
         guard newItems != nil || has("newItems") else { return nil }
         guard newItemsOn else { return "New Items: off" }
         return "New Items: on · \(newItems?.sent ?? 0) sent"
+    }
+
+    /// "Markers: on · 12 intros · 30 credits" — nil when this plugin doesn't have the feature (older plugin).
+    var markersLine: String? {
+        guard markers != nil || has("markers") else { return nil }
+        guard has("markers"), markers?.enabled != false else { return "Markers: off" }
+        return "Markers: on · \(markers?.introsFilled ?? 0) intros · \(markers?.creditsFilled ?? 0) credits"
     }
 
     var countsLine: String? {
