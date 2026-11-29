@@ -7,7 +7,7 @@ enum MetadataEditorWindow {
     static func open(_ id: String, name: String, parentId: String? = nil, emby: Emby, onChange: @escaping () -> Void = {}) {
         guard ProfileModel.shared.admin == true else { return }
         let wid = "admin-metadata-" + id
-        ItemAdminWindows.show(wid, title: "Edit Metadata", size: NSSize(width: 820, height: 700), emby: emby,
+        ItemAdminWindows.show(wid, title: "Edit Metadata", size: NSSize(width: 820, height: 760), emby: emby,
                               MetadataEditorView(itemId: id, title: name, parentId: parentId,
                                                  close: { ItemAdminWindows.close(wid) }, onChange: onChange))
     }
