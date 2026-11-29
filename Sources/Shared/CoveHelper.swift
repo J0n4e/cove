@@ -16,14 +16,34 @@ struct CoveHelperInfo: Decodable, Equatable {
             case playersStopped = "PlayersStopped", pausedNow = "PausedNow"
         }
     }
+    /// Plugin 0.3.0-beta.5+: keeps short resume points the server would otherwise drop.
+    struct ResumeKeeper: Decodable, Equatable {
+        var enabled: Bool?
+        var minResumeSeconds: Int?
+        var resumePointsKept: Int64?
+        enum CodingKeys: String, CodingKey {
+            case enabled = "Enabled", minResumeSeconds = "MinResumeSeconds", resumePointsKept = "ResumePointsKept"
+        }
+    }
+    /// Plugin 0.3.0-beta.5+: picks up new subtitle files next to media automatically.
+    struct SubtitleWatcher: Decodable, Equatable {
+        var enabled: Bool?
+        var running: Bool?
+        var folders: Int?
+        var scans: Int64?
+        enum CodingKeys: String, CodingKey { case enabled = "Enabled", running = "Running", folders = "Folders", scans = "Scans" }
+    }
     var name: String?
     var version: String?
     var capabilities: [String]?
     var pauseKeeper: PauseKeeper?
+    var resumeKeeper: ResumeKeeper?
+    var subtitleWatcher: SubtitleWatcher?
     var pluginId: String?
     var settingsSchema: Int?
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", capabilities = "Capabilities", pauseKeeper = "PauseKeeper"
+        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher"
         case pluginId = "PluginId", settingsSchema = "SettingsSchema"
     }
 
@@ -59,6 +79,21 @@ struct CoveHelperInfo: Decodable, Equatable {
             s += " (stops the player after \(m) min)"
         }
         return s
+    }
+
+    /// "Resume Keeper: on · 12 kept" — nil when this plugin doesn't have the feature (older plugin).
+    var resumeKeeperLine: String? {
+        guard resumeKeeper != nil || has("resumeKeeper") else { return nil }
+        guard has("resumeKeeper"), resumeKeeper?.enabled != false else { return "Resume Keeper: off" }
+        return "Resume Keeper: on · \(resumeKeeper?.resumePointsKept ?? 0) kept"
+    }
+
+    /// "Subtitle Watcher: on · 3 scans" — nil when this plugin doesn't have the feature (older plugin).
+    var subtitleWatcherLine: String? {
+        guard subtitleWatcher != nil || has("subtitleWatcher") else { return nil }
+        guard has("subtitleWatcher"), subtitleWatcher?.enabled != false else { return "Subtitle Watcher: off" }
+        let n = subtitleWatcher?.scans ?? 0
+        return "Subtitle Watcher: on · \(n) scan" + (n == 1 ? "" : "s")
     }
 
     var countsLine: String? {

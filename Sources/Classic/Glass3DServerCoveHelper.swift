@@ -28,6 +28,8 @@ struct ServerCoveHelperTab: View {
                             ServerAdminCard { Text(e).cvFont(13).foregroundColor(Glass3DTokens.Status.danger) }
                         } else {
                             pauseKeeperCard
+                            if model.config?.hasResumeKeeper == true { resumeKeeperCard }
+                            if model.config?.hasSubtitleWatcher == true { subtitleWatcherCard }
                         }
                         updatesCard
                         if emby.coveHelper?.hasNewerSettings == true {
@@ -110,6 +112,43 @@ struct ServerCoveHelperTab: View {
             }
             toggle("Verbose logging", $model.edit.verboseLogging)
         }
+    }
+
+    // MARK: Resume Keeper / Subtitle Watcher (plugin 0.3.0-beta.5+; hidden for older plugins)
+
+    var resumeKeeperCard: some View {
+        ServerAdminCard(title: "Resume Keeper") {
+            toggle("Keep short resume points on the server", $model.edit.keepShortResume)
+            if model.config?.raw["MinResumeSeconds"] != nil {
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Text("Minimum position").cvFont(13).foregroundColor(model.edit.keepShortResume ? .white : Glass3DTokens.Grey.tertiary)
+                    TextField("", value: resumeSeconds, format: .number).textFieldStyle(.roundedBorder).cvFont(12).frame(width: 70)
+                    Stepper("", value: resumeSeconds, in: 0...CoveHelperSettings.maxResumeSeconds, step: 10).labelsHidden()
+                    Text("seconds").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                }
+                .disabled(!model.edit.keepShortResume)
+            }
+            if let r = model.status?.resumeKeeper {
+                Text(r.line()).cvFont(12)
+                    .foregroundColor(r.errorText != nil ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
+
+    var subtitleWatcherCard: some View {
+        ServerAdminCard(title: "Subtitle Watcher") {
+            toggle("Find new subtitle files automatically", $model.edit.watchSubtitles)
+            if let w = model.status?.subtitleWatcher {
+                Text(w.line()).cvFont(12)
+                    .foregroundColor(w.unavailable ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
+
+    var resumeSeconds: Binding<Int> {
+        Binding(get: { model.edit.minResumeSeconds }, set: { model.edit.minResumeSeconds = CoveHelperSettings.clampSeconds($0) })
     }
 
     var minutes: Binding<Int> {
