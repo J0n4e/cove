@@ -33,9 +33,17 @@ struct CoveHelperInfo: Decodable, Equatable {
         var scans: Int64?
         enum CodingKeys: String, CodingKey { case enabled = "Enabled", running = "Running", folders = "Folders", scans = "Scans" }
     }
+    /// Plugin 0.3.0-beta.6+: announces new movies and episodes on Emby's socket (New Items).
+    struct NewItems: Decodable, Equatable {
+        var enabled: Bool?
+        var delaySeconds: Int?
+        var sent: Int64?
+        enum CodingKeys: String, CodingKey { case enabled = "Enabled", delaySeconds = "DelaySeconds", sent = "Sent" }
+    }
     var name: String?
     var version: String?
     var capabilities: [String]?
+    var newItems: NewItems?
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
     var subtitleWatcher: SubtitleWatcher?
@@ -43,14 +51,14 @@ struct CoveHelperInfo: Decodable, Equatable {
     var settingsSchema: Int?
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", capabilities = "Capabilities", pauseKeeper = "PauseKeeper"
-        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher"
+        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", newItems = "NewItems"
         case pluginId = "PluginId", settingsSchema = "SettingsSchema"
     }
 
     /// The plugin's id in Emby (its settings live at /Plugins/{id}/Configuration).
     static let defaultPluginId = "4918235a-c0e2-445d-9b1d-8d8e8b9d472d"
     /// The settings schema this version of Cove knows. A newer plugin may have settings Cove doesn't show.
-    static let knownSettingsSchema = 1
+    static let knownSettingsSchema = 2
 
     /// Manage server → Cove Helper tab: the plugin offers the management API Cove understands.
     var canManage: Bool { has("manage") && (settingsSchema ?? 0) >= 1 }
@@ -94,6 +102,16 @@ struct CoveHelperInfo: Decodable, Equatable {
         guard has("subtitleWatcher"), subtitleWatcher?.enabled != false else { return "Subtitle Watcher: off" }
         let n = subtitleWatcher?.scans ?? 0
         return "Subtitle Watcher: on · \(n) scan" + (n == 1 ? "" : "s")
+    }
+
+    /// The plugin announces new items right now (capability listed only while it's on).
+    var newItemsOn: Bool { has("newItems") && newItems?.enabled != false }
+
+    /// "New Items: on · 12 sent" — nil when this plugin doesn't have the feature (older plugin).
+    var newItemsLine: String? {
+        guard newItems != nil || has("newItems") else { return nil }
+        guard newItemsOn else { return "New Items: off" }
+        return "New Items: on · \(newItems?.sent ?? 0) sent"
     }
 
     var countsLine: String? {

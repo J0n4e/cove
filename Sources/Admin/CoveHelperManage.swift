@@ -163,15 +163,47 @@ struct CoveHelperStatus: Decodable, Equatable {
         }
     }
 
+    /// Plugin 0.3.0-beta.6+: new movies and episodes sent to Cove (C# NewItemsStatusDto).
+    struct NewItems: Decodable, Equatable {
+        var enabled: Bool?
+        var running: Bool?
+        var delaySeconds: Int?
+        var pending: Int?
+        var sent: Int64?
+        var deduplicated: Int64?
+        var lastSentUtc: String?
+        var lastItem: String?
+        var error: String?
+        enum CodingKeys: String, CodingKey {
+            case enabled = "Enabled", running = "Running", delaySeconds = "DelaySeconds", pending = "Pending"
+            case sent = "Sent", deduplicated = "Deduplicated", lastSentUtc = "LastSentUtc", lastItem = "LastItem", error = "Error"
+        }
+        var lastSent: Date? { lastSentUtc.flatMap(ServerAdminDate.parse) }
+        var errorText: String? { error.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+
+        /// "12 sent · 3 duplicates merged · 1 waiting · last: Dune 5 min ago", or the error.
+        func line(now: Date = Date()) -> String {
+            if let e = errorText { return e }
+            let n = sent ?? 0, d = deduplicated ?? 0, w = pending ?? 0
+            var s = "\(n) sent · \(d) duplicate" + (d == 1 ? "" : "s") + " merged · \(w) waiting"
+            var last: [String] = []
+            if let i = lastItem?.trimmingCharacters(in: .whitespaces), !i.isEmpty { last.append(i) }
+            if let t = lastSent { last.append(ServerAdminDate.relative(t, now: now)) }
+            if !last.isEmpty { s += " · last: " + last.joined(separator: " ") }
+            return s
+        }
+    }
+
     var name: String?
     var version: String?
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
     var subtitleWatcher: SubtitleWatcher?
+    var newItems: NewItems?
     var update: Update?
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", pauseKeeper = "PauseKeeper", update = "Update"
-        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher"
+        case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", newItems = "NewItems"
     }
 
     static func decode(_ data: Data) -> CoveHelperStatus? { try? JSONDecoder().decode(CoveHelperStatus.self, from: data) }
@@ -208,7 +240,12 @@ struct CoveHelperSettings: Equatable {
     var keepShortResume = true
     var minResumeSeconds = 60
     var watchSubtitles = true
+    // Plugin 0.3.0-beta.6+ (only written back when the plugin's configuration has the key)
+    var notifyNewItems = true
+    var notifyDelaySeconds = 60
 
+    static let delayRange = 10...600
+    static func clampDelay(_ s: Int) -> Int { min(max(s, delayRange.lowerBound), delayRange.upperBound) }
     static let maxResumeSeconds = 3600
     static func clampSeconds(_ s: Int) -> Int { min(max(s, 0), maxResumeSeconds) }
     static let maxMinutes = 10080   // one week
@@ -248,13 +285,17 @@ struct CoveHelperConfig {
                                   betaUpdates: bool("BetaUpdates", d.betaUpdates),
                                   keepShortResume: bool("KeepShortResume", d.keepShortResume),
                                   minResumeSeconds: CoveHelperSettings.clampSeconds(int("MinResumeSeconds", d.minResumeSeconds)),
-                                  watchSubtitles: bool("WatchSubtitles", d.watchSubtitles))
+                                  watchSubtitles: bool("WatchSubtitles", d.watchSubtitles),
+                                  notifyNewItems: bool("NotifyNewItems", d.notifyNewItems),
+                                  notifyDelaySeconds: CoveHelperSettings.clampDelay(int("NotifyDelaySeconds", d.notifyDelaySeconds)))
     }
 
     /// The plugin has Resume Keeper settings (older plugins don't: the card stays hidden).
     var hasResumeKeeper: Bool { raw["KeepShortResume"] != nil }
     /// The plugin has the Subtitle Watcher setting (older plugins don't: the card stays hidden).
     var hasSubtitleWatcher: Bool { raw["WatchSubtitles"] != nil }
+    /// The plugin has the New Items setting (older plugins don't: the card stays hidden).
+    var hasNewItems: Bool { raw["NotifyNewItems"] != nil }
 
     /// The received object with the known keys replaced; unknown keys stay as they were.
     func applying(_ s: CoveHelperSettings) -> [String: Any] {
@@ -272,6 +313,8 @@ struct CoveHelperConfig {
         if raw["KeepShortResume"] != nil { o["KeepShortResume"] = s.keepShortResume }
         if raw["MinResumeSeconds"] != nil { o["MinResumeSeconds"] = CoveHelperSettings.clampSeconds(s.minResumeSeconds) }
         if raw["WatchSubtitles"] != nil { o["WatchSubtitles"] = s.watchSubtitles }
+        if raw["NotifyNewItems"] != nil { o["NotifyNewItems"] = s.notifyNewItems }
+        if raw["NotifyDelaySeconds"] != nil { o["NotifyDelaySeconds"] = CoveHelperSettings.clampDelay(s.notifyDelaySeconds) }
         return o
     }
 

@@ -49,6 +49,11 @@ final class NewMediaService: ObservableObject {
     static let socketDelay: TimeInterval = 30
     /// At most this many socket ids are looked up per round
     static let maxSocketIds = 30
+    /// While Cove Helper's New Items feed is live the poll is only a safety net (never switched off)
+    static let helperPollInterval: TimeInterval = 1800
+
+    /// The poll's wait: 10 min as always, 30 min while the helper feed is live.
+    nonisolated static func pollInterval(helperFeed: Bool) -> TimeInterval { helperFeed ? helperPollInterval : pollInterval }
 
     @Published private(set) var permission: NotificationPermission = .notDetermined
     /// The user's movie / show libraries (for Settings' Libraries list)
@@ -76,6 +81,8 @@ final class NewMediaService: ObservableObject {
     private var wasOn: Bool
     private weak var emby: Emby?
     private var checking = false
+    /// Cove Helper's New Items feed is live for this session (HelperFeedService)
+    private(set) var helperFeedActive = false
 
     init(enabled: Bool = NSClassFromString("XCTestCase") == nil,
          notifier: NewMediaNotifier? = nil,
@@ -144,8 +151,10 @@ final class NewMediaService: ObservableObject {
         socketTask?.cancel(); socketTask = nil
         pendingIds = []
         session = s
+        helperFeedActive = false   // HelperFeedService turns it on again for the new session
         source = s.map(makeSource)
         libraries = []
+        if s != nil, prefs().anyOn { log("notify: polling (no helper feed)") }
         startPolling()
     }
 
@@ -157,7 +166,7 @@ final class NewMediaService: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.check()
-                do { try await self.sleep(Self.pollInterval) } catch { return }
+                do { try await self.sleep(Self.pollInterval(helperFeed: self.helperFeedActive)) } catch { return }
             }
         }
     }
@@ -223,6 +232,60 @@ final class NewMediaService: ObservableObject {
             var file: URL?
             if !n.images.isEmpty { file = await src.imageFile(n.images) }
             await notifier.post(n, poster: file)
+        }
+    }
+
+    // MARK: Cove Helper New Items
+
+    /// The feed went live (polling slows to a safety net) or away (polling as before, starting with a round now).
+    func setHelperFeed(_ on: Bool) {
+        guard on != helperFeedActive else { return }
+        helperFeedActive = on
+        if on { log("notify: helper feed on (polling every 30 min as a safety net)") }
+        else { log("notify: polling (no helper feed)"); startPolling() }
+    }
+
+    /// The plugin's new items (a socket message or the catch-up): straight into the normal pipeline. Only for the
+    /// session they came for (the active server); ids seen before, under any of their copies' ids, are skipped.
+    func helperItems(_ entries: [HelperAddedEntry], server: String, userId: String, catchUp: Bool) async {
+        log(catchUp ? "notify: helper catch-up \(entries.count)" : "notify: helper feed \(entries.count) items")
+        guard let s = session, let src = source, s.server.lowercased() == server.lowercased(), s.userId == userId,
+              prefs().anyOn, !entries.isEmpty else { return }
+        var waited = 0
+        while checking, waited < 60 { try? await Task.sleep(nanoseconds: 500_000_000); waited += 1 }
+        if libraries.isEmpty { await check() }
+        while checking, waited < 120 { try? await Task.sleep(nanoseconds: 500_000_000); waited += 1 }
+        guard session == s, !checking else { return }
+        checking = true
+        defer { checking = false }
+        var seen = Set<String>()
+        for lib in libraries {
+            if let st = store.get(NewMediaDetector.stateKey(server: s.server, userId: s.userId, library: lib.id)) { seen.formUnion(st.seen) }
+        }
+        let fresh = NewMediaDetector.helperFresh(entries, seen: seen)
+        let aliases = entries.flatMap(\.allIds)
+        var byLib: [String: [NewMediaItem]] = [:]
+        let libIds = Set(libraries.map(\.id))
+        for e in fresh {
+            guard let it = e.item, it.isMovie || it.isEpisode else { continue }
+            var lib: String?
+            for id in e.allIds where lib == nil { lib = await src.libraryOf(itemId: id, among: libIds) }
+            if let lib { byLib[lib, default: []].append(it) }
+        }
+        guard session == s else { return }
+        let p = prefs()
+        for lib in libraries {
+            let key = NewMediaDetector.stateKey(server: s.server, userId: s.userId, library: lib.id)
+            guard var st = store.get(key) else { continue }   // no baseline yet: nothing is news
+            // Every copy's id counts as seen everywhere, so the poll never announces the other library's copy
+            st = NewMediaDetector.rememberIds(aliases, in: st)
+            if let found = byLib[lib.id], !found.isEmpty {
+                st = NewMediaDetector.remember(found, in: st, now: now())
+                store.set(st, for: key)
+                if p.libraryOn(server: s.server, library: lib.id) { await announce(found, in: lib, session: s, prefs: p, source: src) }
+            } else {
+                store.set(st, for: key)
+            }
         }
     }
 

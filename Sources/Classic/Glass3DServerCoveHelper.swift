@@ -30,6 +30,7 @@ struct ServerCoveHelperTab: View {
                             pauseKeeperCard
                             if model.config?.hasResumeKeeper == true { resumeKeeperCard }
                             if model.config?.hasSubtitleWatcher == true { subtitleWatcherCard }
+                            if model.config?.hasNewItems == true { newItemsCard }
                         }
                         updatesCard
                         if emby.coveHelper?.hasNewerSettings == true {
@@ -145,6 +146,32 @@ struct ServerCoveHelperTab: View {
                     .lineLimit(1).truncationMode(.middle)
             }
         }
+    }
+
+    // MARK: New Items (plugin 0.3.0-beta.6+; hidden for older plugins)
+
+    var newItemsCard: some View {
+        ServerAdminCard(title: "New Items") {
+            toggle("Notify Cove instantly about new films and episodes", $model.edit.notifyNewItems)
+            if model.config?.raw["NotifyDelaySeconds"] != nil {
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Text("Wait before announcing").cvFont(13).foregroundColor(model.edit.notifyNewItems ? .white : Glass3DTokens.Grey.tertiary)
+                    TextField("", value: delaySeconds, format: .number).textFieldStyle(.roundedBorder).cvFont(12).frame(width: 70)
+                    Stepper("", value: delaySeconds, in: CoveHelperSettings.delayRange, step: 10).labelsHidden()
+                    Text("seconds").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                }
+                .disabled(!model.edit.notifyNewItems)
+            }
+            if let a = model.status?.newItems {
+                Text(a.line()).cvFont(12)
+                    .foregroundColor(a.errorText != nil ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
+
+    var delaySeconds: Binding<Int> {
+        Binding(get: { model.edit.notifyDelaySeconds }, set: { model.edit.notifyDelaySeconds = CoveHelperSettings.clampDelay($0) })
     }
 
     var resumeSeconds: Binding<Int> {
