@@ -490,6 +490,9 @@ final class Emby: ObservableObject {
     /// The signed-in server is Jellyfin (not Emby). Jellyfin speaks the same API, but takes the token in the
     /// `Authorization` header and as `ApiKey=` in links, where Emby uses `X-Emby-Token` and `api_key=`.
     @Published var isJellyfin = false
+    /// The optional Cove Helper plugin on this server (nil = absent or not checked yet). See CoveHelper.swift.
+    @Published var coveHelper: CoveHelperInfo?
+    var coveHelperCache: [String: CoveHelperInfo?] = [:]
     /// SyncPlay phase 1 (Jellyfin only): socket, time sync, capabilities. Follows this object's sign-in state itself.
     let syncPlay = SyncPlayService()
     /// Query name for the token in image / stream / subtitle links.
@@ -525,6 +528,7 @@ final class Emby: ObservableObject {
         guard let j = await Self.detectJellyfin(s) else { return }
         d.set(j, forKey: key)
         if server == s { isJellyfin = j }       // the user may have switched server meanwhile
+        if server == s { Task { await probeCoveHelper() } }   // optional plugin; never awaited by callers
         // Server version for the bug report (Report an issue…), cached per server
         if let u = URL(string: s + "/System/Info/Public"),
            let (data, _) = try? await Net.session.data(for: URLRequest(url: u, timeoutInterval: 10)),
@@ -653,7 +657,7 @@ final class Emby: ObservableObject {
     /// Back to the server list, staying signed in on this server.
     func switchServer() {
         resetSession()
-        token = ""; userId = ""
+        token = ""; userId = ""; coveHelper = nil
         d.removeObject(forKey: "token"); d.removeObject(forKey: "uid")
     }
 

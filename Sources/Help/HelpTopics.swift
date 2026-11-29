@@ -424,6 +424,13 @@ enum HelpTopics {
                         .text("Anything that can't be undone, such as a restart or removing a user, asks you first."),
                         .place("Profile circle → Manage server…"),
                     ]),
+                    HelpSection(heading: "Cove Helper (optional server plugin)", blocks: [
+                        .bullets(["Paused sessions are kept alive, so the server doesn't report them as stopped.",
+                                  "Optionally stops the player after a long pause.",
+                                  "Updates itself."]),
+                        .text("Cove works without it. Emby only. The Overview tab shows whether it is installed. Get it at https://github.com/J0n4e/cove-helper."),
+                        .place("Manage server… → Overview → Cove Helper"),
+                    ]),
                   ]),
         HelpTopic(id: "title-tools", group: .admin, title: "Title tools", symbol: "ellipsis.circle",
                   intro: "Admins get a ⋯ menu on movie, series, season, episode and collection pages.",
