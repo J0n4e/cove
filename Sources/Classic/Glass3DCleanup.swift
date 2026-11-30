@@ -122,6 +122,11 @@ struct CleanupView: View {
                     Text(p).cvFont(Glass3DTokens.Text.meta).foregroundColor(Glass3DTokens.Grey.tertiary)
                 }
             }
+            if let s = store.serverSource {
+                LibraryStatsCaption(source: s, isAdmin: ProfileModel.shared.admin == true) {
+                    Task { await store.load(emby, force: true) }
+                }
+            }
         }
     }
 }

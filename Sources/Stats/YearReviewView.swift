@@ -43,6 +43,12 @@ struct StatsYearReviewView: View {
                     YearShareButton(label: "Save as image", symbol: "square.and.arrow.down", busy: sharing) { share(r, save: true) }
                 }
             }
+            if let s = insights.yearSource, insights.reviewKey == insights.yearKey {
+                LibraryStatsCaption(source: s, isAdmin: ProfileModel.shared.admin == true || model.availability == .available) {
+                    insights.reloadAfterRefresh()
+                    Task { await insights.loadYear(model, emby) }
+                }
+            }
             if insights.limited {
                 InsightsHint(text: "Built from what this server marks as played (each item once, on its last play date). Full stats with every play, devices and binges need an admin account and the Playback Reporting plugin.",
                              symbol: "info.circle")

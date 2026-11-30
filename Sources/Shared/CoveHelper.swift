@@ -67,19 +67,21 @@ struct CoveHelperInfo: Decodable, Equatable {
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
     var subtitleWatcher: SubtitleWatcher?
+    /// Plugin 0.3.0-beta.9+: Library Stats (C# LibraryStatsInfoDto).
+    var libraryStats: LibraryStatsInfo?
     var pluginId: String?
     var settingsSchema: Int?
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", capabilities = "Capabilities", pauseKeeper = "PauseKeeper"
         case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", newItems = "NewItems"
         case pluginId = "PluginId", settingsSchema = "SettingsSchema", markers = "Markers"
-        case playbackInsight = "PlaybackInsight"
+        case playbackInsight = "PlaybackInsight", libraryStats = "LibraryStats"
     }
 
     /// The plugin's id in Emby (its settings live at /Plugins/{id}/Configuration).
     static let defaultPluginId = "4918235a-c0e2-445d-9b1d-8d8e8b9d472d"
     /// The settings schema this version of Cove knows. A newer plugin may have settings Cove doesn't show.
-    static let knownSettingsSchema = 4
+    static let knownSettingsSchema = 5
 
     /// Manage server → Cove Helper tab: the plugin offers the management API Cove understands.
     var canManage: Bool { has("manage") && (settingsSchema ?? 0) >= 1 }
@@ -152,6 +154,17 @@ struct CoveHelperInfo: Decodable, Equatable {
         guard playbackInsightOn else { return "Playback Insight: off" }
         if let h = hardware { return "Playback Insight: on · \(h)" }
         return "Playback Insight: on · \(playbackInsight?.requests ?? 0) requests"
+    }
+
+    /// Library Stats answers right now (capability listed only while the setting is on).
+    var libraryStatsOn: Bool { has("libraryStats") && libraryStats?.enabled != false }
+
+    /// "Library Stats: on · 2 hours ago" — nil when this plugin doesn't have the feature (older plugin).
+    func libraryStatsLine(now: Date = Date()) -> String? {
+        guard libraryStats != nil || has("libraryStats") else { return nil }
+        guard libraryStatsOn else { return "Library Stats: off" }
+        guard let d = libraryStats?.computed else { return "Library Stats: on · not computed yet" }
+        return "Library Stats: on · " + ServerAdminDate.relative(d, now: now)
     }
 
     var countsLine: String? {

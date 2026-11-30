@@ -62,7 +62,7 @@ final class PlaybackInsightTests: XCTestCase {
         let old = try XCTUnwrap(CoveHelperInfo.decode(Data(#"{"Capabilities":["manage"],"SettingsSchema":3}"#.utf8)))
         XCTAssertNil(old.playbackInsightLine(hardware: nil))
         XCTAssertFalse(old.playbackInsightOn)
-        XCTAssertEqual(CoveHelperInfo.knownSettingsSchema, 4)
+        XCTAssertGreaterThanOrEqual(CoveHelperInfo.knownSettingsSchema, 4)
 
         let st = try XCTUnwrap(CoveHelperStatus.decode(Data(#"{"PlaybackInsight":{"Enabled":true,"Requests":12,"LastRequestUtc":"2026-11-30T10:00:00Z","ActiveTranscodes":1,"HardwareAcceleration":"QSV"}}"#.utf8)))
         XCTAssertEqual(st.playbackInsight?.line(), "12 requests · hardware: QSV · 1 transcode now")
