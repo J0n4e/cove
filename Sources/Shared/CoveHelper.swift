@@ -21,8 +21,11 @@ struct CoveHelperInfo: Decodable, Equatable {
         var enabled: Bool?
         var minResumeSeconds: Int?
         var resumePointsKept: Int64?
+        /// Plugin 0.3.0-beta.11+: also keeps resume points of titles already watched (rewatching).
+        var keepResumeForPlayed: Bool?
         enum CodingKeys: String, CodingKey {
             case enabled = "Enabled", minResumeSeconds = "MinResumeSeconds", resumePointsKept = "ResumePointsKept"
+            case keepResumeForPlayed = "KeepResumeForPlayed"
         }
     }
     /// Plugin 0.3.0-beta.5+: picks up new subtitle files next to media automatically.
@@ -81,7 +84,7 @@ struct CoveHelperInfo: Decodable, Equatable {
     /// The plugin's id in Emby (its settings live at /Plugins/{id}/Configuration).
     static let defaultPluginId = "4918235a-c0e2-445d-9b1d-8d8e8b9d472d"
     /// The settings schema this version of Cove knows. A newer plugin may have settings Cove doesn't show.
-    static let knownSettingsSchema = 5
+    static let knownSettingsSchema = 6
 
     /// Manage server → Cove Helper tab: the plugin offers the management API Cove understands.
     var canManage: Bool { has("manage") && (settingsSchema ?? 0) >= 1 }

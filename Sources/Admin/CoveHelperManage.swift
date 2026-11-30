@@ -105,11 +105,28 @@ struct CoveHelperStatus: Decodable, Equatable {
         var lastResumeKeptUtc: String?
         var lastItem: String?
         var error: String?
+        // Plugin 0.3.0-beta.10/11+ (all optional: older plugins don't send them)
+        var keepResumeForPlayed: Bool?
+        var lastSkippedUtc: String?
+        var lastSkippedItem: String?
+        var lastSkippedReason: String?
         enum CodingKeys: String, CodingKey {
             case enabled = "Enabled", running = "Running", minResumeSeconds = "MinResumeSeconds"
             case resumePointsKept = "ResumePointsKept", lastResumeKeptUtc = "LastResumeKeptUtc", lastItem = "LastItem", error = "Error"
+            case keepResumeForPlayed = "KeepResumeForPlayed", lastSkippedUtc = "LastSkippedUtc"
+            case lastSkippedItem = "LastSkippedItem", lastSkippedReason = "LastSkippedReason"
         }
         var lastKept: Date? { lastResumeKeptUtc.flatMap(ServerAdminDate.parse) }
+        var lastSkipped: Date? { lastSkippedUtc.flatMap(ServerAdminDate.parse) }
+
+        /// "Last skipped: Dune — already watched (rewatch keeping off) · 2 min ago"; nil without a skipped item.
+        func skippedLine(now: Date = Date()) -> String? {
+            guard let item = lastSkippedItem?.trimmingCharacters(in: .whitespaces), !item.isEmpty else { return nil }
+            var s = "Last skipped: " + item
+            if let r = lastSkippedReason?.trimmingCharacters(in: .whitespaces), !r.isEmpty { s += " — " + r }
+            if let d = lastSkipped { s += " · " + ServerAdminDate.relative(d, now: now) }
+            return s
+        }
         var errorText: String? { error.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
 
         /// "12 resume points kept · last: Dune 5 min ago", or the error.
@@ -303,6 +320,8 @@ struct CoveHelperSettings: Equatable {
     // Plugin 0.3.0-beta.5+ (only written back when the plugin's configuration has the key)
     var keepShortResume = true
     var minResumeSeconds = 60
+    // Plugin 0.3.0-beta.11+ (only written back when the plugin's configuration has the key)
+    var keepResumeForPlayed = true
     var watchSubtitles = true
     // Plugin 0.3.0-beta.6+ (only written back when the plugin's configuration has the key)
     var notifyNewItems = true
@@ -356,6 +375,7 @@ struct CoveHelperConfig {
                                   betaUpdates: bool("BetaUpdates", d.betaUpdates),
                                   keepShortResume: bool("KeepShortResume", d.keepShortResume),
                                   minResumeSeconds: CoveHelperSettings.clampSeconds(int("MinResumeSeconds", d.minResumeSeconds)),
+                                  keepResumeForPlayed: bool("KeepResumeForPlayed", d.keepResumeForPlayed),
                                   watchSubtitles: bool("WatchSubtitles", d.watchSubtitles),
                                   notifyNewItems: bool("NotifyNewItems", d.notifyNewItems),
                                   notifyDelaySeconds: CoveHelperSettings.clampDelay(int("NotifyDelaySeconds", d.notifyDelaySeconds)),
@@ -367,6 +387,8 @@ struct CoveHelperConfig {
 
     /// The plugin has Resume Keeper settings (older plugins don't: the card stays hidden).
     var hasResumeKeeper: Bool { raw["KeepShortResume"] != nil }
+    /// The plugin has the rewatch setting (0.3.0-beta.11+; older plugins don't: the toggle stays hidden).
+    var hasKeepResumeForPlayed: Bool { raw["KeepResumeForPlayed"] != nil }
     /// The plugin has the Subtitle Watcher setting (older plugins don't: the card stays hidden).
     var hasSubtitleWatcher: Bool { raw["WatchSubtitles"] != nil }
     /// The plugin has the New Items setting (older plugins don't: the card stays hidden).
@@ -393,6 +415,7 @@ struct CoveHelperConfig {
         // Never add keys an older plugin doesn't know.
         if raw["KeepShortResume"] != nil { o["KeepShortResume"] = s.keepShortResume }
         if raw["MinResumeSeconds"] != nil { o["MinResumeSeconds"] = CoveHelperSettings.clampSeconds(s.minResumeSeconds) }
+        if raw["KeepResumeForPlayed"] != nil { o["KeepResumeForPlayed"] = s.keepResumeForPlayed }
         if raw["WatchSubtitles"] != nil { o["WatchSubtitles"] = s.watchSubtitles }
         if raw["NotifyNewItems"] != nil { o["NotifyNewItems"] = s.notifyNewItems }
         if raw["NotifyDelaySeconds"] != nil { o["NotifyDelaySeconds"] = CoveHelperSettings.clampDelay(s.notifyDelaySeconds) }
