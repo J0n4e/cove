@@ -235,6 +235,8 @@ struct CoveHelperStatus: Decodable, Equatable {
     var markers: Markers?
     /// Plugin 0.3.0-beta.8+: Playback Insight (C# PlaybackInsightStatusDto).
     var playbackInsight: PlaybackInsightStatus?
+    /// Plugin 0.3.0-beta.9+: Library Stats (C# LibraryStatsStatusDto).
+    var libraryStats: LibraryStatsStatus?
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
     var subtitleWatcher: SubtitleWatcher?
@@ -243,7 +245,7 @@ struct CoveHelperStatus: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", pauseKeeper = "PauseKeeper", update = "Update"
         case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", newItems = "NewItems", markers = "Markers"
-        case playbackInsight = "PlaybackInsight"
+        case playbackInsight = "PlaybackInsight", libraryStats = "LibraryStats"
     }
 
     static func decodeMarkers(_ data: Data) -> Markers? { try? JSONDecoder().decode(Markers.self, from: data) }
@@ -310,6 +312,8 @@ struct CoveHelperSettings: Equatable {
     var fillCreditsFromSeason = true
     // Plugin 0.3.0-beta.8+ (only written back when the plugin's configuration has the key)
     var playbackInsight = true
+    // Plugin 0.3.0-beta.9+ (only written back when the plugin's configuration has the key)
+    var libraryStats = true
 
     static let delayRange = 10...600
     static func clampDelay(_ s: Int) -> Int { min(max(s, delayRange.lowerBound), delayRange.upperBound) }
@@ -357,7 +361,8 @@ struct CoveHelperConfig {
                                   notifyDelaySeconds: CoveHelperSettings.clampDelay(int("NotifyDelaySeconds", d.notifyDelaySeconds)),
                                   fillMarkers: bool("FillMarkers", d.fillMarkers),
                                   fillCreditsFromSeason: bool("FillCreditsFromSeason", d.fillCreditsFromSeason),
-                                  playbackInsight: bool("PlaybackInsight", d.playbackInsight))
+                                  playbackInsight: bool("PlaybackInsight", d.playbackInsight),
+                                  libraryStats: bool("LibraryStats", d.libraryStats))
     }
 
     /// The plugin has Resume Keeper settings (older plugins don't: the card stays hidden).
@@ -370,6 +375,8 @@ struct CoveHelperConfig {
     var hasMarkers: Bool { raw["FillMarkers"] != nil }
     /// The plugin has the Playback Insight setting (older plugins don't: the card stays hidden).
     var hasPlaybackInsight: Bool { raw["PlaybackInsight"] != nil }
+    /// The plugin has the Library Stats setting (older plugins don't: the card stays hidden).
+    var hasLibraryStats: Bool { raw["LibraryStats"] != nil }
 
     /// The received object with the known keys replaced; unknown keys stay as they were.
     func applying(_ s: CoveHelperSettings) -> [String: Any] {
@@ -392,6 +399,7 @@ struct CoveHelperConfig {
         if raw["FillMarkers"] != nil { o["FillMarkers"] = s.fillMarkers }
         if raw["FillCreditsFromSeason"] != nil { o["FillCreditsFromSeason"] = s.fillCreditsFromSeason }
         if raw["PlaybackInsight"] != nil { o["PlaybackInsight"] = s.playbackInsight }
+        if raw["LibraryStats"] != nil { o["LibraryStats"] = s.libraryStats }
         return o
     }
 
@@ -425,6 +433,7 @@ final class CoveHelperManageModel: ObservableObject {
     @Published var checking = false
     @Published var runningMarkers = false
     @Published var undoingMarkers = false
+    @Published var computingStats = false
     @Published var saving = false
     @Published var restart: RestartState = .none
 
@@ -525,6 +534,23 @@ final class CoveHelperManageModel: ObservableObject {
         if let d, let m = CoveHelperStatus.decodeMarkers(d) {
             if status == nil { status = CoveHelperStatus() }
             status?.markers = m
+        }
+        await loadStatus()
+        return nil
+    }
+
+    /// Library Stats "Compute now": POST /CoveHelper/Stats/Refresh, takes the returned status, then refreshes.
+    /// nil = queued; otherwise the error text.
+    func computeStats() async -> String? {
+        computingStats = true
+        defer { computingStats = false }
+        let (d, st) = await send("POST", "/CoveHelper/Stats/Refresh")
+        if denied(st) { return "Admin rights needed." }
+        if st == 404 { return "Library Stats is switched off on the server." }
+        guard (200..<300).contains(st) else { return st == 0 ? "The server didn't answer." : "The server answered with error \(st)." }
+        if let d, let s = LibraryStatsStatus.decode(d) {
+            if status == nil { status = CoveHelperStatus() }
+            status?.libraryStats = s
         }
         await loadStatus()
         return nil

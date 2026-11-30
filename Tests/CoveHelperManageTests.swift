@@ -80,7 +80,7 @@ final class CoveHelperManageTests: XCTestCase {
         XCTAssertEqual(info(#"{"Capabilities":["pauseKeeper"],"SettingsSchema":1}"#)?.canManage, false)
         XCTAssertEqual(info(#"{"Capabilities":["manage"]}"#)?.canManage, false)
         XCTAssertEqual(info(#"{"Capabilities":["Manage"],"SettingsSchema":2}"#)?.canManage, true)
-        XCTAssertEqual(info(#"{"Capabilities":["manage"],"SettingsSchema":5}"#)?.hasNewerSettings, true)
+        XCTAssertEqual(info(#"{"Capabilities":["manage"],"SettingsSchema":6}"#)?.hasNewerSettings, true)
         XCTAssertEqual(info(#"{"Capabilities":["manage"],"SettingsSchema":3}"#)?.hasNewerSettings, false)
         XCTAssertEqual(info(#"{"Capabilities":["manage"],"SettingsSchema":2}"#)?.hasNewerSettings, false)
         XCTAssertEqual(info(#"{"Capabilities":["manage"],"SettingsSchema":1}"#)?.hasNewerSettings, false)

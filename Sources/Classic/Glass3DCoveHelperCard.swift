@@ -25,6 +25,7 @@ struct CoveHelperCard: View {
                     if let p = h.playbackInsightLine(hardware: InsightCache.lastByServer[emby.server.lowercased()]?.hardwareLabel) {
                         Text(p).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary)
                     }
+                    if let l = h.libraryStatsLine() { Text(l).cvFont(12).foregroundColor(Glass3DTokens.Grey.primary) }
                 } else {
                     HStack(spacing: Glass3DTokens.Space.s) {
                         Text("Cove Helper is not installed on this server").cvFont(13).foregroundColor(Glass3DTokens.Grey.primary)

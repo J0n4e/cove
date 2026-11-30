@@ -33,6 +33,7 @@ struct ServerCoveHelperTab: View {
                             if model.config?.hasNewItems == true { newItemsCard }
                             if model.config?.hasMarkers == true { markersCard }
                             if model.config?.hasPlaybackInsight == true { playbackInsightCard }
+                            if model.config?.hasLibraryStats == true { libraryStatsCard }
                         }
                         updatesCard
                         if emby.coveHelper?.hasNewerSettings == true {
@@ -211,6 +212,31 @@ struct ServerCoveHelperTab: View {
         }
     }
 
+    // MARK: Library Stats (plugin 0.3.0-beta.9+; hidden for older plugins)
+
+    var libraryStatsCard: some View {
+        ServerAdminCard(title: "Library Stats") {
+            toggle("Pre-compute statistics on the server", $model.edit.libraryStats)
+            if let s = model.status?.libraryStats {
+                Text(s.line()).cvFont(12)
+                    .foregroundColor(s.errorText != nil && s.running != true ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
+                    .lineLimit(1).truncationMode(.middle)
+                if let p = s.playbackReportingLine {
+                    Text(p).cvFont(12)
+                        .foregroundColor(s.playbackReportingAvailable == false ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            }
+            HStack(spacing: Glass3DTokens.Space.m) {
+                Button { Task { await computeStats() } } label: { Label("Compute now", systemImage: "chart.bar.xaxis") }
+                    .buttonStyle(AboutButton(accentName: accentName))
+                    .disabled(model.computingStats || model.status?.libraryStats?.running == true || !model.saved.libraryStats)
+                if model.computingStats || model.status?.libraryStats?.running == true { Spinner().controlSize(.small) }
+                Spacer()
+            }
+        }
+    }
+
     var delaySeconds: Binding<Int> {
         Binding(get: { model.edit.notifyDelaySeconds }, set: { model.edit.notifyDelaySeconds = CoveHelperSettings.clampDelay($0) })
     }
@@ -312,6 +338,10 @@ struct ServerCoveHelperTab: View {
 
     func runMarkers() async {
         if let e = await model.runMarkers() { GlassMessage.show("Couldn't run the marker filler", e) }
+    }
+
+    func computeStats() async {
+        if let e = await model.computeStats() { GlassMessage.show("Couldn't compute the statistics", e) }
     }
 
     func confirmUndoMarkers() async {
