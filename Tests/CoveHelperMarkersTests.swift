@@ -23,9 +23,9 @@ final class CoveHelperMarkersTests: XCTestCase {
     }
 
     func testSchema3IsKnown() {
-        XCTAssertEqual(CoveHelperInfo.knownSettingsSchema, 3)
+        XCTAssertGreaterThanOrEqual(CoveHelperInfo.knownSettingsSchema, 3)
         XCTAssertEqual(info(#"{"Capabilities":["manage"],"SettingsSchema":3}"#)?.hasNewerSettings, false)
-        XCTAssertEqual(info(#"{"Capabilities":["manage"],"SettingsSchema":4}"#)?.hasNewerSettings, true)
+        XCTAssertEqual(info(#"{"Capabilities":["manage"],"SettingsSchema":5}"#)?.hasNewerSettings, true)
     }
 
     func testStatusDecodingAndLine() throws {

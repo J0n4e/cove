@@ -94,3 +94,58 @@ extension GlassMessage {
     private var done = false
     func take() -> Bool { if done { return false }; done = true; return true }
 }
+
+/// A question with several answers in the same glass square (Playback Insight's subtitle question): one button per
+/// answer (the first is the primary one) and an optional "Don't ask again" box. Esc or closing the window = nil.
+struct GlassChoiceView: View {
+    let title: String
+    let text: String
+    let choices: [String]
+    let offerDontAsk: Bool
+    let answer: (Int?, Bool) -> Void
+    @State private var dontAsk = false
+    @AppStorage("accent") private var accentName = "red"
+    var body: some View {
+        VStack(spacing: Glass3DTokens.Space.m) {
+            AppIconView(size: 64)
+            Text(title).coveFont(size: 15, weight: .bold).glassReadable().multilineTextAlignment(.center)
+            Text(text).coveFont(size: 12).foregroundColor(.white.opacity(0.85)).glassReadable()
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            VStack(spacing: Glass3DTokens.Space.s) {
+                ForEach(Array(choices.enumerated()), id: \.offset) { i, c in
+                    Button { answer(i, dontAsk) } label: { Text(c).lineLimit(1).frame(maxWidth: .infinity) }
+                        .buttonStyle(AboutButton(primary: i == 0, accentName: accentName))
+                }
+            }
+            .focusEffectDisabled()
+            if offerDontAsk {
+                Toggle(isOn: $dontAsk) { Text("Don't ask again").coveFont(size: 12).foregroundColor(.white.opacity(0.85)) }
+                    .toggleStyle(.checkbox)
+            }
+        }
+        .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl).padding(.top, Glass3DTokens.Space.s)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onExitCommand { answer(nil, dontAsk) }
+        .onDisappear { answer(nil, dontAsk) }
+    }
+}
+
+extension GlassMessage {
+    static let choiceID = "glassChoice"
+    /// The index of the answer clicked (nil: Esc / window closed) and whether "Don't ask again" was ticked.
+    @MainActor static func choose(_ title: String, _ text: String, choices: [String], offerDontAsk: Bool) async -> (Int?, Bool) {
+        await withCheckedContinuation { (k: CheckedContinuation<(Int?, Bool), Never>) in
+            let once = ConfirmOnce()
+            let answer: (Int?, Bool) -> Void = { i, dont in
+                guard once.take() else { return }
+                k.resume(returning: (i, dont))
+                CoveWindows.close(choiceID)
+            }
+            let sq = GlassMessage.size(text: text)
+            let h = sq.height * (1.2 + 0.18 * CGFloat(choices.count))
+            CoveWindows.show(choiceID, title: title, size: NSSize(width: sq.width * 1.2, height: h),
+                             GlassChoiceView(title: title, text: text, choices: choices, offerDontAsk: offerDontAsk, answer: answer))
+        }
+    }
+}
