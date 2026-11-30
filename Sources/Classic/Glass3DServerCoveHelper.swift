@@ -32,6 +32,7 @@ struct ServerCoveHelperTab: View {
                             if model.config?.hasSubtitleWatcher == true { subtitleWatcherCard }
                             if model.config?.hasNewItems == true { newItemsCard }
                             if model.config?.hasMarkers == true { markersCard }
+                            if model.config?.hasPlaybackInsight == true { playbackInsightCard }
                         }
                         updatesCard
                         if emby.coveHelper?.hasNewerSettings == true {
@@ -193,6 +194,19 @@ struct ServerCoveHelperTab: View {
                 Spacer()
                 Button { Task { await confirmUndoMarkers() } } label: { Label("Remove added markers", systemImage: "trash") }
                     .buttonStyle(GlassButtonStyle(.destructive)).disabled(model.undoingMarkers || model.runningMarkers)
+            }
+        }
+    }
+
+    // MARK: Playback Insight (plugin 0.3.0-beta.8+; hidden for older plugins)
+
+    var playbackInsightCard: some View {
+        ServerAdminCard(title: "Playback Insight") {
+            toggle("Tell Cove about the server before playback", $model.edit.playbackInsight)
+            if let p = model.status?.playbackInsight {
+                Text(p.line()).cvFont(12)
+                    .foregroundColor(p.errorText != nil ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
+                    .lineLimit(1).truncationMode(.middle)
             }
         }
     }

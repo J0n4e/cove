@@ -233,6 +233,8 @@ struct CoveHelperStatus: Decodable, Equatable {
     var name: String?
     var version: String?
     var markers: Markers?
+    /// Plugin 0.3.0-beta.8+: Playback Insight (C# PlaybackInsightStatusDto).
+    var playbackInsight: PlaybackInsightStatus?
     var pauseKeeper: PauseKeeper?
     var resumeKeeper: ResumeKeeper?
     var subtitleWatcher: SubtitleWatcher?
@@ -241,6 +243,7 @@ struct CoveHelperStatus: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case name = "Name", version = "Version", pauseKeeper = "PauseKeeper", update = "Update"
         case resumeKeeper = "ResumeKeeper", subtitleWatcher = "SubtitleWatcher", newItems = "NewItems", markers = "Markers"
+        case playbackInsight = "PlaybackInsight"
     }
 
     static func decodeMarkers(_ data: Data) -> Markers? { try? JSONDecoder().decode(Markers.self, from: data) }
@@ -305,6 +308,8 @@ struct CoveHelperSettings: Equatable {
     // Plugin 0.3.0-beta.7+ (only written back when the plugin's configuration has the key)
     var fillMarkers = true
     var fillCreditsFromSeason = true
+    // Plugin 0.3.0-beta.8+ (only written back when the plugin's configuration has the key)
+    var playbackInsight = true
 
     static let delayRange = 10...600
     static func clampDelay(_ s: Int) -> Int { min(max(s, delayRange.lowerBound), delayRange.upperBound) }
@@ -351,7 +356,8 @@ struct CoveHelperConfig {
                                   notifyNewItems: bool("NotifyNewItems", d.notifyNewItems),
                                   notifyDelaySeconds: CoveHelperSettings.clampDelay(int("NotifyDelaySeconds", d.notifyDelaySeconds)),
                                   fillMarkers: bool("FillMarkers", d.fillMarkers),
-                                  fillCreditsFromSeason: bool("FillCreditsFromSeason", d.fillCreditsFromSeason))
+                                  fillCreditsFromSeason: bool("FillCreditsFromSeason", d.fillCreditsFromSeason),
+                                  playbackInsight: bool("PlaybackInsight", d.playbackInsight))
     }
 
     /// The plugin has Resume Keeper settings (older plugins don't: the card stays hidden).
@@ -362,6 +368,8 @@ struct CoveHelperConfig {
     var hasNewItems: Bool { raw["NotifyNewItems"] != nil }
     /// The plugin has the Marker Filler setting (older plugins don't: the card stays hidden).
     var hasMarkers: Bool { raw["FillMarkers"] != nil }
+    /// The plugin has the Playback Insight setting (older plugins don't: the card stays hidden).
+    var hasPlaybackInsight: Bool { raw["PlaybackInsight"] != nil }
 
     /// The received object with the known keys replaced; unknown keys stay as they were.
     func applying(_ s: CoveHelperSettings) -> [String: Any] {
@@ -383,6 +391,7 @@ struct CoveHelperConfig {
         if raw["NotifyDelaySeconds"] != nil { o["NotifyDelaySeconds"] = CoveHelperSettings.clampDelay(s.notifyDelaySeconds) }
         if raw["FillMarkers"] != nil { o["FillMarkers"] = s.fillMarkers }
         if raw["FillCreditsFromSeason"] != nil { o["FillCreditsFromSeason"] = s.fillCreditsFromSeason }
+        if raw["PlaybackInsight"] != nil { o["PlaybackInsight"] = s.playbackInsight }
         return o
     }
 

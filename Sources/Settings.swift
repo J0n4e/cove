@@ -855,6 +855,7 @@ struct PlaybackSettings: View {
     @AppStorage("mkvAsStream") private var mkvAsStream = true
     @AppStorage("skipSeconds") private var skip = 10
     @AppStorage("clickToPause") private var clickToPause = true
+    @AppStorage(InsightPlan.warnKey) private var insightSubWarn = true
     @AppStorage("debugLog") private var debugLog = false
     @AppStorage(SyncPlayService.liveSocketKey) private var liveSocket = true
     @AppStorage(TvTarget.key) private var tvTarget = TvTarget.cast
@@ -867,6 +868,8 @@ struct PlaybackSettings: View {
             PrefNote("With this off, clicking the video shows or hides the controls.")
             TvTargetRow(tvTarget: $tvTarget, casting: castSession.isCasting, airPlayActive: tvRoute.airPlayActive)
             PrefNote("Google Cast: Chromecast, Google TV and Cast TVs — the TV streams from the server. AirPlay: Apple TV and AirPlay TVs — the Mac plays and sends the picture.")
+            PrefRow(label: "Picture subtitles") { Toggle("Warn before subtitles that force a conversion", isOn: $insightSubWarn) }
+            PrefNote("Emby with Cove Helper (Playback Insight on): before a picture subtitle (PGS, VobSub) makes the server convert the video, Cove offers a text subtitle or playing without subtitles.")
         }
         PrefSection(title: "Start with") {
             PrefRow(label: "Quality") {
