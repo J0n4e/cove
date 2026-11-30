@@ -132,10 +132,22 @@ struct ServerCoveHelperTab: View {
                 }
                 .disabled(!model.edit.keepShortResume)
             }
+            if model.config?.hasKeepResumeForPlayed == true {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                    toggle("Also for titles already watched (rewatching)", $model.edit.keepResumeForPlayed)
+                    Text("Keeps the position; the title stays marked as watched.").cvFont(11)
+                        .foregroundColor(Glass3DTokens.Grey.secondary)
+                }
+                .disabled(!model.edit.keepShortResume)
+            }
             if let r = model.status?.resumeKeeper {
                 Text(r.line()).cvFont(12)
                     .foregroundColor(r.errorText != nil ? Glass3DTokens.Status.warning : Glass3DTokens.Grey.primary)
                     .lineLimit(1).truncationMode(.middle)
+                if r.errorText == nil, let skipped = r.skippedLine() {
+                    Text(skipped).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
             }
         }
     }

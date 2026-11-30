@@ -348,7 +348,7 @@ final class LibraryStatsTests: XCTestCase {
         let on = try XCTUnwrap(CoveHelperInfo.decode(Data(#"{"Capabilities":["manage","libraryStats"],"SettingsSchema":5,"LibraryStats":{"Enabled":true,"ComputedUtc":"2026-11-30T03:00:00.0000000Z"}}"#.utf8)))
         XCTAssertTrue(on.libraryStatsOn)
         XCTAssertFalse(on.hasNewerSettings, "schema 5 is known")
-        XCTAssertEqual(CoveHelperInfo.knownSettingsSchema, 5)
+        XCTAssertGreaterThanOrEqual(CoveHelperInfo.knownSettingsSchema, 5)
         let now = try XCTUnwrap(ServerAdminDate.parse("2026-11-30T05:00:00Z"))
         XCTAssertEqual(on.libraryStatsLine(now: now), "Library Stats: on · " + ServerAdminDate.relative(on.libraryStats!.computed!, now: now))
         let off = try XCTUnwrap(CoveHelperInfo.decode(Data(#"{"Capabilities":["manage"],"SettingsSchema":5,"LibraryStats":{"Enabled":false}}"#.utf8)))
