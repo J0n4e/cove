@@ -551,6 +551,9 @@ struct LibrariesSettings: View {
             PrefRow(label: "Libraries") {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                     libraryTable
+                    if let note = SavedViewOrder.hiddenNote(savedViews.views, libs: emby.libs, server: emby.server) {
+                        Text(note).coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary)
+                    }
                     Text("Drag to reorder. Click a library to change its options below.")
                         .coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary)
                 }
@@ -642,15 +645,21 @@ struct LibrariesSettings: View {
         .overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field).stroke(Color.white.opacity(0.1)))
     }
 
-    /// Table order: the libraries and saved views, with Favorites and Now Playing at their saved places.
-    var tableRows: [String] {
+    /// Every row in the stored order, including views that belong to another server or have no library here.
+    var allRows: [String] {
         SavedViewOrder.rows(navOrder, libIds: emby.libs.map(\.id), views: savedViews.views, libs: emby.libs, server: emby.server)
+    }
+
+    /// Table order: the libraries and this server's saved views, with Favorites and Now Playing at their saved places.
+    /// Views for other servers (or with no matching library) aren't listed; a note under the table counts them.
+    var tableRows: [String] {
+        SavedViewOrder.visibleRows(allRows, views: savedViews.views, libs: emby.libs, server: emby.server)
     }
 
     @ObservedObject private var savedViews = SavedViewStore.shared
 
-    /// A saved view: its icon, name and a small "View" mark. Sidebar = its tab, Home = a Home row. A view with no
-    /// library on this server is greyed and can't be changed here (it is hidden from the bar and Home).
+    /// A saved view: its icon, name and a small "View" mark. Sidebar = its tab, Home = a Home row. A view listed here always has a
+    /// library on this server (others are filtered out by `tableRows`); `here` stays as a guard.
     func viewLine(_ v: SavedView, on: Bool) -> some View {
         let here = SavedViewMatch.library(for: v, libs: emby.libs, server: emby.server) != nil
         let sidebar = Binding(get: { v.sidebar }, set: { savedViews.set(v.id, sidebar: $0) })
@@ -757,7 +766,8 @@ struct LibrariesSettings: View {
 
     /// Splits a table order back into the library order and the sections' places.
     func applyOrder(_ rows: [String]) {
-        navOrder = rows.joined(separator: ",")
+        // hidden views keep their stored places around the reordered visible rows
+        navOrder = SavedViewOrder.merge(rows, into: allRows).joined(separator: ",")
         let byId = Dictionary(emby.libs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         emby.libs = rows.compactMap { byId[$0] }
     }

@@ -200,7 +200,7 @@ enum HelpTopics {
                         .bullets(["Views are rows in Settings → Libraries, marked View, next to your libraries. Drag the ≡ handle to put a view anywhere in the top bar and sidebar.",
                                   "Sidebar: the view's tab shows in the top bar and sidebar (on for a new view).",
                                   "Home: a Home row named after the view with its items, in the view's filters and sort (off for a new view). › on the row opens the view.",
-                                  "Click a view's row for its options: Edit… and Delete…. A view with no matching library on this server is greyed there and hidden from the bar and Home."]),
+                                  "Click a view's row for its options: Edit… and Delete…. Only views for the server you're connected to are listed; views for other servers (or with no matching library) are counted in a line under the list and come back, in their places, on their server."]),
                         .place("Settings → Libraries"),
                     ]),
                     HelpSection(heading: "Several servers", blocks: [
