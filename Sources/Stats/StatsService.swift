@@ -7,7 +7,8 @@ enum StatsError: Error { case noAnswer, status(Int) }
 
 /// The Playback Reporting endpoints phase 1 uses, with the Emby / Jellyfin parameter differences hidden
 /// (Emby: snake_case `end_date`, `data_type`; Jellyfin: camelCase `endDate`, `dataType`, plus `timezoneOffset`).
-/// Read-only routes only; never the plugin's custom SQL or user_manage / backup routes.
+/// Read-only routes only; never user_manage / backup routes. The one custom query Cove sends (a fixed SELECT) is in
+/// PlaybackReportingQuery.swift.
 protocol StatsService: Sendable {
     var fetch: StatsFetch { get }
     /// Query for `user_usage_stats/PlayActivity`.

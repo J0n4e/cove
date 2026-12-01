@@ -583,6 +583,7 @@ final class Emby: ObservableObject {
         saveServers()
         ImageCache.shared.clear()
         SubtitleCache.shared.removeServer(e.url)
+        PlaybackReportingStore.shared.removeServer(e.url)
     }
 
     /// Ends the session on the server too, so the token stops working there (and leaves its Devices list).
@@ -736,6 +737,7 @@ final class Emby: ObservableObject {
         revoke(server: server, token: token)
         ImageCache.shared.clear()
         SubtitleCache.shared.removeServer(server)
+        PlaybackReportingStore.shared.removeServer(server)
         if let i = servers.firstIndex(where: { $0.id == server.lowercased() }) {
             servers[i].token = nil; servers[i].userId = nil; saveServers()
         }

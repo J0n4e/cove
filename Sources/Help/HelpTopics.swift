@@ -521,6 +521,10 @@ enum HelpTopics {
                                   "Insights: habits such as binges and favourite times."]),
                         .place("Activity → Statistics"),
                     ]),
+                    HelpSection(heading: "Loading speed", blocks: [
+                        .text("Cove reads all plays from Playback Reporting in one go and keeps them on this Mac, so Insights, Year in review and a title's watch history open quickly; later visits only fetch the newest plays. If the server doesn't allow that, Cove asks day by day as before (slower, same numbers). The saved plays are listed under Storage and can be cleared there."),
+                        .place("Settings → About → Storage → Play statistics"),
+                    ]),
                     HelpSection(heading: "How long data is kept", blocks: [
                         .text("The plugin deletes old plays after its Max data age. To keep everything, set it to keep data forever in the server's dashboard."),
                         .place("Server dashboard → Playback Reporting → Max data age"),

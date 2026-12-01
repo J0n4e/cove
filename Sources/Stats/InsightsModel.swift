@@ -36,6 +36,24 @@ final class InsightsModel: ObservableObject {
     private var retentionLoaded = false
     /// Genres are looked up for at most this many distinct played items per load (the most recent ones).
     static let genreLimit = 1500
+    /// Bumped when Playback Reporting's cached rows got newer plays (the pages load again, keeping what's shown).
+    @Published var revision = 0
+    private var prObserver: NSObjectProtocol?
+
+    init() {
+        prObserver = NotificationCenter.default.addObserver(forName: PlaybackReportingStore.updated, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.playbackReportingUpdated() }
+        }
+    }
+
+    /// Shown from the cache, then newer plays arrived: computed on the Mac pages load again (data stays visible).
+    private func playbackReportingUpdated() {
+        if insightsSource == nil && data != nil { insightsStale = true }
+        if yearSource == nil && review != nil { yearStale = true }
+        revision += 1
+    }
+    private var insightsStale = false
+    private var yearStale = false
 
     private func reset(_ stats: StatsModel) {
         guard stats.currentSessionKey != sessionKey else { return }
@@ -48,6 +66,8 @@ final class InsightsModel: ObservableObject {
 
     /// After a server refresh (Library Stats): forget what was shown so the pages ask again.
     func reloadAfterRefresh() {
+        // Playback Reporting's one-query cache is read in full again too
+        if let server = sessionKey.split(separator: "|").first { PlaybackReportingStore.shared.invalidate(server: String(server)) }
         data = nil; dataRange = nil; insightsSource = nil
         review = nil; reviewKey = ""; yearSource = nil; serverReviews = [:]; yearServerOff = nil
     }
@@ -61,7 +81,8 @@ final class InsightsModel: ObservableObject {
 
     func loadInsights(_ stats: StatsModel, _ emby: Emby) async {
         reset(stats)
-        guard let service = stats.statsService, stats.availability == .available, dataRange != range || data == nil else { return }
+        guard let service = stats.statsService, stats.availability == .available, dataRange != range || data == nil || insightsStale else { return }
+        insightsStale = false
         let range = self.range
         loading = true
         defer { loading = false }
@@ -79,6 +100,7 @@ final class InsightsModel: ObservableObject {
         insightsSource = nil
         await loadRetention(service.fetch)
         if users.isEmpty, let u = try? await service.serverUsers() { users = u }
+        stats.noteUserCount(users.count)
         let usage = (try? await service.activityAll(days: Insights.lookback(range))) ?? [:]
         let current = Set(StatsAggregate.days(range)), previous = Set(Insights.previousDays(range))
         var cur: [StatsPlay] = [], prev: [StatsPlay] = []
@@ -191,7 +213,8 @@ final class InsightsModel: ObservableObject {
     func loadYear(_ stats: StatsModel, _ emby: Emby) async {
         reset(stats)
         let key = yearKey, year = self.year, uid = yearUserId
-        guard !uid.isEmpty, reviewKey != key || review == nil else { return }
+        guard !uid.isEmpty, reviewKey != key || review == nil || yearStale else { return }
+        yearStale = false
         reviewLoading = true
         defer { reviewLoading = false }
         // Cove Helper Library Stats first (the same review, pre-computed); on the Mac exactly as before otherwise.

@@ -143,6 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SystemNotifier.install()
         // Keeps the subtitle cache bounded (size and age), quietly in the background
         Task.detached(priority: .utility) { SubtitleCache.shared.prune() }
+        // Play statistics of servers not opened for 90 days go
+        Task.detached(priority: .utility) { PlaybackReportingStore.prune() }
     }
 
     /// Quitting while a video plays (⌘Q, or closing the last window): tell the server where playback stopped
