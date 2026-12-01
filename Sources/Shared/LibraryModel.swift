@@ -26,6 +26,11 @@ final class LibraryModel: ObservableObject {
     @Published var letter = ""
     @Published var layout: String
     @Published var groupCol: Bool
+    /// "Added in the last N days" (0 = any time), see AddedWithin
+    @Published var addedDays: Int
+    /// The saved view this page shows (nil = the library itself). Its filters can be changed for the session;
+    /// they are not saved under the library's own "lf-" choices.
+    @Published private(set) var view: SavedView?
     /// Bumped by every load; a load whose generation is no longer current drops its result.
     private(set) var gen = 0
     /// The one next-page load in flight (see loadMore).
@@ -40,16 +45,19 @@ final class LibraryModel: ObservableObject {
     /// Injected in tests; nil uses the server with the current filters.
     private let fetcher: Fetch?
 
-    init(lib: LibPref, defaults: UserDefaults = .standard, fetch: Fetch? = nil) {
+    init(lib: LibPref, view: SavedView? = nil, defaults: UserDefaults = .standard, fetch: Fetch? = nil) {
         self.lib = lib
         self.fetcher = fetch
+        self.view = view
         let d = defaults.dictionary(forKey: "lf-" + lib.id) ?? [:]
         sort = d["sort"] as? String ?? "name"
         desc = d["desc"] as? Bool ?? false
         watch = d["watch"] as? String ?? "all"
         genre = d["genre"] as? String ?? ""
         groupCol = d["groupCollections"] as? Bool ?? false
+        addedDays = AddedWithin.clamp(d["addedDays"] as? Int ?? 0)
         layout = d["layout"] as? String ?? defaults.string(forKey: "defaultLibraryLayout") ?? "grid"
+        if let view { apply(view.filters) }
         // An admin edit (pictures, metadata): swap in the item as read again
         liveWatch = ItemChangeWatch { [weak self] fresh in
             guard let self, let n = LiveRefresh.replacing(self.items, with: fresh) else { return }
@@ -93,13 +101,13 @@ final class LibraryModel: ObservableObject {
     var visibleItems: [Item] { Self.visible(items, watch: watch, played: played) }
     var visibleCount: Int { Self.visibleTotal(total: total, loaded: items.count, visible: visibleItems.count) }
 
-    var key: String { "\(tab)|\(sort)|\(desc)|\(watch)|\(genre)|\(letter)|\(grouping)" }
+    var key: String { "\(tab)|\(sort)|\(desc)|\(watch)|\(genre)|\(letter)|\(grouping)|\(addedDays)" }
     /// What's saved; a change of it calls save().
-    var savedKey: String { "\(sort)|\(desc)|\(watch)|\(genre)|\(layout)|\(groupCol)" }
+    var savedKey: String { "\(sort)|\(desc)|\(watch)|\(genre)|\(layout)|\(groupCol)|\(addedDays)" }
     /// "Group by Collection" applies to the main tab of movie libraries.
     var canGroup: Bool { lib.kind == "movies" && tab == 0 }
     var grouping: Bool { canGroup && groupCol }
-    var filtered: Bool { watch != "all" || !genre.isEmpty }
+    var filtered: Bool { watch != "all" || !genre.isEmpty || addedDays > 0 }
     var types: String { (tab == 1 || lib.kind == "boxsets") ? "BoxSet" : "Movie,Series,Video,MusicVideo" }
     var sortLabel: String {
         switch sort {
@@ -111,13 +119,52 @@ final class LibraryModel: ObservableObject {
     }
 
     func save(_ defaults: UserDefaults = .standard) {
+        guard view == nil else { return }   // a saved view's changes stay in the session until Update view
         let d: [String: Any] = ["sort": sort, "desc": desc, "watch": watch, "genre": genre, "layout": layout,
-                                "groupCollections": groupCol]
+                                "groupCollections": groupCol, "addedDays": addedDays]
         defaults.set(d, forKey: "lf-" + lib.id)
     }
 
+    // MARK: Saved views
+
+    /// The page's current choices, as a saved view stores them.
+    var filters: LibraryFilters {
+        LibraryFilters(tab: tab == 2 ? 0 : tab, sort: sort, desc: desc, watch: watch, genre: genre, addedDays: addedDays,
+                       groupCollections: groupCol, layout: layout)
+    }
+
+    /// Puts a view's choices on the page (the order comes with them: no `sortChanged` reset).
+    func apply(_ f: LibraryFilters) {
+        tab = f.tab == 2 ? 0 : f.tab
+        sort = f.sort; desc = f.desc; watch = f.watch; genre = f.genre
+        addedDays = AddedWithin.clamp(f.addedDays); groupCol = f.groupCollections; layout = f.layout
+    }
+
+    /// A view whose filters were changed on the page: offer Update view / Revert.
+    var viewChanged: Bool { view.map { $0.filters != filters } ?? false }
+
+    /// Update view: the page's current choices become the view's.
+    func updateView(_ store: SavedViewStore) {
+        guard var v = view else { return }
+        v.filters = filters
+        store.update(v)
+        view = v
+    }
+
+    /// Revert: back to the view's saved choices.
+    func revertView() { if let v = view { apply(v.filters) } }
+
+    /// The view was edited elsewhere (Edit…): take its new name / icon / filters.
+    func viewEdited(_ v: SavedView) { view = v; apply(v.filters) }
+
     /// A new sort starts descending, except Name.
     func sortChanged() { desc = (sort != "name") }
+
+    /// The Sort menu: a new sort field starts in its usual order (applying a saved view keeps the view's order).
+    func pickSort(_ s: String) {
+        guard s != sort else { return }
+        sort = s; sortChanged()
+    }
 
     func loadGenres() async {
         if let emby { genres = await emby.genres(lib) }
@@ -128,7 +175,7 @@ final class LibraryModel: ObservableObject {
         guard let emby else { return nil }
         return await emby.libraryItems(lib, limit: limit, start: start, sort: s, desc: s == sort ? desc : nil,
                                        watch: watch, genre: genre, letter: letter, favorites: tab == 3, types: types,
-                                       groupCollections: grouping)
+                                       groupCollections: grouping, addedDays: addedDays)
     }
 
     // MARK: Paging decisions (pure, so they can be tested)

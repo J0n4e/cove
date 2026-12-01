@@ -16,10 +16,22 @@ struct ClassicLibraryView: View {
     /// The page-title icon follows Settings → Appearance → Toolbar style
     @AppStorage(ToolbarStyle.key) private var toolbarStyle = ToolbarStyle.defaultValue.rawValue
 
-    init(lib: LibPref, refresh: Int = 0) {
+    /// A saved view shown on this library (its tab in the top bar), nil = the library itself.
+    let savedView: SavedView?
+    @ObservedObject private var views = SavedViewStore.shared
+
+    init(lib: LibPref, view: SavedView? = nil, refresh: Int = 0) {
         self.lib = lib
-        _model = StateObject(wrappedValue: LibraryModel(lib: lib))
+        self.savedView = view
+        _model = StateObject(wrappedValue: LibraryModel(lib: lib, view: view))
         self.refresh = refresh
+    }
+
+    /// The page title: the view's name and icon, or the library's.
+    var pageTitle: String { model.view?.name ?? lib.title }
+    var pageIcon: String { model.view?.icon ?? ClassicPageTitle.icon(lib.kind, name: lib.name, style: ToolbarStyle(raw: toolbarStyle)) }
+    var countLine: String {
+        model.view == nil ? Glass3DTokens.itemCount(model.visibleCount) : lib.title + " \u{00B7} " + Glass3DTokens.itemCount(model.visibleCount)
     }
 
     var body: some View {
@@ -62,8 +74,11 @@ struct ClassicLibraryView: View {
         .onDisappear { model.cancel() }
         .onChange(of: refresh) { model.reload() }
         .task { model.bind(emby); await model.loadGenres() }
-        .onChange(of: model.sort) { model.sortChanged() }
         .onChange(of: model.savedKey) { model.save() }
+        // Edit… / Rename… on the view's tab: the open page follows
+        .onChange(of: views.views) { _, all in
+            if let cur = model.view, let n = all.first(where: { $0.id == cur.id }), n != cur { model.viewEdited(n) }
+        }
     }
 
     /// The letter under the pointer, for the Dock-style zoom of the A–Z bar.
@@ -96,8 +111,8 @@ struct ClassicLibraryView: View {
                 // Title on the grid's leading edge, the count as small grey text under it
                 HStack {
                     VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
-                        ClassicPageTitle(text: lib.title, icon: ClassicPageTitle.icon(lib.kind, name: lib.name, style: ToolbarStyle(raw: toolbarStyle)))
-                        Text(Glass3DTokens.itemCount(model.visibleCount))
+                        ClassicPageTitle(text: pageTitle, icon: pageIcon)
+                        Text(countLine)
                             .cvFont(Glass3DTokens.Text.meta, weight: .medium).foregroundColor(Glass3DTokens.Grey.secondary)
                     }
                     Spacer()
@@ -131,22 +146,12 @@ struct ClassicLibraryView: View {
                 var ck: Set<Int> = [model.desc ? 7 : 6]
                 if let i = sorts.firstIndex(where: { $0.0 == model.sort }) { ck.insert(i + 1) }
                 return (opts, ck, [0, 5], { i in
-                    if (1...4).contains(i) { model.sort = sorts[i - 1].0 } else if i == 6 { model.desc = false } else if i == 7 { model.desc = true }
+                    if (1...4).contains(i) { model.pickSort(sorts[i - 1].0) } else if i == 6 { model.desc = false } else if i == 7 { model.desc = true }
                 })
             }) {
                 glossyLabel(Glass3DTokens.sortLabel(field: model.sortLabel, ascending: !model.desc), "arrow.up.arrow.down").classicGlassPill(size: 44, iconOnly: false)
             }.helpLabel("Sort")
-            GlassListButton(list: {
-                let status = [("all", "All"), ("unwatched", "Unwatched"), ("watched", "Watched")]
-                let opts = ["Status"] + status.map(\.1) + ["Genre", "All Genres"] + model.genres
-                var ck: Set<Int> = []
-                if let i = status.firstIndex(where: { $0.0 == model.watch }) { ck.insert(i + 1) }
-                ck.insert(model.genre.isEmpty ? 5 : (model.genres.firstIndex(of: model.genre).map { $0 + 6 } ?? 5))
-                return (opts, ck, [0, 4], { i in
-                    if (1...3).contains(i) { model.watch = status[i - 1].0 }
-                    else if i == 5 { model.genre = "" } else if i >= 6 { model.genre = model.genres[i - 6] }
-                })
-            }) {
+            GlassListButton(list: { filterList }) {
                 Label("Filter", systemImage: model.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                     .classicGlassPill(size: 44)
             }.helpLabel("Filter")
@@ -154,16 +159,58 @@ struct ClassicLibraryView: View {
                 Button { model.genre = "" } label: { glossyLabel(model.genre, "xmark").classicGlassPill(size: 44, iconOnly: false) }
                     .buttonStyle(HoverButton()).helpLabel("Clear genre")
             }
+            if model.addedDays > 0 {
+                Button { model.addedDays = 0 } label: { glossyLabel(AddedWithin.chipText(model.addedDays), "xmark").classicGlassPill(size: 44, iconOnly: false) }
+                    .buttonStyle(HoverButton()).helpLabel("Clear the Added filter")
+            }
             layoutToggle
             GlassListButton(list: {
-                let opts = (model.canGroup ? ["Group by Collection"] : []) + ["Refresh"]
+                let opts = (model.canGroup ? ["Group by Collection"] : []) + ["Refresh", "Save as view\u{2026}"]
                 return (opts, model.canGroup && model.groupCol ? [0] : [], [], { i in
-                    if model.canGroup && i == 0 { model.groupCol.toggle() } else { model.reload() }
+                    let j = model.canGroup ? i - 1 : i
+                    if j < 0 { model.groupCol.toggle() } else if j == 0 { model.reload() } else { saveAsView() }
                 })
             }) {
                 MoreGlyph().classicGlassPill(size: 44)
             }.helpLabel("More")
+            // A saved view whose filters were changed here: keep them in the view, or go back to the saved ones
+            if model.viewChanged {
+                Button { model.updateView(views) } label: { glossyLabel("Update view", "checkmark").classicGlassPill(size: 44, iconOnly: false) }
+                    .buttonStyle(HoverButton()).helpLabel("Save these filters and sort in the view")
+                Button { model.revertView() } label: { glossyLabel("Revert", "arrow.uturn.backward").classicGlassPill(size: 44, iconOnly: false) }
+                    .buttonStyle(HoverButton()).helpLabel("Back to the view's saved filters and sort")
+            }
         }
+    }
+
+    /// Library ⋮ → Save as view…: opens the new view's tab once saved.
+    func saveAsView() {
+        SavedViewWindows.create(lib: lib, filters: model.filters, server: emby.server) { v in
+            ClassicNavState.shared.sel = SavedViewNav.id(v)
+        }
+    }
+
+    /// The Filter list: Status, Added (in the last N days) and Genre sections.
+    var filterList: (options: [String], checked: Set<Int>, headers: Set<Int>, pick: (Int) -> Void) {
+        var opts: [String] = [], ck: Set<Int> = [], heads: Set<Int> = []
+        var acts: [Int: () -> Void] = [:]
+        func head(_ t: String) { heads.insert(opts.count); opts.append(t) }
+        func row(_ t: String, _ on: Bool, _ a: @escaping () -> Void) {
+            if on { ck.insert(opts.count) }
+            acts[opts.count] = a; opts.append(t)
+        }
+        let m = model
+        head("Status")
+        for (k, t) in [("all", "All"), ("unwatched", "Unwatched"), ("watched", "Watched")] { row(t, m.watch == k) { m.watch = k } }
+        head("Added")
+        for d in AddedWithin.presets { row(AddedWithin.title(d), m.addedDays == d) { m.addedDays = d } }
+        if !AddedWithin.presets.contains(m.addedDays) { row(AddedWithin.title(m.addedDays), true) {} }
+        row("Custom\u{2026}", false) { SavedViewWindows.customDays(current: m.addedDays) { m.addedDays = $0 } }
+        head("Genre")
+        row("All Genres", m.genre.isEmpty) { m.genre = "" }
+        for g in m.genres { row(g, m.genre == g) { m.genre = g } }
+        let table = acts
+        return (opts, ck, heads, { i in table[i]?() })
     }
 
     var grid: some View {

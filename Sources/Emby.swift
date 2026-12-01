@@ -923,9 +923,10 @@ final class Emby: ObservableObject {
 
     func libraryItems(_ lib: LibPref, limit: Int, start: Int = 0, sort: String? = nil, desc: Bool? = nil,
                       watch: String = "all", genre: String = "", letter: String = "", favorites: Bool = false,
-                      types: String = "Movie,Series,BoxSet,Video,MusicVideo", groupCollections: Bool = false) async -> ItemList? {
-        var q = ["ParentId": lib.id, "Fields": "Overview,Genres,EndDate,Status", "Limit": String(limit), "StartIndex": String(start),
-                 "Recursive": "true", "IncludeItemTypes": types]
+                      types: String = "Movie,Series,BoxSet,Video,MusicVideo", groupCollections: Bool = false,
+                      addedDays: Int = 0) async -> ItemList? {
+        var q = ["ParentId": lib.id, "Fields": "Overview,Genres,EndDate,Status" + (addedDays > 0 ? ",DateCreated" : ""),
+                 "Limit": String(limit), "StartIndex": String(start), "Recursive": "true", "IncludeItemTypes": types]
         var by = "DateCreated", down = true
         switch sort ?? lib.style {
         case "name", "az": by = "SortName"; down = false
@@ -948,8 +949,35 @@ final class Emby: ObservableObject {
             q["GroupItemsIntoCollections"] = "true"
             if !types.contains("BoxSet") { q["IncludeItemTypes"] = types + ",BoxSet" }
         }
+        // Added in the last N days (AddedWithin): Emby filters on the server (MinDateCreated)…
+        q.merge(AddedWithin.serverParams(days: addedDays, jellyfin: isJellyfin)) { $1 }
+        // …Jellyfin has no such parameter: read the library newest-first up to the cutoff and sort that here
+        if AddedWithin.needsClientFilter(days: addedDays, jellyfin: isJellyfin) {
+            return await recentlyAdded(q, days: addedDays, sort: sort ?? lib.style, desc: desc, start: start)
+        }
         // nil when the request failed: the caller keeps what it has (an empty list would end paging for good)
         return try? await get("/Users/\(userId)/Items", q)
+    }
+
+    /// Jellyfin fallback of the "Added in the last N days" filter: the whole (recent) result in one answer, so the
+    /// library page's paging ends after it. Next-page calls (start > 0) get nothing more.
+    private func recentlyAdded(_ base: [String: String], days: Int, sort: String, desc: Bool?, start: Int) async -> ItemList? {
+        if start > 0 { return ItemList(Items: [], TotalRecordCount: nil) }
+        let now = Date()
+        var q = base
+        q["SortBy"] = "DateCreated"; q["SortOrder"] = "Descending"; q["Limit"] = String(AddedWithin.clientPage)
+        var all: [Item] = []
+        var at = 0
+        while at < AddedWithin.clientCap {
+            q["StartIndex"] = String(at)
+            guard let page: ItemList = try? await get("/Users/\(userId)/Items", q) else { return nil }
+            let step = AddedWithin.clientStep(page: page.Items, days: days, now: now)
+            all += step.kept
+            if !step.more { break }
+            at += AddedWithin.clientPage
+        }
+        let out = sort == "random" ? all.shuffled() : AddedWithin.sortLocal(all, sort: sort, desc: desc)
+        return ItemList(Items: out, TotalRecordCount: out.count)
     }
 
     /// Emby's "Latest" list for a library (what the Emby apps show in their Latest rows).
