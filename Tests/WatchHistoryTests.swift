@@ -4,16 +4,46 @@ import XCTest
 final class WatchHistoryTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
-    // MARK: Count selection
-    func testCountPrefersTraktWhenConnectedAndAvailable() {
-        XCTAssertEqual(WatchHistory.count(traktConnected: true, traktPlays: 4, embyPlayCount: 2, embyPlayed: true), 4)
+    // MARK: Source (one at a time)
+    func testDefaultSourceSelection() {
+        XCTAssertEqual(WatchHistory.defaultSource(traktConnected: true, stored: nil), .trakt)
+        XCTAssertEqual(WatchHistory.defaultSource(traktConnected: true, stored: ""), .trakt)
+        XCTAssertEqual(WatchHistory.defaultSource(traktConnected: false, stored: nil), .emby)
+        XCTAssertEqual(WatchHistory.defaultSource(traktConnected: false, stored: "trakt"), .emby)
     }
 
-    func testCountFallsBackToServer() {
-        XCTAssertEqual(WatchHistory.count(traktConnected: false, traktPlays: 4, embyPlayCount: 2, embyPlayed: true), 2)
-        XCTAssertEqual(WatchHistory.count(traktConnected: true, traktPlays: 0, embyPlayCount: 3, embyPlayed: true), 3)
-        XCTAssertEqual(WatchHistory.count(traktConnected: true, traktPlays: nil, embyPlayCount: 0, embyPlayed: true), 1)
-        XCTAssertEqual(WatchHistory.count(traktConnected: false, traktPlays: nil, embyPlayCount: 0, embyPlayed: false), 0)
+    func testRememberedChoice() {
+        XCTAssertEqual(WatchHistory.defaultSource(traktConnected: true, stored: "emby"), .emby)
+        XCTAssertEqual(WatchHistory.defaultSource(traktConnected: true, stored: "trakt"), .trakt)
+        XCTAssertEqual(WatchHistory.sourceKey, "watchHistorySource")
+        XCTAssertEqual(WatchHistorySource.emby.rawValue, "emby")
+    }
+
+    func testSwitchHiddenWithoutTrakt() {
+        XCTAssertTrue(WatchHistory.showsSourceSwitch(traktConnected: true))
+        XCTAssertFalse(WatchHistory.showsSourceSwitch(traktConnected: false))
+    }
+
+    func testCountPerSource() {
+        XCTAssertEqual(WatchHistory.count(source: .trakt, traktPlays: 4, embyPlayCount: 2, embyPlayed: true), 4)
+        XCTAssertEqual(WatchHistory.count(source: .emby, traktPlays: 4, embyPlayCount: 2, embyPlayed: true), 2)
+        XCTAssertEqual(WatchHistory.count(source: .emby, traktPlays: 4, embyPlayCount: 0, embyPlayed: true), 1)
+        XCTAssertEqual(WatchHistory.count(source: .emby, traktPlays: 0, embyPlayCount: 0, embyPlayed: false), 0)
+        XCTAssertEqual(WatchHistory.count(source: .trakt, traktPlays: 0, embyPlayCount: 3, embyPlayed: true), 0)
+    }
+
+    func testShownSourceFallsBackOnlyWhenChosenIsEmpty() {
+        XCTAssertEqual(WatchHistory.shownSource(.trakt, traktConnected: true, traktCount: 2, embyCount: 5), .trakt)
+        XCTAssertEqual(WatchHistory.shownSource(.trakt, traktConnected: true, traktCount: 0, embyCount: 5), .emby)
+        XCTAssertEqual(WatchHistory.shownSource(.emby, traktConnected: true, traktCount: 3, embyCount: 0), .trakt)
+        XCTAssertEqual(WatchHistory.shownSource(.trakt, traktConnected: false, traktCount: 3, embyCount: 0), .emby)
+    }
+
+    func testSeriesWatchedPerSource() {
+        let p = [WatchHistoryTraktPlay(historyId: 1, date: t0, key: "s1e1"), WatchHistoryTraktPlay(historyId: 2, date: t0, key: "s1e1"),
+                 WatchHistoryTraktPlay(historyId: 3, date: t0, key: "s1e2")]
+        XCTAssertEqual(WatchHistory.seriesWatched(source: .trakt, traktPlays: p, serverWatched: 9), 2)
+        XCTAssertEqual(WatchHistory.seriesWatched(source: .emby, traktPlays: p, serverWatched: 9), 9)
     }
 
     func testInfoTextOnlyWhenWatched() {
@@ -30,57 +60,57 @@ final class WatchHistoryTests: XCTestCase {
         XCTAssertEqual(WatchHistory.seriesText(watched: 60, total: 52), "52 of 52 episodes watched")
     }
 
-    // MARK: Merge (±3 h)
-    func testMergeWithinThreeHours() {
-        let trakt = [WatchHistoryTraktPlay(historyId: 1, date: t0)]
-        let emby = [WatchHistoryEmbyPlay(date: t0.addingTimeInterval(2.5 * 3600), userId: "u1")]
-        let rows = WatchHistory.merge(trakt: trakt, emby: emby, currentUserId: "u1")
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertTrue(rows[0].trakt && rows[0].emby)
-        XCTAssertEqual(rows[0].traktHistoryId, 1)
+    // MARK: Per-source rows (no merging)
+    func testTraktRowsNewestFirstAndDeletable() {
+        let rows = WatchHistory.traktRows([WatchHistoryTraktPlay(historyId: 1, date: t0),
+                                           WatchHistoryTraktPlay(historyId: 2, date: t0.addingTimeInterval(600))])
+        XCTAssertEqual(rows.map(\.traktHistoryId), [2, 1])
+        XCTAssertTrue(rows.allSatisfy { WatchHistory.canDelete($0, source: .trakt) })
     }
 
-    func testNoMergeBeyondThreeHoursAndNewestFirst() {
-        let trakt = [WatchHistoryTraktPlay(historyId: 1, date: t0)]
-        let emby = [WatchHistoryEmbyPlay(date: t0.addingTimeInterval(3.5 * 3600), userId: "u1")]
-        let rows = WatchHistory.merge(trakt: trakt, emby: emby, currentUserId: "u1")
+    func testEmbyRowsNeverMergeOrDelete() {
+        let emby = [WatchHistoryEmbyPlay(date: t0, userId: "u1"), WatchHistoryEmbyPlay(date: t0.addingTimeInterval(60), userId: "u2", userName: "Anna")]
+        let rows = WatchHistory.embyRows(emby, currentUserId: "u1")
         XCTAssertEqual(rows.count, 2)
-        XCTAssertTrue(rows[0].emby && !rows[0].trakt)
-        XCTAssertTrue(rows[1].trakt && !rows[1].emby)
+        XCTAssertEqual(rows[0].userName, "Anna")
+        XCTAssertEqual(rows[1].userName, "")
+        XCTAssertTrue(rows.allSatisfy { !WatchHistory.canDelete($0, source: .emby) && $0.traktHistoryId == nil })
     }
 
-    func testEachPlayMergesOnceClosestFirst() {
-        let trakt = [WatchHistoryTraktPlay(historyId: 1, date: t0)]
-        let emby = [WatchHistoryEmbyPlay(date: t0.addingTimeInterval(7200), userId: "u1"),
-                    WatchHistoryEmbyPlay(date: t0.addingTimeInterval(600), userId: "u1")]
-        let rows = WatchHistory.merge(trakt: trakt, emby: emby, currentUserId: "u1")
-        XCTAssertEqual(rows.count, 2)
-        XCTAssertEqual(rows.filter { $0.trakt && $0.emby }.count, 1)
-        XCTAssertEqual(rows.first { !$0.trakt }?.date, t0.addingTimeInterval(7200))
-    }
-
-    func testOtherUsersNeverMergeAndShowTheirName() {
-        let trakt = [WatchHistoryTraktPlay(historyId: 1, date: t0)]
-        let emby = [WatchHistoryEmbyPlay(date: t0, userId: "u2", userName: "Anna")]
-        let rows = WatchHistory.merge(trakt: trakt, emby: emby, currentUserId: "u1")
-        XCTAssertEqual(rows.count, 2)
-        XCTAssertEqual(rows.first { !$0.trakt }?.userName, "Anna")
-    }
-
-    func testDifferentEpisodesDontMerge() {
-        let trakt = [WatchHistoryTraktPlay(historyId: 1, date: t0, key: "s1e1")]
-        let emby = [WatchHistoryEmbyPlay(date: t0, userId: "u1", key: "s1e2")]
-        XCTAssertEqual(WatchHistory.merge(trakt: trakt, emby: emby, currentUserId: "u1").count, 2)
-    }
-
-    // MARK: Delete only Trakt rows
-    func testDeleteOnlyOnTraktRows() {
-        let rows = WatchHistory.merge(trakt: [WatchHistoryTraktPlay(historyId: 9, date: t0)],
-                                      emby: [WatchHistoryEmbyPlay(date: t0.addingTimeInterval(-86_400), userId: "u1")],
-                                      currentUserId: "u1")
-        XCTAssertEqual(rows.filter(\.canDelete).map(\.traktHistoryId), [9])
-        XCTAssertFalse(rows.first { !$0.trakt }!.canDelete)
+    func testDeleteOnlyInTraktView() {
+        let r = WatchHistory.traktRows([WatchHistoryTraktPlay(historyId: 9, date: t0)])[0]
+        XCTAssertTrue(WatchHistory.canDelete(r, source: .trakt))
+        XCTAssertFalse(WatchHistory.canDelete(r, source: .emby))
         XCTAssertEqual(WatchHistory.removeBody(9)["ids"] as? [Int64], [9])
+        XCTAssertTrue(WatchHistory.showsServerControls(.emby))
+        XCTAssertFalse(WatchHistory.showsServerControls(.trakt))
+    }
+
+    func testNoMergeLogicLeft() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let s = try String(contentsOf: root.appendingPathComponent("Sources/Shared/WatchHistory.swift"), encoding: .utf8)
+        XCTAssertFalse(s.contains("mergeWindow"))
+        XCTAssertFalse(s.contains("func merge("))
+    }
+
+    // MARK: Pill: one click, full hit area, below
+    func testPillClickToggles() {
+        let now = Date()
+        XCTAssertTrue(WatchHistory.pillClickOpens(isOpen: false, closedAt: nil, now: now))
+        XCTAssertFalse(WatchHistory.pillClickOpens(isOpen: true, closedAt: nil, now: now))
+        XCTAssertFalse(WatchHistory.pillClickOpens(isOpen: false, closedAt: now.addingTimeInterval(-0.1), now: now))
+        XCTAssertTrue(WatchHistory.pillClickOpens(isOpen: false, closedAt: now.addingTimeInterval(-2), now: now))
+    }
+
+    func testPillHitAreaAndPlacement() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let s = try String(contentsOf: root.appendingPathComponent("Sources/Classic/Glass3DWatchHistory.swift"), encoding: .utf8)
+        XCTAssertTrue(s.contains(".frame(minWidth: 26, minHeight: 26)"))
+        XCTAssertTrue(s.contains(".contentShape(Capsule())"))
+        XCTAssertTrue(s.contains("arrowEdge: .top"))
+        XCTAssertTrue(s.contains("Glass3DSegmentTabs("))
+        XCTAssertFalse(s.contains("onTapGesture"))
+        XCTAssertGreaterThanOrEqual(WatchHistoryPanel.width, 400)
     }
 
     // MARK: Admin toggle + fallback
@@ -94,8 +124,7 @@ final class WatchHistoryTests: XCTestCase {
         XCTAssertEqual(WatchHistory.mode(isAdmin: true, pluginAvailable: true), .playbackReporting)
         XCTAssertEqual(WatchHistory.mode(isAdmin: true, pluginAvailable: false), .lastPlayedOnly)
         XCTAssertEqual(WatchHistory.mode(isAdmin: false, pluginAvailable: true), .lastPlayedOnly)
-        let rows = WatchHistory.merge(trakt: [], emby: [WatchHistoryEmbyPlay(date: t0, userId: "u1")],
-                                      currentUserId: "u1", lastPlayedOnly: true)
+        let rows = WatchHistory.embyRows([WatchHistoryEmbyPlay(date: t0, userId: "u1")], currentUserId: "u1", lastPlayedOnly: true)
         XCTAssertEqual(rows.count, 1)
         XCTAssertTrue(rows[0].lastPlayedOnly)
     }

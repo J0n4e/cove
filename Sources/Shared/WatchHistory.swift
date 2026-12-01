@@ -4,8 +4,9 @@ import Foundation
 // "34 of 52 episodes watched") opens a glass panel with every viewing, newest first.
 // Sources: Trakt (`/sync/history/{movies|episodes|shows}/{trakt id}`, signed in), Playback Reporting
 // (admins, Emby and Jellyfin, the same client as Insights) and, without it, the server's own play count and
-// last played date. A Trakt play and a Playback Reporting play of the same item within ±3 h are one row.
-// Only Trakt rows can be deleted. Pure rules here (tested in Tests/WatchHistoryTests.swift); the loader is
+// last played date. ONE source at a time: a "Trakt | Emby" switch at the top of the panel (only with Trakt
+// connected; remembered), never merged rows. The pill's count follows the selected source. Only the Trakt view
+// can delete plays. Pure rules here (tested in Tests/WatchHistoryTests.swift); the loader is
 // WatchHistoryStore below; the view is Classic/Glass3DWatchHistory.swift.
 
 /// One Trakt play (`/sync/history/...` entry).
@@ -27,11 +28,14 @@ struct WatchHistoryEmbyPlay: Equatable, Sendable {
     var seconds: Int = 0
 }
 
+/// The panel's source: Trakt's plays or the server's (Emby/Jellyfin) record. Never mixed.
+enum WatchHistorySource: String, CaseIterable, Sendable {
+    case trakt, emby
+}
+
 struct WatchHistoryRow: Identifiable, Equatable, Sendable {
     let id: String
     let date: Date
-    var trakt = false
-    var emby = false
     /// Trakt's history id: the only thing that can be removed.
     var traktHistoryId: Int64?
     /// All users: whose play it is (empty = you).
@@ -62,13 +66,14 @@ struct WatchHistoryUserData: Equatable, Sendable {
 }
 
 struct WatchHistoryData: Equatable, Sendable {
+    /// The server's count (PlayCount, else 1 when played); Trakt's is `traktPlays.count`.
     var count = 0
     var traktConnected = false
     var traktPlays: [WatchHistoryTraktPlay] = []
     var user = WatchHistoryUserData()
     /// Shows: (watched, total) episodes.
     var episodes: (watched: Int, total: Int)?
-    /// The panel's rows (filled when it opens).
+    /// The Emby view's rows (filled when the panel opens).
     var rows: [WatchHistoryRow] = []
     var allUsersRows: [WatchHistoryRow]?
     var mode: WatchHistoryEmbyMode = .lastPlayedOnly
@@ -84,8 +89,8 @@ struct WatchHistoryData: Equatable, Sendable {
 }
 
 enum WatchHistory {
-    /// A Trakt play and a server play closer than this are the same viewing.
-    static let mergeWindow: TimeInterval = 3 * 3600
+    /// UserDefaults key of the last chosen source ("trakt" / "emby").
+    static let sourceKey = "watchHistorySource"
     /// Playback Reporting: how far back, and at most how many days are fetched (newest days with plays first).
     static let reportingDays = 365
     static let maxDayRequests = 60
@@ -93,12 +98,51 @@ enum WatchHistory {
 
     // MARK: Count and texts
 
-    /// N for "Watched N×": Trakt's plays when connected and Trakt has any; else the server's PlayCount; else 1 when
-    /// the server marks it played.
-    static func count(traktConnected: Bool, traktPlays: Int?, embyPlayCount: Int, embyPlayed: Bool) -> Int {
-        if traktConnected, let t = traktPlays, t > 0 { return t }
-        if embyPlayCount > 0 { return embyPlayCount }
-        return embyPlayed ? 1 : 0
+    // MARK: Source (one at a time)
+
+    /// The "Trakt | Emby" switch: only when Trakt is connected.
+    static func showsSourceSwitch(traktConnected: Bool) -> Bool { traktConnected }
+
+    /// Without Trakt always the server; with Trakt the remembered choice, else Trakt.
+    static func defaultSource(traktConnected: Bool, stored: String?) -> WatchHistorySource {
+        guard traktConnected else { return .emby }
+        return stored.flatMap(WatchHistorySource.init(rawValue:)) ?? .trakt
+    }
+
+    /// The pill's number for one source: Trakt's plays, or the server's PlayCount (else 1 when marked played).
+    static func count(source: WatchHistorySource, traktPlays: Int, embyPlayCount: Int, embyPlayed: Bool) -> Int {
+        switch source {
+        case .trakt: return traktPlays
+        case .emby: return embyPlayCount > 0 ? embyPlayCount : (embyPlayed ? 1 : 0)
+        }
+    }
+
+    /// The source the pill shows and the panel opens on: the chosen one, unless it has nothing while the other
+    /// has plays (so the label never disappears just because Trakt doesn't know the title). The stored choice
+    /// is not changed by this.
+    static func shownSource(_ chosen: WatchHistorySource, traktConnected: Bool, traktCount: Int, embyCount: Int) -> WatchHistorySource {
+        guard traktConnected else { return .emby }
+        let c = chosen == .trakt ? traktCount : embyCount, other = chosen == .trakt ? embyCount : traktCount
+        return c == 0 && other > 0 ? (chosen == .trakt ? .emby : .trakt) : chosen
+    }
+
+    /// Shows: watched episodes per source (Trakt: distinct episodes in its history).
+    static func seriesWatched(source: WatchHistorySource, traktPlays: [WatchHistoryTraktPlay], serverWatched: Int) -> Int {
+        source == .trakt ? Set(traktPlays.map(\.key).filter { !$0.isEmpty }).count : serverWatched
+    }
+
+    /// The 🗑 button: Trakt view only.
+    static func canDelete(_ r: WatchHistoryRow, source: WatchHistorySource) -> Bool { source == .trakt && r.canDelete }
+
+    /// "All users" and "Mark as unwatched" belong to the server view only.
+    static func showsServerControls(_ source: WatchHistorySource) -> Bool { source == .emby }
+
+    /// A click on the pill right after the popover closed itself (that same mouse-down dismissed it) must not
+    /// reopen it: one click always toggles.
+    static func pillClickOpens(isOpen: Bool, closedAt: Date?, now: Date = Date()) -> Bool {
+        if isOpen { return false }
+        if let c = closedAt, now.timeIntervalSince(c) < 0.3 { return false }
+        return true
     }
 
     /// "✓ Watched 3×"; nil when never watched (nothing shows).
@@ -149,31 +193,21 @@ enum WatchHistory {
 
     // MARK: Rows
 
-    /// Newest first. Your server plays merge with a Trakt play of the same item within ±3 h (closest first, each
-    /// play used once); other users' plays never merge. Without Playback Reporting, the last played date is one
-    /// "last watched" row, merged the same way.
-    static func merge(trakt: [WatchHistoryTraktPlay], emby: [WatchHistoryEmbyPlay], currentUserId: String,
-                      lastPlayedOnly: Bool = false) -> [WatchHistoryRow] {
+    /// Trakt view: its plays, newest first, each deletable.
+    static func traktRows(_ trakt: [WatchHistoryTraktPlay]) -> [WatchHistoryRow] {
+        trakt.map { WatchHistoryRow(id: "t\($0.historyId)", date: $0.date, traktHistoryId: $0.historyId, label: $0.label) }
+            .sorted { $0.date > $1.date }
+    }
+
+    /// Emby view: the server's plays (other users show their name), newest first, never deletable. Without
+    /// Playback Reporting the last played date is one "Last watched" row.
+    static func embyRows(_ emby: [WatchHistoryEmbyPlay], currentUserId: String, lastPlayedOnly: Bool = false) -> [WatchHistoryRow] {
         let me = StatsDecode.norm(currentUserId)
-        func isMine(_ p: WatchHistoryEmbyPlay) -> Bool { p.userId.isEmpty || StatsDecode.norm(p.userId) == me }
-        var used = Set<Int>()
-        var rows: [WatchHistoryRow] = []
-        for t in trakt {
-            var best: (Int, TimeInterval)?
-            for (i, e) in emby.enumerated() where !used.contains(i) && isMine(e) && e.key == t.key {
-                let d = abs(e.date.timeIntervalSince(t.date))
-                if d <= mergeWindow && (best == nil || d < best!.1) { best = (i, d) }
-            }
-            var r = WatchHistoryRow(id: "t\(t.historyId)", date: t.date, trakt: true, traktHistoryId: t.historyId, label: t.label)
-            if let (i, _) = best { used.insert(i); r.emby = true; r.label = r.label ?? emby[i].label }
-            rows.append(r)
-        }
-        for (i, e) in emby.enumerated() where !used.contains(i) {
-            rows.append(WatchHistoryRow(id: "e\(i)-\(Int(e.date.timeIntervalSince1970))", date: e.date, emby: true,
-                                        userName: isMine(e) ? "" : e.userName, label: e.label,
-                                        lastPlayedOnly: lastPlayedOnly))
-        }
-        return rows.sorted { $0.date > $1.date }
+        return emby.enumerated().map { i, e in
+            let mine = e.userId.isEmpty || StatsDecode.norm(e.userId) == me
+            return WatchHistoryRow(id: "e\(i)-\(Int(e.date.timeIntervalSince1970))", date: e.date,
+                                   userName: mine ? "" : e.userName, label: e.label, lastPlayedOnly: lastPlayedOnly)
+        }.sorted { $0.date > $1.date }
     }
 
     /// Playback Reporting rows that belong to the item: the same id (movies, episodes) or, for a show, its
@@ -301,12 +335,12 @@ final class WatchHistoryStore: ObservableObject {
         let trakt = Trakt.shared
         d.traktConnected = trakt.isConnected
         d.traktPlays = d.traktConnected ? await traktPlays(d.user, itemId: item.id) : []
-        d.count = WatchHistory.count(traktConnected: d.traktConnected, traktPlays: d.traktPlays.count,
+        d.count = WatchHistory.count(source: .emby, traktPlays: d.traktPlays.count,
                                      embyPlayCount: d.user.playCount, embyPlayed: d.user.played)
         data[k] = d
     }
 
-    /// The panel's rows: Playback Reporting for admins, else the last played date.
+    /// The Emby view's rows: Playback Reporting for admins, else the last played date.
     func loadDetails(_ emby: Emby, item: Item, allUsers: Bool) async {
         let k = key(emby, item.id)
         if data[k] == nil { await load(emby, item: item) }
@@ -355,8 +389,7 @@ final class WatchHistoryStore: ObservableObject {
         if d.mode == .lastPlayedOnly, let l = d.user.lastPlayed {
             emb = [WatchHistoryEmbyPlay(date: l, userId: uid)]
         }
-        let rows = WatchHistory.merge(trakt: d.traktPlays, emby: emb, currentUserId: uid,
-                                      lastPlayedOnly: d.mode == .lastPlayedOnly)
+        let rows = WatchHistory.embyRows(emb, currentUserId: uid, lastPlayedOnly: d.mode == .lastPlayedOnly)
         if allUsers { d.allUsersRows = rows } else { d.rows = rows }
         d.detailsLoaded = true
         data[k] = d
@@ -411,4 +444,14 @@ final class WatchHistoryStore: ObservableObject {
         }
         return out
     }
+}
+
+
+/// The detail info line's two pills (👁 Watch activity, ✓ Watched): hovering or opening one closes the other's
+/// popover, so the neighbour's hover-opened panel can't swallow the click meant for this pill.
+@MainActor
+final class DetailInfoPopovers: ObservableObject {
+    static let shared = DetailInfoPopovers()
+    /// "history" while the pointer is on the ✓ Watched pill or its panel is open.
+    @Published var historyActive = false
 }
