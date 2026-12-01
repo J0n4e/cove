@@ -148,8 +148,10 @@ struct WatchHistoryPanel: View {
     }
 
     private func markUnwatched() async {
-        guard await GlassMessage.confirm("Mark as unwatched?",
-                                         "Clears the watched mark and progress on the server. The history stays, and plays on Trakt aren't removed.",
+        let whole = item.`Type` == "Series"
+        guard await GlassMessage.confirm(whole ? "Mark the whole show as unwatched?" : "Mark as unwatched?",
+                                         (whole ? "Clears the watched mark and progress of every episode on the server. " : "Clears the watched mark and progress on the server. ")
+                                            + "The history stays, and plays on Trakt aren't removed.",
                                          confirm: "Mark as unwatched") else { return }
         busy = true
         await store.markUnwatched(emby: emby, item: item, allUsers: allUsers)
