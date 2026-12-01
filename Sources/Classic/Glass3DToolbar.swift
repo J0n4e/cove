@@ -272,6 +272,11 @@ struct ToolbarMoreButton: View {
     @Environment(\.dropdownCenter) private var center
     @State private var frame: CGRect = .zero
     @State private var hover = false
+    /// The list this button opened (the ⋮ turns into ⋯ while it is open)
+    @State private var openID: UUID?
+    @ViewBuilder private var moreGlyph: some View {
+        if let center { DropdownOpenReader(center: center, listID: openID, content: MoreGlyph()) } else { MoreGlyph() }
+    }
     var body: some View {
         let on = items.contains { $0.0 == selected }
         Button {
@@ -281,8 +286,9 @@ struct ToolbarMoreButton: View {
             center.list = .init(anchor: frame, options: items.map(\.1), selected: -1,
                                 pick: { i in if items.indices.contains(i) { pick(items[i].0) } },
                                 checked: checked)
+            openID = center.list?.id
         } label: {
-            Image(systemName: "ellipsis").toolbarIcon()
+            moreGlyph.toolbarIcon()
                 .foregroundStyle(Color.white)
                 .g3Shadow(Glass3DTokens.Toolbar.labelShadow)
                 .padding(.horizontal, Glass3DTokens.Space.m).frame(height: Glass3DTokens.Toolbar.itemHeight)

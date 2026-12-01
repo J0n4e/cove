@@ -161,7 +161,7 @@ struct ClassicLibraryView: View {
                     if model.canGroup && i == 0 { model.groupCol.toggle() } else { model.reload() }
                 })
             }) {
-                Label("More", systemImage: "ellipsis").classicGlassPill(size: 44)
+                MoreGlyph().classicGlassPill(size: 44)
             }.helpLabel("More")
         }
     }

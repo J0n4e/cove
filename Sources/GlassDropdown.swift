@@ -191,6 +191,8 @@ struct GlassListButton<L: View>: View {
     @ViewBuilder let label: () -> L
     @Environment(\.dropdownCenter) private var center
     @State private var frame: CGRect = .zero
+    /// The list this button opened (its `MoreGlyph` label turns while that list is open)
+    @State private var openID: UUID?
 
     var body: some View {
         Button {
@@ -199,7 +201,10 @@ struct GlassListButton<L: View>: View {
             let l = list()
             center.list = .init(anchor: frame, options: l.options, selected: -1, pick: l.pick,
                                 checked: l.checked, headers: l.headers)
-        } label: { label() }
+            openID = center.list?.id
+        } label: {
+            if let center { DropdownOpenReader(center: center, listID: openID, content: label()) } else { label() }
+        }
         .buttonStyle(HoverButton())
         .background(GeometryReader { g in
             Color.clear

@@ -24,7 +24,7 @@ struct ItemAdminButton: View {
                     ItemAdminWindows.run(actions[i - 1], item: item, emby: emby, onChange: onChange)
                 })
             }) {
-                Label("Admin", systemImage: "ellipsis").labelStyle(.iconOnly)
+                MoreGlyph(label: "Admin")
                     .classicGlassPill(size: 44).glass3DRoundOutline()
             }
             .helpLabel("Admin tools")
@@ -50,7 +50,7 @@ struct ItemAdminLibraryButton: View {
                     ItemAdminWindows.missing(actions[i - 1] == .missingPosters ? .poster : .backdrop, lib: lib, emby: emby)
                 })
             }) {
-                Label("Admin", systemImage: "ellipsis").labelStyle(.iconOnly)
+                MoreGlyph(label: "Admin")
                     .classicGlassPill(size: 44).glass3DRoundOutline()
             }
             .helpLabel("Admin tools")
