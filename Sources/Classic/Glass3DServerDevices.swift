@@ -75,7 +75,7 @@ struct ServerDevicesTab: View {
                     if !own { acts.append(("Remove (signs it out)…", { sheet = .remove(d) })) }
                     return (acts.map { $0.0 }, Set<Int>(), Set<Int>(), { i in if i >= 0 && i < acts.count { acts[i].1() } })
                 }) {
-                    Label("More", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 30, height: 30).classicGlassPill()
+                    MoreGlyph().frame(width: 30, height: 30).classicGlassPill()
                 }
             }
         }
@@ -241,7 +241,7 @@ struct ServerPluginsTab: View {
                     GlassListButton(list: {
                         (acts.map { $0.0 }, Set<Int>(), Set<Int>(), { i in if i >= 0 && i < acts.count { acts[i].1() } })
                     }) {
-                        Label("More", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 30, height: 30).classicGlassPill()
+                        MoreGlyph().frame(width: 30, height: 30).classicGlassPill()
                     }
                 }
             }

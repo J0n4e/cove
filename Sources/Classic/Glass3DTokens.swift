@@ -129,6 +129,9 @@ enum Glass3DTokens {
         static let springResponse: Double = 0.32
         static let springDamping: Double = 0.86
         static let spring = Animation.spring(response: springResponse, dampingFraction: springDamping)
+        /// The ⋮ → ⋯ turn of every More button while its menu is open (`MoreGlyph`).
+        static let turnResponse: Double = 0.25
+        static let turn = Animation.spring(response: turnResponse, dampingFraction: springDamping)
         /// The card-deck move (Home banner deck, season / collection deck): one slow eased step.
         static let deckSeconds: Double = 0.7
         static let deck = Animation.easeInOut(duration: deckSeconds)

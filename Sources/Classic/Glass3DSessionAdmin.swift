@@ -36,7 +36,7 @@ struct SessionAdminControls: View {
                                                          ("Sign out device…", { confirmOpen = true })]
                     return (acts.map { $0.0 }, Set<Int>(), Set<Int>(), { i in if i >= 0 && i < acts.count { acts[i].1() } })
                 }) {
-                    Label("Session actions", systemImage: "ellipsis").labelStyle(.iconOnly).cvFont(11, weight: .bold)
+                    MoreGlyph(label: "Session actions").cvFont(11, weight: .bold)
                         .frame(width: 26, height: 26).classicGlassPill()
                 }
                 .popover(isPresented: $messageOpen, arrowEdge: .bottom) { messageForm }
