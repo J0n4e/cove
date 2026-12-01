@@ -68,6 +68,9 @@ struct WatchHistoryUserData: Equatable, Sendable {
 struct WatchHistoryData: Equatable, Sendable {
     /// The server's count (PlayCount, else 1 when played); Trakt's is `traktPlays.count`.
     var count = 0
+    /// false = the server says watched but the number of viewings is unknown (Jellyfin: no qualifying
+    /// Playback Reporting watch, or no plugin): the pill reads "✓ Watched" without a number.
+    var countExact = true
     var traktConnected = false
     var traktPlays: [WatchHistoryTraktPlay] = []
     var user = WatchHistoryUserData()
@@ -81,7 +84,7 @@ struct WatchHistoryData: Equatable, Sendable {
     var detailsLoaded = false
 
     static func == (a: Self, b: Self) -> Bool {
-        a.count == b.count && a.traktConnected == b.traktConnected && a.traktPlays == b.traktPlays && a.user == b.user
+        a.count == b.count && a.countExact == b.countExact && a.traktConnected == b.traktConnected && a.traktPlays == b.traktPlays && a.user == b.user
             && a.episodes?.watched == b.episodes?.watched && a.episodes?.total == b.episodes?.total
             && a.rows == b.rows && a.allUsersRows == b.allUsersRows && a.mode == b.mode && a.isAdmin == b.isAdmin
             && a.detailsLoaded == b.detailsLoaded
@@ -146,7 +149,10 @@ enum WatchHistory {
     }
 
     /// "✓ Watched 3×"; nil when never watched (nothing shows).
-    static func infoText(_ n: Int) -> String? { n > 0 ? "✓ Watched \(n)×" : nil }
+    static func infoText(_ n: Int, exact: Bool = true) -> String? {
+        guard n > 0 else { return nil }
+        return exact ? "✓ Watched \(n)×" : "✓ Watched"
+    }
 
     /// "34 of 52 episodes watched"; nil when no episode is watched or the count is unknown.
     static func seriesText(watched: Int, total: Int) -> String? {
@@ -337,7 +343,83 @@ final class WatchHistoryStore: ObservableObject {
         d.traktPlays = d.traktConnected ? await traktPlays(d.user, itemId: item.id) : []
         d.count = WatchHistory.count(source: .emby, traktPlays: d.traktPlays.count,
                                      embyPlayCount: d.user.playCount, embyPlayed: d.user.played)
+        d.countExact = true
+        if emby.isJellyfin, !item.isSeries {
+            // Jellyfin's PlayCount rises at every playback start: count real watches from Playback Reporting.
+            var watches: Int?
+            if await reportingAvailable(emby), let plays = await reportingPlays(emby, item: item, allUsers: false) {
+                let rt = WatchGrouping.seconds(ticks: item.RunTimeTicks)
+                let w = WatchGrouping.watches(plays) { _ in rt }
+                DebugLog.write("history: \(plays.count) plays -> \(w.count) watches")
+                watches = w.count
+            }
+            let c = WatchGrouping.jellyfinCount(watches: watches, played: d.user.played, playCount: d.user.playCount)
+            d.count = c.count; d.countExact = c.exact
+        }
         data[k] = d
+    }
+
+    /// Admin with Playback Reporting (cached per server and user).
+    private func reportingAvailable(_ emby: Emby) async -> Bool {
+        guard ProfileModel.shared.admin == true else { return false }
+        let uid = emby.userId, ck = StatsAvailabilityCache.key(server: emby.server, userId: uid)
+        if let a = StatsAvailabilityCache.results[ck] { return a == .available }
+        let a = await StatsServices.detect(userId: uid, fetch: emby.statsFetcher())
+        StatsAvailabilityCache.results[ck] = a
+        return a == .available
+    }
+
+    /// Jellyfin on a show: "s1e2" → runtime seconds of every episode (nil runtimes are left out).
+    private func episodeRuntimes(_ emby: Emby, seriesId: String) async -> [String: TimeInterval] {
+        let q = ["ParentId": seriesId, "Recursive": "true", "IncludeItemTypes": "Episode", "IsMissing": "false",
+                 "Fields": "RunTimeTicks", "EnableImages": "false", "EnableUserData": "false"]
+        guard let r = await emby.statsFetcher()("/Users/\(emby.userId)/Items", q), (200..<300).contains(r.status) else { return [:] }
+        return WatchGrouping.episodeRuntimes(r.data)
+    }
+
+    /// The item's Playback Reporting plays (you, or everyone with names); nil when reading them failed.
+    private func reportingPlays(_ emby: Emby, item: Item, allUsers: Bool) async -> [WatchHistoryEmbyPlay]? {
+        let fetch = emby.statsFetcher(), uid = emby.userId
+        let series = item.isSeries ? item.Name : nil
+        let service = StatsServices.make(isJellyfin: emby.isJellyfin, fetch: fetch)
+        var emb: [WatchHistoryEmbyPlay] = []
+        // Playback Reporting in one request (every play, no day caps); the per-day requests otherwise
+        let src = PlaybackReportingPlays.source(emby)
+        let one = await PlaybackReportingPlays.shared.allPlays(src, userId: allUsers ? nil : uid)
+        do {
+            if let one, allUsers {
+                let users = try await service.serverUsers()
+                let byId = Dictionary(users.map { (StatsDecode.norm($0.id), $0) }, uniquingKeysWith: { a, _ in a })
+                let ps = one.compactMap { p -> StatsPlay? in
+                    guard let u = byId[StatsDecode.norm(p.userId)] else { return nil }
+                    var p = p; p.userId = u.id; p.userName = u.name; return p
+                }
+                emb = WatchHistory.plays(ps, itemId: item.id, seriesName: series)
+            } else if let one {
+                let ps = one.map { p in var p = p; p.userId = uid; p.userName = ""; return p }
+                emb = WatchHistory.plays(ps, itemId: item.id, seriesName: series)
+            } else if allUsers {
+                let users = try await service.serverUsers()
+                let act = try await service.activityAll(days: WatchHistory.reportingDays)
+                var budget = WatchHistory.maxDayRequests * 2
+                for u in users where budget > 0 {
+                    let days = WatchHistory.daysWithPlays(act[StatsDecode.norm(u.id)] ?? [:], cap: budget)
+                    budget -= days.count
+                    var ps = await service.plays(userId: u.id, days: days)
+                    for i in ps.indices { ps[i].userId = u.id; ps[i].userName = u.name }
+                    emb += WatchHistory.plays(ps, itemId: item.id, seriesName: series)
+                }
+            } else {
+                let act = try await service.activity(userId: uid, days: WatchHistory.reportingDays, dataType: "count")
+                var ps = await service.plays(userId: uid, days: WatchHistory.daysWithPlays(act))
+                for i in ps.indices { ps[i].userId = uid }
+                emb = WatchHistory.plays(ps, itemId: item.id, seriesName: series)
+            }
+        } catch {
+            DebugLog.write("history: playback reporting failed: \(error)")
+            return nil
+        }
+        return emb
     }
 
     /// The Emby view's rows: Playback Reporting for admins, else the last played date.
@@ -345,58 +427,25 @@ final class WatchHistoryStore: ObservableObject {
         let k = key(emby, item.id)
         if data[k] == nil { await load(emby, item: item) }
         guard var d = data[k] else { return }
-        let fetch = emby.statsFetcher(), uid = emby.userId
+        let uid = emby.userId
         let admin = ProfileModel.shared.admin == true
-        var available = false
-        if admin {
-            let ck = StatsAvailabilityCache.key(server: emby.server, userId: uid)
-            if let a = StatsAvailabilityCache.results[ck] { available = a == .available }
-            else {
-                let a = await StatsServices.detect(userId: uid, fetch: fetch)
-                StatsAvailabilityCache.results[ck] = a
-                available = a == .available
-            }
-        }
+        let available = await reportingAvailable(emby)
         d.isAdmin = admin
         d.mode = WatchHistory.mode(isAdmin: admin, pluginAvailable: available)
-        let series = item.isSeries ? item.Name : nil
         var emb: [WatchHistoryEmbyPlay] = []
         if d.mode == .playbackReporting {
-            let service = StatsServices.make(isJellyfin: emby.isJellyfin, fetch: fetch)
-            // Playback Reporting in one request (every play, no day caps); the per-day requests otherwise
-            let src = PlaybackReportingPlays.source(emby)
-            let one = await PlaybackReportingPlays.shared.allPlays(src, userId: allUsers ? nil : uid)
-            do {
-                if let one, allUsers {
-                    let users = try await service.serverUsers()
-                    let byId = Dictionary(users.map { (StatsDecode.norm($0.id), $0) }, uniquingKeysWith: { a, _ in a })
-                    let ps = one.compactMap { p -> StatsPlay? in
-                        guard let u = byId[StatsDecode.norm(p.userId)] else { return nil }
-                        var p = p; p.userId = u.id; p.userName = u.name; return p
-                    }
-                    emb = WatchHistory.plays(ps, itemId: item.id, seriesName: series)
-                } else if let one {
-                    let ps = one.map { p in var p = p; p.userId = uid; p.userName = ""; return p }
-                    emb = WatchHistory.plays(ps, itemId: item.id, seriesName: series)
-                } else if allUsers {
-                    let users = try await service.serverUsers()
-                    let act = try await service.activityAll(days: WatchHistory.reportingDays)
-                    var budget = WatchHistory.maxDayRequests * 2
-                    for u in users where budget > 0 {
-                        let days = WatchHistory.daysWithPlays(act[StatsDecode.norm(u.id)] ?? [:], cap: budget)
-                        budget -= days.count
-                        var ps = await service.plays(userId: u.id, days: days)
-                        for i in ps.indices { ps[i].userId = u.id; ps[i].userName = u.name }
-                        emb += WatchHistory.plays(ps, itemId: item.id, seriesName: series)
-                    }
+            if let plays = await reportingPlays(emby, item: item, allUsers: allUsers) {
+                if emby.isJellyfin {
+                    // Real watches (grouped sittings), not one row per playback start.
+                    let rt = WatchGrouping.seconds(ticks: item.RunTimeTicks)
+                    var eps: [String: TimeInterval] = [:]
+                    if item.isSeries { eps = await episodeRuntimes(emby, seriesId: item.id) }
+                    emb = WatchGrouping.watches(plays) { key in item.isSeries ? eps[key] : rt }
+                    DebugLog.write("history: \(plays.count) plays -> \(emb.count) watches")
                 } else {
-                    let act = try await service.activity(userId: uid, days: WatchHistory.reportingDays, dataType: "count")
-                    var ps = await service.plays(userId: uid, days: WatchHistory.daysWithPlays(act))
-                    for i in ps.indices { ps[i].userId = uid }
-                    emb = WatchHistory.plays(ps, itemId: item.id, seriesName: series)
+                    emb = plays
                 }
-            } catch {
-                DebugLog.write("history: playback reporting failed: \(error)")
+            } else {
                 d.mode = .lastPlayedOnly
             }
         }
