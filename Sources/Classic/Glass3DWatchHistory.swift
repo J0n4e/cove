@@ -25,7 +25,7 @@ enum WatchHistoryShown {
         let c = counts(d, series: series)
         let n = source == .trakt ? c.trakt : c.emby
         if series { return d.episodes.flatMap { WatchHistory.seriesText(watched: n, total: $0.total) } }
-        return WatchHistory.infoText(n)
+        return WatchHistory.infoText(n, exact: source == .trakt || d.countExact)
     }
 }
 

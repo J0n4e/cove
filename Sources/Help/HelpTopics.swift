@@ -605,6 +605,7 @@ enum HelpTopics {
                         .bullets(["Click the label once to open the panel below it with every viewing, date and time, newest first. Click again to close it.",
                                   "With Trakt connected, a Trakt | Emby switch (Jellyfin on Jellyfin servers) at the top shows one source at a time. It starts on Trakt and remembers your last choice.",
                                   "The label's count follows the chosen source: your Trakt plays, or the server's play count. Without Trakt only the server is shown.",
+                                  "On Jellyfin the count and the list show real viewings: plays of one title that follow each other within 6 hours count as one viewing once they add up to at least 70% of its length (20 minutes when the length is unknown), dated when you stopped watching. Short starts that were abandoned don't count. When the number of viewings isn't known (marked watched by hand, or no Playback Reporting), the label just reads \u{201C}✓ Watched\u{201D}.",
                                   "Admins with the Playback Reporting plugin see every play; otherwise the server only knows the last viewing.",
                                   "Admins can switch on All users to see everyone's plays with their names."]),
                         .place("A title's page → ✓ Watched label"),
