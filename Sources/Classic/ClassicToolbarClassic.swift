@@ -24,6 +24,7 @@ struct ClassicTopNavButtonsClassic: View {
     @EnvironmentObject var emby: Emby
     @AppStorage(NavOrder.key) private var navOrder = ""
     @ObservedObject private var nav = ClassicNavState.shared
+    @ObservedObject private var savedViews = SavedViewStore.shared
     @Namespace private var hoverNS   // Settings → Hover effect → Sliding light glides in it
     @StateObject private var slide = TopBarSlideState()
     @AppStorage("topBarLabels") private var labelSetting = "both"   // Settings → General: "both", "names" or "icons"
@@ -68,8 +69,11 @@ struct ClassicTopNavButtonsClassic: View {
             item("Home", "home", "house.fill")
             let rows = NavOrder.rows(navOrder, libIds: emby.libs.map(\.id))
             ForEach(NavOrder.top(rows), id: \.self) { section($0) }
+            let viewsAfter = SavedViewOrder.byLibrary(savedViews.views, libs: emby.libs, server: emby.server)
             ForEach(emby.libs) { lib in
                 if lib.visible { item(lib.title, lib.id, icon(lib)) }
+                // Saved views right after their library (right-click: Edit…, Rename…, Move Left/Right, Delete…)
+                ForEach(viewsAfter[lib.id] ?? []) { v in item(v.name, SavedViewNav.id(v), v.icon).savedViewMenu(v) }
                 ForEach(NavOrder.after(lib.id, rows), id: \.self) { section($0) }
             }
         }

@@ -169,6 +169,7 @@ enum HelpTopics {
                     HelpSection(heading: "Filter and sort", blocks: [
                         .bullets(["Tabs on a library page: the library itself, Collections, Genres and Favorites.",
                                   "Filter: show All, Unwatched or Watched, or one genre.",
+                                  "Filter → Added: only what was added in the last 7, 14, 30 or 90 days, or Custom… (1–365 days). The chip \u{201C}Added: last 30 days\u{201D} clears it. TV shows count from the day the show was added.",
                                   "Sort: by Name, Recently Added, Release Date or Rating.",
                                   "Switch between grid and list with the view buttons."]),
                         .text("The default view and sort of each library are in Settings."),
@@ -178,6 +179,25 @@ enum HelpTopics {
                         .bullets(["Dim watched posters makes things you have seen a bit darker.",
                                   "You can show the title and the year under each poster."]),
                         .place("Settings → General → Posters"),
+                    ]),
+                  ]),
+        HelpTopic(id: "saved-views", group: .watching, title: "Saved views", symbol: "bookmark",
+                  intro: "Save a library's filters, sort and layout as a view. It gets its own tab in the top bar, right after its library.",
+                  sections: [
+                    HelpSection(heading: "Save a view", blocks: [
+                        .bullets(["Set up the library page: Filter (status, Added, genre), Sort, Collections or Favorites tab, Group by Collection, grid or list.",
+                                  "Click More (\u{22EE}) → Save as view…, pick a name and an icon.",
+                                  "Only on this server: the view shows only while you're connected to this server."]),
+                        .place("A library page → More (\u{22EE}) → Save as view…"),
+                    ]),
+                    HelpSection(heading: "Use and change a view", blocks: [
+                        .bullets(["Click its tab to open the library with the view's filters.",
+                                  "Change filters or sort on the page: Update view keeps them in the view, Revert goes back.",
+                                  "Right-click the tab: Edit…, Rename…, Move Left, Move Right or Delete….",
+                                  "Views stay next to their library; Move Left / Move Right change the order of views of the same library. When the bar is narrow, views go into More (\u{22EF}) like other sections."]),
+                    ]),
+                    HelpSection(heading: "Several servers", blocks: [
+                        .text("A view opens the library with the same type and name on the server you're connected to. If there's no such name but only one library of that type, it uses that one; otherwise the view is hidden on that server. Views are stored on this Mac only."),
                     ]),
                   ]),
         HelpTopic(id: "title-page", group: .watching, title: "A title's page", symbol: "film",
@@ -510,7 +530,8 @@ enum HelpTopics {
                         .bullets(["Never watched by anyone, Watched by nobody in 1 year, Low rated, Not watched and added more than 6 months ago.",
                                   "Requested via Nexview, and Requested but the requester never watched it (needs Nexview).",
                                   "Rating: Rated by you, Has a server rating, No server rating.",
-                                  "Movies, series or both, and a search field for titles."]),
+                                  "Movies, series or both, and a search field for titles.",
+                                  "Added: only titles added in the last 7, 14, 30 or 90 days, or Custom… (1–365 days)."]),
                         .text("\u{201C}Your rating\u{201D} is your own ★ from Trakt. \u{201C}Server rating\u{201D} is the server's community rating."),
                     ]),
                     HelpSection(heading: "Deleting", blocks: [
