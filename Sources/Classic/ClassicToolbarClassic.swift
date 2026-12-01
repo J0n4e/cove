@@ -67,14 +67,13 @@ struct ClassicTopNavButtonsClassic: View {
     var body: some View {
         HStack(spacing: Glass3DTokens.Space.s) {
             item("Home", "home", "house.fill")
-            let rows = NavOrder.rows(navOrder, libIds: emby.libs.map(\.id))
-            ForEach(NavOrder.top(rows), id: \.self) { section($0) }
-            let viewsAfter = SavedViewOrder.byLibrary(savedViews.views, libs: emby.libs, server: emby.server)
-            ForEach(emby.libs) { lib in
-                if lib.visible { item(lib.title, lib.id, icon(lib)) }
-                // Saved views right after their library (right-click: Edit…, Rename…, Move Left/Right, Delete…)
-                ForEach(viewsAfter[lib.id] ?? []) { v in item(v.name, SavedViewNav.id(v), v.icon).savedViewMenu(v) }
-                ForEach(NavOrder.after(lib.id, rows), id: \.self) { section($0) }
+            // Settings → Libraries' order: libraries, saved views (right-click: Edit…, Rename…, Delete…), sections
+            ForEach(SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server)) { e in
+                switch e {
+                case .section(let id): section(id)
+                case .library(let lib): if lib.visible { item(lib.title, lib.id, icon(lib)) }
+                case .view(let v, _): item(v.name, SavedViewNav.id(v), v.icon).savedViewMenu(v)
+                }
             }
         }
         .environment(\.topBarSlide, TopBarSlide(ns: hoverNS, state: slide))

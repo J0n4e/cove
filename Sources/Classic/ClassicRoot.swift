@@ -95,6 +95,15 @@ struct ClassicHomeView: View {
         }
     }
 
+    /// A section, library or saved view (right-click: Edit…, Rename…, Delete…) in the sidebar.
+    @ViewBuilder func sideEntry(_ e: NavEntry) -> some View {
+        switch e {
+        case .section(let id): sideSection(id)
+        case .library(let lib): if lib.visible { sideRow(lib.title, icon(lib), lib.id) }
+        case .view(let v, _): sideRow(v.name, v.icon, SavedViewNav.id(v)).savedViewMenu(v)
+        }
+    }
+
     /// One sidebar line: the chosen one on an accent glass band, the one under the pointer lit softly (as the glass
     /// lists). Clicking the chosen one again goes back to that page's start.
     /// Activity: the streams circle and the unread dot sit on its icon (as in the top bar).
@@ -127,17 +136,13 @@ struct ClassicHomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     sideRow("Home", "house.fill", "home")
-                    let rows = NavOrder.rows(navOrder, libIds: emby.libs.map(\.id))
-                    ForEach(NavOrder.top(rows), id: \.self) { sideSection($0) }
+                    // One order for libraries, saved views, Favorites and Activity: Settings → Libraries
+                    let entries = SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server)
+                    let top = SavedViewOrder.topCount(entries)
+                    ForEach(entries.prefix(top)) { e in sideEntry(e) }
                     Text("MY MEDIA").cvFont(10, weight: .semibold).kerning(0.6).foregroundColor(.secondary)
                         .padding(.horizontal, Glass3DTokens.Space.m).padding(.top, Glass3DTokens.Space.m).padding(.bottom, 2)
-                    let viewsAfter = SavedViewOrder.byLibrary(savedViews.views, libs: emby.libs, server: emby.server)
-                    ForEach(emby.libs) { lib in
-                        if lib.visible { sideRow(lib.title, icon(lib), lib.id) }
-                        // Saved views right after their library (right-click: Edit…, Rename…, Move, Delete)
-                        ForEach(viewsAfter[lib.id] ?? []) { v in sideRow(v.name, v.icon, SavedViewNav.id(v)).savedViewMenu(v) }
-                        ForEach(NavOrder.after(lib.id, rows), id: \.self) { sideSection($0) }
-                    }
+                    ForEach(entries.dropFirst(top)) { e in sideEntry(e) }
                 }.padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, Glass3DTokens.Space.s)
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 215, max: 280)
@@ -432,18 +437,17 @@ struct ClassicTopNavButtons: View {
     /// Every section in bar order: Home, Favorites / Activity where Settings → Libraries placed them, libraries.
     var entries: [Entry] {
         var out = [Entry(id: "home", title: "Home", icon: "house.fill")]
-        let rows = NavOrder.rows(navOrder, libIds: emby.libs.map(\.id))
-        func section(_ id: String) {
-            if id == NavOrder.favorites { out.append(Entry(id: "favorites", title: "Favorites", icon: "heart.fill")) }
-            else if id == NavOrder.nowPlaying { out.append(Entry(id: "nowplaying", title: ActivitySection.title, icon: ActivitySection.icon)) }
-        }
-        NavOrder.top(rows).forEach(section)
-        // Saved views sit right after their library and are sections like the others (More takes them too)
-        let viewsAfter = SavedViewOrder.byLibrary(savedViews.views, libs: emby.libs, server: emby.server)
-        for lib in emby.libs {
-            if lib.visible { out.append(Entry(id: lib.id, title: lib.title, icon: LibraryIcon.symbol(kind: lib.kind, name: lib.name))) }
-            for v in viewsAfter[lib.id] ?? [] { out.append(Entry(id: SavedViewNav.id(v), title: v.name, icon: v.icon, view: v)) }
-            NavOrder.after(lib.id, rows).forEach(section)
+        // Settings → Libraries' order; saved views are sections like the others (More takes them too)
+        for e in SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server) {
+            switch e {
+            case .section(let id):
+                if id == NavOrder.favorites { out.append(Entry(id: "favorites", title: "Favorites", icon: "heart.fill")) }
+                else if id == NavOrder.nowPlaying { out.append(Entry(id: "nowplaying", title: ActivitySection.title, icon: ActivitySection.icon)) }
+            case .library(let lib):
+                if lib.visible { out.append(Entry(id: lib.id, title: lib.title, icon: LibraryIcon.symbol(kind: lib.kind, name: lib.name))) }
+            case .view(let v, _):
+                out.append(Entry(id: SavedViewNav.id(v), title: v.name, icon: v.icon, view: v))
+            }
         }
         return out
     }
@@ -464,7 +468,7 @@ struct ClassicTopNavButtons: View {
             .buttonStyle(.plainHand)
             .tip(labels == "icons" ? e.title : "")   // names show on hover when only icons are shown
             .focusEffectDisabled()   // no blue keyboard-focus ring around a section
-            .savedViewMenu(e.view)   // a saved view's tab: Edit…, Rename…, Move Left/Right, Delete…
+            .savedViewMenu(e.view)   // a saved view's tab: Edit…, Rename…, Delete…
     }
 
     var body: some View {

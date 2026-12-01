@@ -2,8 +2,10 @@ import Foundation
 import Combine
 
 // Saved views: a library's filters + sort + layout saved under a name, shown as its own tab in the top bar (and the
-// sidebar) right after its library. Stored on this Mac only (JSON in Application Support), no sync. Pure decisions
-// (matching a view to a server's library, bar order, the selection id) are tested in Tests/SavedViewsTests.swift.
+// sidebar). They are rows of Settings → Libraries like the libraries: dragged into place there (the same `navOrder`
+// list), with a Sidebar box (tab shown) and a Home box (a Home row). A new view sits right after its library.
+// Stored on this Mac only (JSON in Application Support), no sync. Pure decisions (matching a view to a server's
+// library, the merged order, the selection id, the Home query) are tested in Tests/SavedViewsTests.swift.
 
 /// Everything the library page's controls set.
 struct LibraryFilters: Codable, Equatable {
@@ -47,8 +49,29 @@ struct SavedView: Codable, Identifiable, Equatable {
     var filters: LibraryFilters
     /// Set when "Only on this server" was ticked: the server's address as Cove stores it.
     var onlyServer: String?
-    /// Order among the views shown after the same library.
+    /// Order among new views placed after the same library (until they are dragged in Settings → Libraries).
     var order: Int = 0
+    /// Settings → Libraries → Sidebar: the view's tab shows in the top bar / sidebar.
+    var sidebar: Bool = true
+    /// Settings → Libraries → Home: a Home row with the view's items.
+    var onHome: Bool = false
+}
+
+extension SavedView {
+    // Tolerant decoding: files written before a field existed keep their views (the field takes its default).
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        icon = (try? c.decode(String.self, forKey: .icon)) ?? SavedViewIcons.fallback
+        libraryType = try? c.decodeIfPresent(String.self, forKey: .libraryType)
+        libraryName = try c.decode(String.self, forKey: .libraryName)
+        filters = (try? c.decode(LibraryFilters.self, forKey: .filters)) ?? LibraryFilters()
+        onlyServer = try? c.decodeIfPresent(String.self, forKey: .onlyServer)
+        order = (try? c.decode(Int.self, forKey: .order)) ?? 0
+        sidebar = (try? c.decode(Bool.self, forKey: .sidebar)) ?? true
+        onHome = (try? c.decode(Bool.self, forKey: .onHome)) ?? false
+    }
 }
 
 /// The icons offered when saving a view.
@@ -86,6 +109,36 @@ enum SavedViewNav {
     static func viewId(_ sel: String) -> String? { sel.hasPrefix(prefix) ? String(sel.dropFirst(prefix.count)) : nil }
 }
 
+/// One line of the merged order (Settings → Libraries, top bar, sidebar, Home).
+enum NavEntry: Identifiable {
+    case section(String)
+    case library(LibPref)
+    /// A view and the library it opens on this server.
+    case view(SavedView, LibPref)
+
+    var id: String {
+        switch self {
+        case .section(let s): return s
+        case .library(let l): return l.id
+        case .view(let v, _): return SavedViewNav.id(v)
+        }
+    }
+}
+
+/// What a view's Home row asks the server for: the same filters and sort as the view's page (LibraryModel).
+struct SavedViewQuery: Equatable {
+    var sort: String, desc: Bool, watch: String, genre: String, favorites: Bool, types: String
+    var groupCollections: Bool, addedDays: Int
+
+    init(_ f: LibraryFilters, lib: LibPref) {
+        sort = f.sort; desc = f.desc; watch = f.watch; genre = f.genre
+        favorites = f.tab == 3
+        types = (f.tab == 1 || lib.kind == "boxsets") ? "BoxSet" : "Movie,Series,Video,MusicVideo"
+        groupCollections = lib.kind == "movies" && f.tab == 0 && f.groupCollections
+        addedDays = AddedWithin.clamp(f.addedDays)
+    }
+}
+
 enum SavedViewOrder {
     /// The views shown on this server after each library id, in their order (a view follows the library it matches).
     static func byLibrary(_ views: [SavedView], libs: [LibPref], server: String) -> [String: [SavedView]] {
@@ -96,29 +149,52 @@ enum SavedViewOrder {
         return out
     }
 
-    /// The bar's ids with the views placed right after their library: `ids` is the bar without views.
-    static func insert(into ids: [String], views: [SavedView], libs: [LibPref], server: String) -> [String] {
-        let after = byLibrary(views, libs: libs, server: server)
-        return ids.flatMap { [$0] + (after[$0] ?? []).map(SavedViewNav.id) }
-    }
-
     /// The order for a new view: after every view already next to that library.
     static func nextOrder(_ views: [SavedView]) -> Int { (views.map(\.order).max() ?? -1) + 1 }
 
-    /// Move left (-1) / right (+1) among the views next to the same library on this server. nil = nothing to move.
-    static func moved(_ views: [SavedView], id: String, by step: Int, libs: [LibPref], server: String) -> [SavedView]? {
-        guard let v = views.first(where: { $0.id == id }),
-              let lib = SavedViewMatch.library(for: v, libs: libs, server: server) else { return nil }
-        let group = byLibrary(views, libs: libs, server: server)[lib.id] ?? []
-        guard let i = group.firstIndex(where: { $0.id == id }), group.indices.contains(i + step) else { return nil }
-        var g = group
-        g.swapAt(i, i + step)
-        // Renumber the whole list so orders stay unique, keeping the group's new order
-        var all = views.sorted { ($0.order, $0.name) < ($1.order, $1.name) }
-        let slots = all.indices.filter { idx in g.contains { $0.id == all[idx].id } }
-        for (slot, item) in zip(slots, g) { all[slot] = item }
-        for i in all.indices { all[i].order = i }
-        return all
+    /// Settings → Libraries' rows: libraries and sections (NavOrder.rows) plus every saved view as `view:<id>`.
+    /// A view dragged before keeps its saved place (after the nearest earlier line still in the table); a view never
+    /// placed goes right after its library (behind views already there); a view with no library here goes last.
+    static func rows(_ saved: String, libIds: [String], views: [SavedView], libs: [LibPref], server: String) -> [String] {
+        var r = NavOrder.rows(saved, libIds: libIds)
+        let list = saved.split(separator: ",").map(String.init)
+        let known = Set(views.map { SavedViewNav.id($0) })
+        for (i, id) in list.enumerated() where known.contains(id) && !r.contains(id) {
+            if let a = list[..<i].reversed().first(where: { r.contains($0) }), let at = r.firstIndex(of: a) {
+                r.insert(id, at: at + 1)
+            } else {
+                r.insert(id, at: 0)
+            }
+        }
+        for v in views.sorted(by: { ($0.order, $0.name) < ($1.order, $1.name) }) where !r.contains(SavedViewNav.id(v)) {
+            if let lib = SavedViewMatch.library(for: v, libs: libs, server: server), var at = r.firstIndex(of: lib.id) {
+                while at + 1 < r.count, SavedViewNav.viewId(r[at + 1]) != nil { at += 1 }
+                r.insert(SavedViewNav.id(v), at: at + 1)
+            } else {
+                r.append(SavedViewNav.id(v))
+            }
+        }
+        return r
+    }
+
+    /// The merged order as entries. Views without a library on this server are left out (Settings greys them);
+    /// `home` false keeps views whose Sidebar box is on (top bar / sidebar), true those whose Home box is on.
+    /// Libraries are all listed; callers apply their own Sidebar / Home boxes.
+    static func entries(_ saved: String, libs: [LibPref], views: [SavedView], server: String, home: Bool = false) -> [NavEntry] {
+        let byLib = Dictionary(libs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byView = Dictionary(views.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return rows(saved, libIds: libs.map(\.id), views: views, libs: libs, server: server).compactMap { id in
+            if NavOrder.sections.contains(id) { return home ? nil : .section(id) }
+            if let l = byLib[id] { return .library(l) }
+            guard let vid = SavedViewNav.viewId(id), let v = byView[vid], home ? v.onHome : v.sidebar,
+                  let lib = SavedViewMatch.library(for: v, libs: libs, server: server) else { return nil }
+            return .view(v, lib)
+        }
+    }
+
+    /// Leading sections (above "MY MEDIA" in the sidebar).
+    static func topCount(_ e: [NavEntry]) -> Int {
+        e.prefix { if case .section = $0 { return true } else { return false } }.count
     }
 }
 
@@ -171,10 +247,21 @@ final class SavedViewStore: ObservableObject {
         views[i] = v; persist()
     }
 
-    func delete(_ id: String) { views.removeAll { $0.id == id }; persist() }
+    /// Removes the view and its place in Settings → Libraries' order.
+    func delete(_ id: String, defaults: UserDefaults = .standard) {
+        views.removeAll { $0.id == id }; persist()
+        if let saved = defaults.string(forKey: NavOrder.key) {
+            let kept = saved.split(separator: ",").map(String.init).filter { $0 != SavedViewNav.prefix + id }
+            defaults.set(kept.joined(separator: ","), forKey: NavOrder.key)
+        }
+    }
 
-    func move(_ id: String, by step: Int, libs: [LibPref], server: String) {
-        if let m = SavedViewOrder.moved(views, id: id, by: step, libs: libs, server: server) { views = m; persist() }
+    /// Settings → Libraries' Sidebar / Home boxes.
+    func set(_ id: String, sidebar: Bool? = nil, onHome: Bool? = nil) {
+        guard let i = views.firstIndex(where: { $0.id == id }) else { return }
+        if let sidebar { views[i].sidebar = sidebar }
+        if let onHome { views[i].onHome = onHome }
+        persist()
     }
 
     /// The view and the library it opens on this server, for a navigation id.

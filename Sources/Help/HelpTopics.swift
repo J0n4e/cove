@@ -182,7 +182,7 @@ enum HelpTopics {
                     ]),
                   ]),
         HelpTopic(id: "saved-views", group: .watching, title: "Saved views", symbol: "bookmark",
-                  intro: "Save a library's filters, sort and layout as a view. It gets its own tab in the top bar, right after its library.",
+                  intro: "Save a library's filters, sort and layout as a view. It gets its own tab in the top bar, right after its library; move it in Settings → Libraries like a library.",
                   sections: [
                     HelpSection(heading: "Save a view", blocks: [
                         .bullets(["Set up the library page: Filter (status, Added, genre), Sort, Collections or Favorites tab, Group by Collection, grid or list.",
@@ -193,8 +193,15 @@ enum HelpTopics {
                     HelpSection(heading: "Use and change a view", blocks: [
                         .bullets(["Click its tab to open the library with the view's filters.",
                                   "Change filters or sort on the page: Update view keeps them in the view, Revert goes back.",
-                                  "Right-click the tab: Edit…, Rename…, Move Left, Move Right or Delete….",
-                                  "Views stay next to their library; Move Left / Move Right change the order of views of the same library. When the bar is narrow, views go into More (\u{22EF}) like other sections."]),
+                                  "Right-click the tab: Edit…, Rename… or Delete….",
+                                  "When the bar is narrow, views go into More (\u{22EF}) like other sections."]),
+                    ]),
+                    HelpSection(heading: "Order, top bar and Home", blocks: [
+                        .bullets(["Views are rows in Settings → Libraries, marked View, next to your libraries. Drag the ≡ handle to put a view anywhere in the top bar and sidebar.",
+                                  "Sidebar: the view's tab shows in the top bar and sidebar (on for a new view).",
+                                  "Home: a Home row named after the view with its items, in the view's filters and sort (off for a new view). › on the row opens the view.",
+                                  "Click a view's row for its options: Edit… and Delete…. A view with no matching library on this server is greyed there and hidden from the bar and Home."]),
+                        .place("Settings → Libraries"),
                     ]),
                     HelpSection(heading: "Several servers", blocks: [
                         .text("A view opens the library with the same type and name on the server you're connected to. If there's no such name but only one library of that type, it uses that one; otherwise the view is hidden on that server. Views are stored on this Mac only."),

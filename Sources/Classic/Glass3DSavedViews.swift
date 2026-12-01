@@ -217,17 +217,13 @@ struct AddedDaysCustomView: View {
     }
 }
 
-/// Right-click on a view's tab (top bar and sidebar). Dragging tabs isn't possible in the bar, so views move with
-/// Move Left / Move Right among the views next to the same library.
+/// Right-click on a view's tab (top bar and sidebar). Views are moved in Settings → Libraries, like libraries.
 struct SavedViewContextMenu: View {
     let view: SavedView
     @EnvironmentObject var emby: Emby
     var body: some View {
         Button("Edit…") { SavedViewWindows.edit(view, server: emby.server) }
         Button("Rename…") { SavedViewWindows.rename(view) }
-        Divider()
-        Button("Move Left") { SavedViewStore.shared.move(view.id, by: -1, libs: emby.libs, server: emby.server) }
-        Button("Move Right") { SavedViewStore.shared.move(view.id, by: 1, libs: emby.libs, server: emby.server) }
         Divider()
         Button("Delete…", role: .destructive) { SavedViewWindows.delete(view) }
     }
