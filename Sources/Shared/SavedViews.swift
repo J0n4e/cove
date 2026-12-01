@@ -177,7 +177,44 @@ enum SavedViewOrder {
         return r
     }
 
-    /// The merged order as entries. Views without a library on this server are left out (Settings greys them);
+    /// Settings → Libraries shows only the views that open a library on this server (respecting Only on this
+    /// server); the rest stay stored and come back on their server.
+    static func visibleRows(_ rows: [String], views: [SavedView], libs: [LibPref], server: String) -> [String] {
+        let byView = Dictionary(views.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return rows.filter { id in
+            guard let vid = SavedViewNav.viewId(id) else { return true }
+            guard let v = byView[vid] else { return false }
+            return SavedViewMatch.library(for: v, libs: libs, server: server) != nil
+        }
+    }
+
+    /// Puts a reordered visible list back into the full order: each hidden entry stays right after the line it
+    /// followed before (or at the front), so hidden views keep their places relative to each other and their anchors.
+    static func merge(_ visible: [String], into full: [String]) -> [String] {
+        let shown = Set(visible)
+        var lead: [String] = [], after: [String: [String]] = [:]
+        var anchor: String?
+        for id in full {
+            if shown.contains(id) { anchor = id; continue }
+            if let a = anchor { after[a, default: []].append(id) } else { lead.append(id) }
+        }
+        var out = lead
+        for id in visible { out.append(id); out += after[id] ?? [] }
+        return out
+    }
+
+    /// The line under Settings → Libraries for views not listed there; nil when every view is listed.
+    static func hiddenNote(_ views: [SavedView], libs: [LibPref], server: String) -> String? {
+        let hidden = views.filter { SavedViewMatch.library(for: $0, libs: libs, server: server) == nil }
+        guard !hidden.isEmpty else { return nil }
+        let other = hidden.filter { v in v.onlyServer.map { !SavedViewMatch.sameServer($0, server) } ?? false }.count
+        let n = hidden.count
+        if other == n { return n == 1 ? "1 saved view for another server" : "\(n) saved views for other servers" }
+        if other == 0 { return n == 1 ? "1 saved view without a matching library here" : "\(n) saved views without a matching library here" }
+        return "\(n) saved views not shown here (other servers or no matching library)"
+    }
+
+    /// The merged order as entries. Views without a library on this server are left out (Settings hides them too);
     /// `home` false keeps views whose Sidebar box is on (top bar / sidebar), true those whose Home box is on.
     /// Libraries are all listed; callers apply their own Sidebar / Home boxes.
     static func entries(_ saved: String, libs: [LibPref], views: [SavedView], server: String, home: Bool = false) -> [NavEntry] {

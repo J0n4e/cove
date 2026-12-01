@@ -113,7 +113,8 @@ final class SavedViewsTests: XCTestCase {
         var v = view("Elsewhere", only: "https://other", id: "o")
         v.onHome = true
         let r = SavedViewOrder.rows("", libIds: ["m1"], views: [v], libs: [movies], server: "s")
-        XCTAssertTrue(r.contains("view:o"))                                   // greyed row in Settings
+        XCTAssertTrue(r.contains("view:o"))                                   // kept in the stored order
+        XCTAssertFalse(SavedViewOrder.visibleRows(r, views: [v], libs: [movies], server: "s").contains("view:o"))
         XCTAssertNil(SavedViewMatch.library(for: v, libs: [movies], server: "s"))
         XCTAssertFalse(SavedViewOrder.entries("", libs: [movies], views: [v], server: "s").contains { $0.id == "view:o" })
         XCTAssertFalse(SavedViewOrder.entries("", libs: [movies], views: [v], server: "s", home: true).contains { $0.id == "view:o" })
@@ -273,6 +274,46 @@ final class SavedViewsTests: XCTestCase {
         XCTAssertEqual(AddedWithin.sortLocal([a, b, c], sort: "top", desc: false).map(\.id), ["a", "c", "b"])
     }
 
+    // MARK: Settings list for the current server
+
+    func testVisibleRowsKeepOnlyThisServersViews() {
+        let mine = view("Mine", only: "https://s/", id: "a")         // onlyServer matches (trailing slash, case)
+        let other = view("Other", only: "https://other", id: "b")    // onlyServer for another server
+        let any = view("Any", id: "c")                                // no onlyServer, matches Movies
+        let none = view("Docs", lib: "Docs", type: "docs", id: "d")   // no matching library here
+        let all = [mine, other, any, none]
+        let r = SavedViewOrder.rows("", libIds: ["m1", "t1"], views: all, libs: [movies, shows], server: "HTTPS://S")
+        let vis = SavedViewOrder.visibleRows(r, views: all, libs: [movies, shows], server: "HTTPS://S")
+        XCTAssertTrue(vis.contains("view:a")); XCTAssertTrue(vis.contains("view:c"))
+        XCTAssertFalse(vis.contains("view:b")); XCTAssertFalse(vis.contains("view:d"))
+        XCTAssertTrue(vis.contains("m1")); XCTAssertTrue(vis.contains("t1"))
+    }
+
+    func testHiddenNoteText() {
+        let libs = [movies]
+        XCTAssertNil(SavedViewOrder.hiddenNote([view(id: "a")], libs: libs, server: "s"))
+        XCTAssertEqual(SavedViewOrder.hiddenNote([view(only: "o", id: "a")], libs: libs, server: "s"), "1 saved view for another server")
+        XCTAssertEqual(SavedViewOrder.hiddenNote([view(only: "o", id: "a"), view(only: "p", id: "b")], libs: libs, server: "s"),
+                       "2 saved views for other servers")
+        XCTAssertEqual(SavedViewOrder.hiddenNote([view(lib: "Shows", type: "tvshows", id: "a")], libs: libs, server: "s"),
+                       "1 saved view without a matching library here")
+        XCTAssertEqual(SavedViewOrder.hiddenNote([view(lib: "X", type: "tvshows", id: "a"), view(lib: "Y", type: "music", id: "b")], libs: libs, server: "s"),
+                       "2 saved views without a matching library here")
+        XCTAssertEqual(SavedViewOrder.hiddenNote([view(only: "o", id: "a"), view(lib: "X", type: "tvshows", id: "b")], libs: libs, server: "s"),
+                       "2 saved views not shown here (other servers or no matching library)")
+    }
+
+    func testReorderingVisibleRowsKeepsHiddenPlaces() {
+        let full = ["h0", "m1", "view:a", "view:h1", "view:h2", "t1", "view:b", "view:h3"]
+        // drag t1 to the top of the visible list m1, view:a, t1, view:b
+        let merged = SavedViewOrder.merge(["t1", "m1", "view:a", "view:b"], into: full)
+        XCTAssertEqual(merged, ["h0", "t1", "m1", "view:a", "view:h1", "view:h2", "view:b", "view:h3"])
+        XCTAssertEqual(Set(merged), Set(full))
+        XCTAssertEqual(merged.filter { $0.contains("h") }, ["h0", "view:h1", "view:h2", "view:h3"])
+        // unchanged visible order gives back the same full order
+        XCTAssertEqual(SavedViewOrder.merge(["m1", "view:a", "t1", "view:b"], into: full), full)
+    }
+
     // MARK: Wiring
 
     func testWiredEverywhere() throws {
@@ -284,6 +325,9 @@ final class SavedViewsTests: XCTestCase {
         XCTAssertTrue(try src("Sources/Classic/ClassicRoot.swift").contains("SavedViewOrder.entries"))
         XCTAssertTrue(try src("Sources/Classic/ClassicToolbarClassic.swift").contains("SavedViewOrder.entries"))
         XCTAssertTrue(try src("Sources/Settings.swift").contains("SavedViewOrder.rows"))
+        XCTAssertTrue(try src("Sources/Settings.swift").contains("SavedViewOrder.visibleRows"))
+        XCTAssertTrue(try src("Sources/Settings.swift").contains("SavedViewOrder.merge"))
+        XCTAssertTrue(try src("Sources/Settings.swift").contains("SavedViewOrder.hiddenNote"))
         XCTAssertTrue(try src("Sources/Emby.swift").contains("SavedViewQuery("))
         XCTAssertTrue(try src("Sources/Emby.swift").contains("AddedWithin.serverParams"))
         XCTAssertNotNil(HelpTopics.all.first { $0.id == "saved-views" })
