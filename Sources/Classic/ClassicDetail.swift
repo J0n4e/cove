@@ -422,6 +422,7 @@ struct ClassicDetailView: View {
                 Text("Added " + a.formatted(date: .abbreviated, time: .omitted)).tip("Date added: " + a.formatted(date: .abbreviated, time: .shortened))
             }
             WatchActivityPill(item: item)   // admins only: who watched it (Glass3DWatchActivity.swift)
+            WatchHistoryPill(item: item)   // "✓ Watched 3×" → Watch history panel (Glass3DWatchHistory.swift)
         }.cvFont(11, weight: .regular).foregroundColor(.secondary)
     }
 
