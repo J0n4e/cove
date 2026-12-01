@@ -33,7 +33,7 @@ final class TraktLinkTests: XCTestCase {
         XCTAssertNil(TraktLink.preferredId([:]))
     }
 
-    func testApiPath() {
+    @MainActor func testApiPath() {
         XCTAssertEqual(TraktLink.apiPath(provider: "imdb", id: "tt0133093", type: "movie"), "/search/imdb/tt0133093?type=movie")
         XCTAssertEqual(Trakt.url(TraktLink.apiPath(provider: "tvdb", id: "81189", type: "show")).absoluteString,
                        "https://api.trakt.tv/search/tvdb/81189?type=show")
