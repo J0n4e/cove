@@ -605,6 +605,11 @@ final class Trakt: ObservableObject {
         }
     }
 
+    /// A signed-in call for other parts of the app (detail page → Watch history, Shared/WatchHistory.swift).
+    func call(_ path: String, method: String = "GET", json: [String: Any]? = nil) async throws -> Data {
+        try await send(path, method: method, json: json)
+    }
+
     private func postRaw(_ path: String, _ body: [String: String]) async throws -> (Data, Int) {
         var r = request(path, method: "POST")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)

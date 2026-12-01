@@ -566,6 +566,22 @@ enum HelpTopics {
                         .place("Settings → Home → Notifications → Server alerts (admins)"),
                     ]),
                   ]),
+        HelpTopic(id: "watch-history", group: .watching, title: "Watch history", symbol: "clock.arrow.circlepath",
+                  intro: "On a movie or episode page, \u{201C}✓ Watched 3×\u{201D} in the line under the title shows how often you watched it. On a show's page it reads \u{201C}34 of 52 episodes watched\u{201D}.",
+                  sections: [
+                    HelpSection(heading: "The history panel", blocks: [
+                        .bullets(["Click the label to see every viewing with date and time, newest first.",
+                                  "Each row is marked Trakt, Emby or Jellyfin; a viewing both recorded (within 3 hours) is one row with both marks.",
+                                  "With Trakt connected, the count comes from your Trakt plays; otherwise from the server.",
+                                  "Admins with the Playback Reporting plugin see every play; otherwise the server only knows the last viewing.",
+                                  "Admins can switch on All users to see everyone's plays with their names."]),
+                        .place("A title's page → ✓ Watched label"),
+                    ]),
+                    HelpSection(heading: "Removing plays", blocks: [
+                        .bullets(["The trash button removes one play from your Trakt history (after a confirmation). Server plays can't be removed.",
+                                  "Mark as unwatched clears the server's watched mark and progress. The history stays, and Trakt plays aren't removed."]),
+                    ]),
+                  ]),
         HelpTopic(id: "watch-activity", group: .admin, title: "Watch activity", symbol: "eye",
                   intro: "On a title's page, the 👁 pill shows how many of the server's users watched it, for example \u{201C}3/10 watched\u{201D}.",
                   sections: [
