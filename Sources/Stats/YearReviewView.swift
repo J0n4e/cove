@@ -19,7 +19,7 @@ struct StatsYearReviewView: View {
             guard model.availability != nil else { return }
             await insights.prepareYear(model, emby)
         }
-        .task(id: "\(insights.yearKey)|\(insights.years.count)") {
+        .task(id: "\(insights.yearKey)|\(insights.years.count)|\(insights.revision)") {
             guard model.availability != nil, !insights.years.isEmpty else { return }
             await insights.loadYear(model, emby)
         }

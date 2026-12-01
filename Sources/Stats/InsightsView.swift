@@ -31,7 +31,7 @@ struct StatsInsightsView: View {
                                    message: "The server didn't answer. Open this tab again to retry.")
                 }
             }
-            .task(id: "\(insights.range.rawValue)|\(model.availability == .available)") { await insights.loadInsights(model, emby) }
+            .task(id: "\(insights.range.rawValue)|\(model.availability == .available)|\(insights.revision)") { await insights.loadInsights(model, emby) }
         }
     }
 }

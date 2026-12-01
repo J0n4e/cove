@@ -387,6 +387,7 @@ struct AboutSettings: View {
     @EnvironmentObject var emby: Emby
     @State private var cacheBytes = 0
     @State private var subtitleBytes = 0
+    @State private var playStatsBytes = 0
     @State private var confirmReset = false
     @State private var backupMessage: String?
 
@@ -448,10 +449,10 @@ struct AboutSettings: View {
     /// Sizes are read off the main thread so Settings opens at once.
     private func refreshStorage() {
         Task {
-            let (img, subs) = await Task.detached(priority: .userInitiated) {
-                (ImageCache.shared.diskUsage, SubtitleCache.shared.totalBytes())
+            let (img, subs, plays) = await Task.detached(priority: .userInitiated) {
+                (ImageCache.shared.diskUsage, SubtitleCache.shared.totalBytes(), PlaybackReportingStore.totalBytes())
             }.value
-            cacheBytes = img; subtitleBytes = subs
+            cacheBytes = img; subtitleBytes = subs; playStatsBytes = plays
         }
     }
 
@@ -478,7 +479,14 @@ struct AboutSettings: View {
                     Button("Clear") { SubtitleCache.shared.clear(); refreshStorage() }
                 }
             }
-            PrefNote("Posters and banners are saved on this Mac so they show instantly next time (up to 500 MB). Subtitle tracks too (up to 100 MB, unused ones go after 90 days).")
+            PrefRow(label: "Play statistics") {
+                HStack(spacing: Glass3DTokens.Space.m) {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(playStatsBytes), countStyle: .file))
+                        .foregroundColor(Glass3DTokens.Grey.secondary).monospacedDigit()
+                    Button("Clear") { PlaybackReportingStore.shared.clear(); refreshStorage() }
+                }
+            }
+            PrefNote("Posters and banners are saved on this Mac so they show instantly next time (up to 500 MB). Subtitle tracks too (up to 100 MB, unused ones go after 90 days). Play statistics: the Playback Reporting plays admins load for Insights and Year in review, one file per server, so they open quickly next time (removed on sign-out, or after 90 days unused).")
         }
         .onAppear { refreshStorage() }
         PrefSection(title: "Backup") {

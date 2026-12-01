@@ -43,6 +43,36 @@ final class StatsModel: ObservableObject {
     private var libraryCounts: [String: [StatsLibCount]] = [:]
     /// Libraries maps at most this many distinct played items per load (the most recent ones).
     static let libraryMapLimit = 1500
+    /// Playback Reporting in one request (PlaybackReportingQuery.swift); nil until `start`.
+    private var prSource: PlaybackReportingPlays.Source?
+    /// The server's user count as last seen (a change re-reads the one-query cache).
+    private var prUserCount: Int?
+    private var prObserver: NSObjectProtocol?
+
+    init() {
+        prObserver = NotificationCenter.default.addObserver(forName: PlaybackReportingStore.updated, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.playbackReportingUpdated() }
+        }
+    }
+
+    /// Newer plays arrived after the cache was shown: the next load of each tab uses them.
+    private func playbackReportingUpdated() {
+        dayCache = [:]; userDayCache = [:]
+        usersRange = nil; allPlaysRange = nil; graphsRange = nil; librariesRange = nil
+    }
+
+    func noteUserCount(_ n: Int) { if n > 0 { prUserCount = n } }
+
+    /// One user's plays on these days: from Playback Reporting's one-query rows when the server allows it,
+    /// else exactly the per-day requests as before.
+    private func userDays(_ uid: String, _ days: [String], _ service: any StatsService) async -> [StatsPlay] {
+        guard !days.isEmpty else { return [] }
+        if availability == .available, let src = prSource,
+           let ps = await PlaybackReportingPlays.shared.plays(src, userId: uid, days: days, userCount: prUserCount) {
+            return ps
+        }
+        return await service.plays(userId: uid, days: days)
+    }
 
     func start(_ emby: Emby) async {
         let key = StatsAvailabilityCache.key(server: emby.server, userId: emby.userId)
@@ -57,6 +87,7 @@ final class StatsModel: ObservableObject {
         userId = emby.userId
         let fetch = emby.statsFetcher()
         service = StatsServices.make(isJellyfin: emby.isJellyfin, fetch: fetch)
+        prSource = PlaybackReportingPlays.source(emby)
         if let a = StatsAvailabilityCache.results[key] { availability = a; return }
         let a = await StatsServices.detect(userId: emby.userId, fetch: fetch)
         if a != .failed { StatsAvailabilityCache.results[key] = a }   // a failure is tried again next time
@@ -91,7 +122,7 @@ final class StatsModel: ObservableObject {
         let today = StatsDecode.dayFormat.string(from: Date())
         let missing = days.filter { $0 == today || userDayCache[u.id + "|" + $0] == nil }
         if !missing.isEmpty {
-            let got = await service.plays(userId: u.id, days: missing)
+            let got = await userDays(u.id, missing, service)
             let byDay = Dictionary(grouping: got, by: \.day)
             for d in missing { userDayCache[u.id + "|" + d] = byDay[d] ?? [] }
         }
@@ -133,7 +164,7 @@ final class StatsModel: ObservableObject {
         let today = StatsDecode.dayFormat.string(from: Date())
         let missing = days.filter { $0 == today || userDayCache[uid + "|" + $0] == nil }
         if !missing.isEmpty {
-            let got = await service.plays(userId: uid, days: missing)
+            let got = await userDays(uid, missing, service)
             let byDay = Dictionary(grouping: got, by: \.day)
             for d in missing { userDayCache[uid + "|" + d] = byDay[d] ?? [] }
         }
@@ -146,7 +177,7 @@ final class StatsModel: ObservableObject {
         let today = StatsDecode.dayFormat.string(from: Date())
         let missing = days.filter { $0 == today || dayCache[$0] == nil }
         if !missing.isEmpty {
-            let got = await service.plays(userId: userId, days: missing)
+            let got = await userDays(userId, missing, service)
             let byDay = Dictionary(grouping: got, by: \.day)
             for d in missing { dayCache[d] = byDay[d] ?? [] }
         }
@@ -161,6 +192,7 @@ final class StatsModel: ObservableObject {
         usersLoading = true
         defer { usersLoading = false }
         guard let list = try? await service.serverUsers() else { return }
+        noteUserCount(list.count)
         let usage = (try? await service.activityAll(days: range.days)) ?? [:]
         let today = StatsDecode.dayFormat.string(from: Date())
         var out: [StatsUserSummary] = []
@@ -170,7 +202,7 @@ final class StatsModel: ObservableObject {
             let days = StatsAggregate.activeDays(usage[StatsDecode.norm(u.id)] ?? [:])
             let missing = days.filter { $0 == today || userDayCache[u.id + "|" + $0] == nil }
             if !missing.isEmpty {
-                let got = await service.plays(userId: u.id, days: missing)
+                let got = await userDays(u.id, missing, service)
                 let byDay = Dictionary(grouping: got, by: \.day)
                 for d in missing { userDayCache[u.id + "|" + d] = byDay[d] ?? [] }
             }

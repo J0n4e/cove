@@ -363,8 +363,22 @@ final class WatchHistoryStore: ObservableObject {
         var emb: [WatchHistoryEmbyPlay] = []
         if d.mode == .playbackReporting {
             let service = StatsServices.make(isJellyfin: emby.isJellyfin, fetch: fetch)
+            // Playback Reporting in one request (every play, no day caps); the per-day requests otherwise
+            let src = PlaybackReportingPlays.source(emby)
+            let one = await PlaybackReportingPlays.shared.allPlays(src, userId: allUsers ? nil : uid)
             do {
-                if allUsers {
+                if let one, allUsers {
+                    let users = try await service.serverUsers()
+                    let byId = Dictionary(users.map { (StatsDecode.norm($0.id), $0) }, uniquingKeysWith: { a, _ in a })
+                    let ps = one.compactMap { p -> StatsPlay? in
+                        guard let u = byId[StatsDecode.norm(p.userId)] else { return nil }
+                        var p = p; p.userId = u.id; p.userName = u.name; return p
+                    }
+                    emb = WatchHistory.plays(ps, itemId: item.id, seriesName: series)
+                } else if let one {
+                    let ps = one.map { p in var p = p; p.userId = uid; p.userName = ""; return p }
+                    emb = WatchHistory.plays(ps, itemId: item.id, seriesName: series)
+                } else if allUsers {
                     let users = try await service.serverUsers()
                     let act = try await service.activityAll(days: WatchHistory.reportingDays)
                     var budget = WatchHistory.maxDayRequests * 2
