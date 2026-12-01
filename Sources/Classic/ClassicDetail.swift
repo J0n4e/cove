@@ -829,7 +829,10 @@ struct ClassicDetailView: View {
             if !facts.isEmpty || !rows.isEmpty || !links.isEmpty {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                     Glass3DRowHeading(title: "About")
-                    AboutCardContent(facts: facts, rows: rows, links: links, path: s?.Path)
+                    AboutCardContent(facts: facts, rows: rows, links: links, path: s?.Path,
+                                     trakt: traktContext(f), seriesIds: { [emby, item] in
+                                         guard let sid = item.SeriesId else { return nil }
+                                         return await emby.full(sid)?.ProviderIds })
                         // Frosted glass over the film's own blurred backdrop (owner), on the level-2 card
                         .frostedAboutCard(backdropId: item.backdropId ?? item.Id)
                         .frame(maxWidth: AboutCard.cardWidth(castCardWidth: CastTile.width(castSize)), alignment: .leading)
@@ -837,6 +840,16 @@ struct ClassicDetailView: View {
                 .padding(.horizontal, Glass3DTokens.Space.pageWide).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    /// The page's item for the Trakt pill (TraktLink): its ids, kind, title/year and episode numbers.
+    func traktContext(_ f: Full) -> TraktLink.Context {
+        var ids = TraktLink.ids(f.ProviderIds)
+        if ids.isEmpty { ids = TraktLink.ids(item.ProviderIds) }
+        return TraktLink.Context(kind: TraktLink.kind(type: item.`Type` ?? f.`Type`, parsed: nil), ids: ids,
+                                 title: item.isEpisode ? (item.SeriesName ?? item.Name) : item.Name,
+                                 year: item.ProductionYear, season: item.ParentIndexNumber, episode: item.IndexNumber,
+                                 seriesId: item.SeriesId)
     }
 
     /// "Included In": the collections this title belongs to; a click opens the collection's page.
