@@ -560,6 +560,8 @@ struct LibrariesSettings: View {
             PrefSection(title: "Favorites") {
                 PrefRow(label: "View") { menuPicker($favLayout, [("row", "Row"), ("grid", "Grid"), ("list", "List")]) }
             }
+        } else if let id = selectedLib.flatMap(SavedViewNav.viewId), let v = savedViews.view(id) {
+            viewOptions(v)
         } else if selectedLib == NavOrder.nowPlaying {
             PrefSection(title: ActivitySection.title) { PrefNote("Activity shows what is playing on your server right now, plus your stats and history. Move it with its ≡ handle.") }
         } else if let i = emby.libs.firstIndex(where: { $0.id == selectedLib }) ?? (emby.libs.isEmpty ? nil : 0) {
@@ -624,6 +626,7 @@ struct LibrariesSettings: View {
                         Group {
                             if NavOrder.sections.contains(id) { sectionLine(id, on: sel == id) }
                             else if let i = emby.libs.firstIndex(where: { $0.id == id }) { libraryLine(i, on: sel == id) }
+                            else if let v = SavedViewNav.viewId(id).flatMap({ savedViews.view($0) }) { viewLine(v, on: sel == id) }
                         }
                         .zIndex(dragId == id ? 1 : 0)
                     }
@@ -639,8 +642,54 @@ struct LibrariesSettings: View {
         .overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field).stroke(Color.white.opacity(0.1)))
     }
 
-    /// Table order: the libraries, with Favorites and Now Playing at their saved places.
-    var tableRows: [String] { NavOrder.rows(navOrder, libIds: emby.libs.map(\.id)) }
+    /// Table order: the libraries and saved views, with Favorites and Now Playing at their saved places.
+    var tableRows: [String] {
+        SavedViewOrder.rows(navOrder, libIds: emby.libs.map(\.id), views: savedViews.views, libs: emby.libs, server: emby.server)
+    }
+
+    @ObservedObject private var savedViews = SavedViewStore.shared
+
+    /// A saved view: its icon, name and a small "View" mark. Sidebar = its tab, Home = a Home row. A view with no
+    /// library on this server is greyed and can't be changed here (it is hidden from the bar and Home).
+    func viewLine(_ v: SavedView, on: Bool) -> some View {
+        let here = SavedViewMatch.library(for: v, libs: emby.libs, server: emby.server) != nil
+        let sidebar = Binding(get: { v.sidebar }, set: { savedViews.set(v.id, sidebar: $0) })
+        let home = Binding(get: { v.onHome }, set: { savedViews.set(v.id, onHome: $0) })
+        return HStack {
+            dragHandle(SavedViewNav.id(v), on: on)
+            Image(systemName: v.icon).foregroundColor(on ? .white : blue).frame(width: 20)
+            Text(v.name).foregroundColor(here && v.sidebar ? .primary : .secondary).lineLimit(1)
+            Text("View").coveFont(size: 10, weight: .semibold).foregroundColor(on ? .white : Glass3DTokens.Grey.secondary)
+                .padding(.horizontal, Glass3DTokens.Space.xs)
+                .overlay(Capsule().stroke(on ? Color.white.opacity(0.6) : Glass3DTokens.Grey.secondary.opacity(0.5), lineWidth: 0.5))
+                .tip(here ? "Saved view of \(v.libraryName)" : "Saved view: no matching library on this server")
+            Spacer()
+            Toggle("", isOn: sidebar).labelsHidden().disabled(!here).frame(width: 70)
+            Toggle("", isOn: home).labelsHidden().disabled(!here).frame(width: 60)
+        }
+        .opacity(here ? 1 : 0.5)
+        .padding(.horizontal, Glass3DTokens.Space.s).frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.thumb).fill(on ? blue.opacity(0.85) : Color.clear))
+        .contentShape(Rectangle())
+        .onTapGesture { selectedLib = SavedViewNav.id(v) }.handCursor()
+    }
+
+    /// Options for a saved view picked in the table: what it is, and the view's own Edit… / Delete….
+    func viewOptions(_ v: SavedView) -> some View {
+        PrefSection(title: v.name) {
+            PrefRow(label: "Library") { Text(v.libraryName).foregroundColor(Glass3DTokens.Grey.secondary) }
+            PrefRow(label: "Server") {
+                Text(v.onlyServer.map { URL(string: $0)?.host ?? $0 } ?? "Every server").foregroundColor(Glass3DTokens.Grey.secondary)
+            }
+            PrefRow(label: "View") {
+                HStack(spacing: Glass3DTokens.Space.m) {
+                    Button("Edit\u{2026}") { SavedViewWindows.edit(v, server: emby.server) }.buttonStyle(GlassButtonStyle(.secondary))
+                    Button("Delete\u{2026}") { SavedViewWindows.delete(v) }.buttonStyle(GlassButtonStyle(.secondary))
+                }
+            }
+            PrefNote("Edit changes its name, icon, filters and Only on this server. Home shows a row with the view's items; \u{203A} on the row opens the view.")
+        }
+    }
 
     func libraryLine(_ i: Int, on: Bool) -> some View {
         let lib = emby.libs[i]

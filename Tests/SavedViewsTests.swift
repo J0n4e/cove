@@ -78,24 +78,97 @@ final class SavedViewsTests: XCTestCase {
 
     // MARK: Order in the bar
 
-    func testViewsGoRightAfterTheirLibrary() {
-        let v1 = view("A", order: 0, id: "a"), v2 = view("B", lib: "TV Shows", type: "tvshows", order: 1, id: "b")
-        let v3 = view("C", order: 2, id: "c")
-        let ids = SavedViewOrder.insert(into: ["home", "m1", "t1", "nowplaying"], views: [v3, v2, v1], libs: [movies, shows], server: "s")
-        XCTAssertEqual(ids, ["home", "m1", "view:a", "view:c", "t1", "view:b", "nowplaying"])
-    }
-
     func testNewViewGoesLast() {
         XCTAssertEqual(SavedViewOrder.nextOrder([]), 0)
         XCTAssertEqual(SavedViewOrder.nextOrder([view(order: 0), view(order: 4)]), 5)
     }
 
-    func testMoveLeftRightWithinTheLibrary() {
-        let v = [view("A", order: 0, id: "a"), view("B", order: 1, id: "b"), view("T", lib: "TV Shows", type: "tvshows", order: 2, id: "t")]
-        let m = SavedViewOrder.moved(v, id: "b", by: -1, libs: [movies, shows], server: "s")!
-        XCTAssertEqual(SavedViewOrder.byLibrary(m, libs: [movies, shows], server: "s")["m1"]?.map(\.id), ["b", "a"])
-        XCTAssertNil(SavedViewOrder.moved(v, id: "a", by: -1, libs: [movies, shows], server: "s"))   // already first
-        XCTAssertNil(SavedViewOrder.moved(v, id: "t", by: 1, libs: [movies, shows], server: "s"))    // alone after its library
+    // MARK: Settings → Libraries' merged order
+
+    func testNewViewsGoRightAfterTheirLibraryInTheTable() {
+        let a = view("A", order: 0, id: "a"), c = view("C", order: 1, id: "c"), b = view("B", lib: "TV Shows", type: "tvshows", order: 2, id: "b")
+        let r = SavedViewOrder.rows("", libIds: ["m1", "t1"], views: [b, c, a], libs: [movies, shows], server: "s")
+        XCTAssertEqual(r, ["__favorites", "m1", "view:a", "view:c", "t1", "view:b", "__nowplaying"])
+    }
+
+    func testSavedOrderIsRespected() {
+        // The owner's case: a view dragged before Movies and another after TV Shows keep those places
+        let saved = "__favorites,view:a,m1,t1,view:b,__nowplaying"
+        let r = SavedViewOrder.rows(saved, libIds: ["m1", "t1"], views: [view("A", id: "a"), view("B", id: "b")],
+                                    libs: [movies, shows], server: "s")
+        XCTAssertEqual(r, ["__favorites", "view:a", "m1", "t1", "view:b", "__nowplaying"])
+        // A new view (not saved yet) still lands right after its library
+        let r2 = SavedViewOrder.rows(saved, libIds: ["m1", "t1"], views: [view("A", id: "a"), view("B", id: "b"), view("N", order: 5, id: "n")],
+                                     libs: [movies, shows], server: "s")
+        XCTAssertEqual(r2, ["__favorites", "view:a", "m1", "view:n", "t1", "view:b", "__nowplaying"])
+    }
+
+    func testSavedAnchorMissingHereFallsBackToAnEarlierLine() {
+        // "x9" is a library of another server: the view keeps its place after the line before it that exists here
+        let r = SavedViewOrder.rows("m1,x9,view:a,t1", libIds: ["m1", "t1"], views: [view("A", id: "a")], libs: [movies, shows], server: "s")
+        XCTAssertEqual(r.firstIndex(of: "view:a"), r.firstIndex(of: "m1")! + 1)
+    }
+
+    func testUnmatchedViewIsListedButHiddenFromBarAndHome() {
+        var v = view("Elsewhere", only: "https://other", id: "o")
+        v.onHome = true
+        let r = SavedViewOrder.rows("", libIds: ["m1"], views: [v], libs: [movies], server: "s")
+        XCTAssertTrue(r.contains("view:o"))                                   // greyed row in Settings
+        XCTAssertNil(SavedViewMatch.library(for: v, libs: [movies], server: "s"))
+        XCTAssertFalse(SavedViewOrder.entries("", libs: [movies], views: [v], server: "s").contains { $0.id == "view:o" })
+        XCTAssertFalse(SavedViewOrder.entries("", libs: [movies], views: [v], server: "s", home: true).contains { $0.id == "view:o" })
+    }
+
+    func testSidebarAndHomeBoxes() {
+        var on = view("On", id: "on"); on.onHome = true
+        var off = view("Off", id: "off"); off.sidebar = false
+        let bar = SavedViewOrder.entries("", libs: [movies], views: [on, off], server: "s").map(\.id)
+        XCTAssertEqual(bar, ["__favorites", "m1", "view:on", "__nowplaying"])
+        let home = SavedViewOrder.entries("", libs: [movies], views: [on, off], server: "s", home: true).map(\.id)
+        XCTAssertEqual(home, ["m1", "view:on"])                               // Home row only where Home is ticked
+        XCTAssertEqual(SavedViewOrder.topCount(SavedViewOrder.entries("", libs: [movies], views: [on], server: "s")), 1)
+    }
+
+    func testNewViewDefaultsSidebarOnHomeOff() throws {
+        let v = view()
+        XCTAssertTrue(v.sidebar); XCTAssertFalse(v.onHome)
+        let json = #"[{"id":"x","name":"Old","icon":"star","libraryName":"Movies","filters":{"sort":"name"},"order":0}]"#
+        let old = try JSONDecoder().decode([SavedView].self, from: Data(json.utf8))
+        XCTAssertEqual(old.first?.sidebar, true); XCTAssertEqual(old.first?.onHome, false)
+    }
+
+    func testHomeQueryUsesTheViewsFilters() {
+        let q = SavedViewQuery(LibraryFilters(tab: 0, sort: "latest", desc: true, watch: "unwatched", genre: "Drama", addedDays: 30,
+                                              groupCollections: true), lib: movies)
+        XCTAssertEqual(q.sort, "latest"); XCTAssertTrue(q.desc); XCTAssertEqual(q.watch, "unwatched"); XCTAssertEqual(q.genre, "Drama")
+        XCTAssertEqual(q.addedDays, 30); XCTAssertTrue(q.groupCollections); XCTAssertFalse(q.favorites)
+        XCTAssertEqual(SavedViewQuery(LibraryFilters(tab: 1), lib: movies).types, "BoxSet")
+        XCTAssertTrue(SavedViewQuery(LibraryFilters(tab: 3), lib: shows).favorites)
+        XCTAssertFalse(SavedViewQuery(LibraryFilters(groupCollections: true), lib: shows).groupCollections)
+    }
+
+    func testStoreBoxesAndDeleteRemovesTheRow() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sv-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let d = UserDefaults(suiteName: "sv-\(UUID())")!
+        let store = SavedViewStore(url: url)
+        let a = store.add(view("A"))
+        store.set(a.id, sidebar: false, onHome: true)
+        XCTAssertEqual(SavedViewStore(url: url).views.first?.sidebar, false)
+        XCTAssertEqual(SavedViewStore(url: url).views.first?.onHome, true)
+        d.set("m1,view:\(a.id),t1", forKey: NavOrder.key)
+        store.delete(a.id, defaults: d)
+        XCTAssertEqual(d.string(forKey: NavOrder.key), "m1,t1")
+        XCTAssertTrue(SavedViewStore(url: url).views.isEmpty)
+    }
+
+    func testNoMoveLeftRightInTheTabMenu() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let menu = try String(contentsOf: root.appendingPathComponent("Sources/Classic/Glass3DSavedViews.swift"), encoding: .utf8)
+        XCTAssertFalse(menu.contains("Move Left")); XCTAssertFalse(menu.contains("Move Right"))
+        XCTAssertTrue(menu.contains("Button(\"Edit…\")") && menu.contains("Button(\"Rename…\")") && menu.contains("Button(\"Delete…\""))
+        let model = try String(contentsOf: root.appendingPathComponent("Sources/Shared/SavedViews.swift"), encoding: .utf8)
+        XCTAssertFalse(model.contains("func moved(") || model.contains("func move("))
     }
 
     func testNavIds() {
@@ -208,8 +281,10 @@ final class SavedViewsTests: XCTestCase {
         XCTAssertTrue(try src("Sources/Classic/ClassicLibrary.swift").contains("Save as view"))
         XCTAssertTrue(try src("Sources/Classic/ClassicLibrary.swift").contains("AddedWithin.chipText"))
         XCTAssertTrue(try src("Sources/Classic/Glass3DCleanup.swift").contains("AddedWithin.admits"))
-        XCTAssertTrue(try src("Sources/Classic/ClassicRoot.swift").contains("SavedViewOrder.byLibrary"))
-        XCTAssertTrue(try src("Sources/Classic/ClassicToolbarClassic.swift").contains("SavedViewOrder.byLibrary"))
+        XCTAssertTrue(try src("Sources/Classic/ClassicRoot.swift").contains("SavedViewOrder.entries"))
+        XCTAssertTrue(try src("Sources/Classic/ClassicToolbarClassic.swift").contains("SavedViewOrder.entries"))
+        XCTAssertTrue(try src("Sources/Settings.swift").contains("SavedViewOrder.rows"))
+        XCTAssertTrue(try src("Sources/Emby.swift").contains("SavedViewQuery("))
         XCTAssertTrue(try src("Sources/Emby.swift").contains("AddedWithin.serverParams"))
         XCTAssertNotNil(HelpTopics.all.first { $0.id == "saved-views" })
     }

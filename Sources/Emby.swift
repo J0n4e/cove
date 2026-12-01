@@ -235,7 +235,7 @@ struct Row: Identifiable {
     /// rebuilding it, which reset its scroll position every time Home refreshed.
     var id: String { libId ?? feed?.rawValue ?? title }
     let title: String; var items: [Item]
-    /// What the row's "›" title opens: a feed page or a library.
+    /// What the row's "›" title opens: a feed page, a library or a saved view (`view:<id>`, a navigation id).
     var feed: Feed? = nil
     var libId: String? = nil
 }
@@ -1010,11 +1010,25 @@ final class Emby: ObservableObject {
         let showUp = UserDefaults.standard.object(forKey: "showUpNextRow") as? Bool ?? true
         let up = showUp ? await feed(.nextUp, limit: 20).filter { !started.contains($0.id) } : []
         if !up.isEmpty { rows.append(Row(title: "Up Next", items: up, feed: .nextUp)) }
-        for lib in libs where lib.visible && lib.onHome {
-            // "Latest" rows use Emby's own Latest list, like the Emby apps (newest titles, no collections,
-            // new episodes grouped under their show)
-            let items = lib.style == "latest" ? await latest(lib, limit: 20) : (await libraryItems(lib, limit: 20))?.Items ?? []
-            if !items.isEmpty { rows.append(Row(title: lib.title, items: items, libId: lib.id)) }
+        // Libraries and saved views in Settings → Libraries' order (a view's Home box adds its row)
+        let order = UserDefaults.standard.string(forKey: NavOrder.key) ?? ""
+        let views = SavedViewStore.load(from: SavedViewStore.defaultURL)
+        for e in SavedViewOrder.entries(order, libs: libs, views: views, server: server, home: true) {
+            switch e {
+            case .library(let lib) where lib.visible && lib.onHome:
+                // "Latest" rows use Emby's own Latest list, like the Emby apps (newest titles, no collections,
+                // new episodes grouped under their show)
+                let items = lib.style == "latest" ? await latest(lib, limit: 20) : (await libraryItems(lib, limit: 20))?.Items ?? []
+                if !items.isEmpty { rows.append(Row(title: lib.title, items: items, libId: lib.id)) }
+            case .view(let v, let lib):
+                // The view's own filters and sort; "›" opens the view
+                let q = SavedViewQuery(v.filters, lib: lib)
+                let items = (await libraryItems(lib, limit: 20, sort: q.sort, desc: q.desc, watch: q.watch, genre: q.genre,
+                                                favorites: q.favorites, types: q.types, groupCollections: q.groupCollections,
+                                                addedDays: q.addedDays))?.Items ?? []
+                if !items.isEmpty { rows.append(Row(title: v.name, items: items, libId: SavedViewNav.id(v))) }
+            default: break
+            }
         }
         return rows
     }
