@@ -259,13 +259,16 @@ struct AboutCardContent: View {
     let rows: [AboutCard.Row]
     let links: [(String, URL)]
     let path: String?
+    /// The page's item, so the Trakt pill can open the real Trakt page (TraktLink)
+    var trakt: TraktLink.Context? = nil
+    var seriesIds: (() async -> [String: String]?)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
             if !facts.isEmpty { AboutKeyFactsLine(facts: facts) }
             if !rows.isEmpty { AboutRowsList(rows: rows) }
             if !links.isEmpty {
                 FlowLayout(hSpacing: Glass3DTokens.Space.s, vSpacing: Glass3DTokens.Space.s, hug: true) {
-                    ForEach(Array(links.enumerated()), id: \.offset) { AboutLinkPill(name: $0.element.0, url: $0.element.1) }
+                    ForEach(Array(links.enumerated()), id: \.offset) { AboutLinkPill(name: $0.element.0, url: $0.element.1, trakt: trakt, seriesIds: seriesIds) }
                 }
             }
             if let p = path, !p.isEmpty { AboutPathReveal(path: p) }
@@ -327,9 +330,11 @@ struct AboutKeyFactView: View {
 struct AboutLinkPill: View {
     let name: String
     let url: URL
+    var trakt: TraktLink.Context? = nil
+    var seriesIds: (() async -> [String: String]?)? = nil
     @Environment(\.openURL) private var openURL
     var body: some View {
-        Button { openURL(url) } label: {
+        Button { open() } label: {
             HStack(spacing: Glass3DTokens.Space.xs) {
                 Image(systemName: AboutCard.linkIcon(name)).cvFont(10, weight: .semibold)
                 Text(AboutCard.linkLabel(name)).cvFont(Glass3DTokens.Text.meta, weight: .semibold)
@@ -343,6 +348,15 @@ struct AboutLinkPill: View {
         }
         .buttonStyle(.plainHand)
         .helpLabel("Open on \(name)")
+    }
+
+    /// Trakt: the server's link is dead since Trakt moved to app.trakt.tv, so find the real page first.
+    private func open() {
+        guard TraktLink.isTrakt(name: name, url: url) else { openURL(url); return }
+        let ctx = trakt ?? TraktLink.Context(kind: TraktLink.kind(type: nil, parsed: TraktLink.parse(url)),
+                                             ids: [:], title: "", year: nil)
+        let series = seriesIds ?? { nil }
+        Task { @MainActor in openURL(await TraktLink.resolve(url, context: ctx, seriesIds: series)) }
     }
 }
 
