@@ -570,16 +570,16 @@ enum HelpTopics {
                   intro: "On a movie or episode page, \u{201C}✓ Watched 3×\u{201D} in the line under the title shows how often you watched it. On a show's page it reads \u{201C}34 of 52 episodes watched\u{201D}.",
                   sections: [
                     HelpSection(heading: "The history panel", blocks: [
-                        .bullets(["Click the label to see every viewing with date and time, newest first.",
-                                  "Each row is marked Trakt, Emby or Jellyfin; a viewing both recorded (within 3 hours) is one row with both marks.",
-                                  "With Trakt connected, the count comes from your Trakt plays; otherwise from the server.",
+                        .bullets(["Click the label once to open the panel below it with every viewing, date and time, newest first. Click again to close it.",
+                                  "With Trakt connected, a Trakt | Emby switch (Jellyfin on Jellyfin servers) at the top shows one source at a time. It starts on Trakt and remembers your last choice.",
+                                  "The label's count follows the chosen source: your Trakt plays, or the server's play count. Without Trakt only the server is shown.",
                                   "Admins with the Playback Reporting plugin see every play; otherwise the server only knows the last viewing.",
                                   "Admins can switch on All users to see everyone's plays with their names."]),
                         .place("A title's page → ✓ Watched label"),
                     ]),
                     HelpSection(heading: "Removing plays", blocks: [
-                        .bullets(["The trash button removes one play from your Trakt history (after a confirmation). Server plays can't be removed.",
-                                  "Mark as unwatched clears the server's watched mark and progress. The history stays, and Trakt plays aren't removed."]),
+                        .bullets(["In the Trakt view, the trash button removes one play from your Trakt history (after a confirmation). Server plays can't be removed.",
+                                  "In the Emby view, Mark as unwatched (on a show: Mark whole show as unwatched) clears the server's watched mark and progress. The history stays, and Trakt plays aren't removed."]),
                     ]),
                   ]),
         HelpTopic(id: "watch-activity", group: .admin, title: "Watch activity", symbol: "eye",
