@@ -660,7 +660,7 @@ struct ClassicDetailView: View {
             Group {
                 if epLayout == "row" {
                     // One line that scrolls sideways
-                    ArrowScrollRow(ids: eps.map { $0.id }, itemWidth: 300, spacing: 18) { id in
+                    ArrowScrollRow(ids: eps.map { $0.id }, itemWidth: 300, spacing: 18, startAt: model.startEpisodeId) { id in
                         if let ep = eps.first(where: { $0.id == id }) { episodeTile(ep).frame(width: 300) }
                     }
                 } else if epLayout == "grid" {

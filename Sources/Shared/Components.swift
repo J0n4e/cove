@@ -454,6 +454,8 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
     let itemWidth: CGFloat
     var spacing: CGFloat = 18
     var inset: CGFloat = 40
+    /// Scrolled to (leading edge) on appear and when it changes, e.g. the episode in progress
+    var startAt: ID? = nil
     @ViewBuilder let content: (ID) -> Content
     @StateObject private var finder = ScrollFinder()
     @State private var dragStart: CGFloat?
@@ -464,6 +466,7 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
 
     var body: some View {
         // No scrollbar: the arrows page the row; trackpad / wheel scrolling still works.
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: spacing) {
                 ForEach(ids, id: \.self) { id in content(id).id(id) }
@@ -488,6 +491,9 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
             )
         }
         .scrollIndicators(.never)
+        .onAppear { if let s = startAt { DispatchQueue.main.async { proxy.scrollTo(s, anchor: .leading) } } }
+        .onChange(of: startAt) { _, s in if let s { proxy.scrollTo(s, anchor: .leading) } }
+        }
         .contentMargins(.horizontal, inset, for: .scrollContent)
         .padding(.vertical, -12)
         .overlay(alignment: .leading) {
