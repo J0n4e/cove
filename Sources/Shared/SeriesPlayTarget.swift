@@ -24,9 +24,7 @@ enum SeriesPlayTarget {
     static func pick(episodes: [Item], nextUp: Item?, resumeAt: (Item) -> Double, isPlayed: (Item) -> Bool) -> Pick? {
         let started = episodes.compactMap { e -> (Item, Double, Date?)? in
             let at = resumeAt(e)
-            guard at > 0 else { return nil }
-            // A position at (or past) the end is a finished episode, not one to resume
-            if let rt = e.RunTimeTicks, rt > 0, at >= Double(rt) / 10_000_000 { return nil }
+            guard isInProgress(e, resumeAt: at) else { return nil }
             return (e, at, lastPlayed(e))
         }
         // Newest LastPlayedDate first; an episode without a date counts as older than any dated one
@@ -39,6 +37,27 @@ enum SeriesPlayTarget {
             return Pick(item: e, reason: .firstEpisode, resumeAt: 0)
         }
         return nil
+    }
+
+    /// In progress: a saved position (`at`, already 0 inside Cove's first 30 s) that isn't at / past the end.
+    /// Played doesn't matter (a re-watch keeps Played on the server).
+    static func isInProgress(_ e: Item, resumeAt at: Double) -> Bool {
+        guard at > 0 else { return false }
+        // A position at (or past) the end is a finished episode, not one to resume
+        if let rt = e.RunTimeTicks, rt > 0, at >= Double(rt) / 10_000_000 { return false }
+        return true
+    }
+
+    /// The season row's episodes. "Hide watched" drops watched episodes but never one in progress (a re-watch of a
+    /// watched episode stays, so the row doesn't start after the episode Play resumes). Same on Emby and Jellyfin.
+    static func visibleEpisodes(_ all: [Item], hideWatched: Bool, resumeAt: (Item) -> Double, isPlayed: (Item) -> Bool) -> [Item] {
+        guard hideWatched else { return all }
+        return all.filter { !isPlayed($0) || isInProgress($0, resumeAt: resumeAt($0)) }
+    }
+
+    /// The episode the row should start at: the first shown one in progress (nil = start at the beginning).
+    static func startEpisode(_ shown: [Item], resumeAt: (Item) -> Double) -> Item? {
+        shown.first { isInProgress($0, resumeAt: resumeAt($0)) }
     }
 
     static func lastPlayed(_ e: Item) -> Date? {

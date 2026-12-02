@@ -301,11 +301,18 @@ final class DetailModel: ObservableObject {
         return open > 0 && open < all.count
     }
 
-    /// Unwatched episodes only, unless the season is fully watched / fully unwatched or "Show all" is on.
+    /// Unwatched episodes (plus any in progress, also a re-watch of a watched one), unless the season is fully
+    /// watched / fully unwatched or "Show all" is on (SeriesPlayTarget.visibleEpisodes).
     var shownEpisodes: [Item] {
-        let all: [Item] = seasonEpisodes
-        if canFilterWatched && !showAllEps { return all.filter { !isPlayed($0) } }
-        return all
+        let src = source
+        return SeriesPlayTarget.visibleEpisodes(seasonEpisodes, hideWatched: canFilterWatched && !showAllEps,
+                                                resumeAt: { src?.resumeAt($0) ?? 0 }, isPlayed: { src?.isPlayed($0) ?? false })
+    }
+
+    /// The shown episode in progress the row scrolls to on appear (nil = the row starts at its first episode).
+    var startEpisodeId: String? {
+        let src = source
+        return SeriesPlayTarget.startEpisode(shownEpisodes, resumeAt: { src?.resumeAt($0) ?? 0 })?.id
     }
 
     /// Unwatched episodes in a season (nil while episodes are loading).
