@@ -43,7 +43,7 @@ struct WatchActivityPill: View {
         .buttonStyle(.plainHand)
         .accessibilityLabel("Watch activity: \(s.text)")
         .onHover { h in hoverPill = h; hoverChanged() }
-        .popover(isPresented: $open, arrowEdge: .bottom) {
+        .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             WatchActivityList(item: item, data: d, folder: folder)
                 .onHover { h in hoverList = h; hoverChanged() }
         }
