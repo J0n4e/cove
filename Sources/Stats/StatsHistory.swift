@@ -28,7 +28,7 @@ struct StatsHistoryView: View {
                     }
                 }
             }
-            .task { await model.loadHistory() }
+            .task(id: model.dataRevision) { await model.loadHistory() }
         }
     }
 }

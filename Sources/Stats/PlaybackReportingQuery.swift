@@ -94,6 +94,18 @@ enum PlaybackReportingQuery {
         return s + " ORDER BY DateCreated"
     }
 
+    /// The cheap check before trusting the cache: how many plays the server holds (fixed SQL, no values).
+    static let countSQL = "SELECT COUNT(*) FROM PlaybackActivity"
+
+    /// `{"colums":["COUNT(*)"],"results":[["7960"]]}` → 7960; nil for anything else.
+    static func decodeCount(_ data: Data) -> Int? {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let rows = o["results"] as? [Any], let first = rows.first as? [Any], let v = first.first else { return nil }
+        let s = StatsDecode.string(v).trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty, let n = Int(s), n >= 0 else { return nil }
+        return n
+    }
+
     static func body(_ sql: String) -> Data {
         (try? JSONSerialization.data(withJSONObject: ["CustomQueryString": sql, "ReplaceUserId": false])) ?? Data()
     }
@@ -179,6 +191,11 @@ enum PlaybackReportingQuery {
         return StatsAggregate.filtered(out)
     }
 
+    /// Raw rows per (normalised) user.
+    static func rowsPerUser(_ rows: [PRRow]) -> [String: Int] {
+        rows.reduce(into: [:]) { $0[StatsDecode.norm($1.userId), default: 0] += 1 }
+    }
+
     /// The type list as `typeFilter()` returns it ("Movie,Episode,…").
     static func typeSet(_ filter: String) -> Set<String> {
         Set(filter.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
@@ -201,6 +218,9 @@ struct PRCache: Codable, Equatable, Sendable {
     var maxDate: String
     var lastFull: Date
     var rows: [PRRow]
+    /// Rows the last full read got that merged into another one (same DateCreated + user + item): the server's
+    /// COUNT(*) is compared with `rows.count + duplicates`, so such rows don't cause a full read on every load.
+    var duplicates: Int?
 
     static let currentVersion = 1
     /// A full re-read at least this often (rows the plugin's Max data age removed disappear again).
@@ -216,6 +236,10 @@ struct PRCache: Codable, Equatable, Sendable {
         for r in old { byKey[r.key] = r }
         for r in new { byKey[r.key] = r }
         return byKey.values.sorted { ($0.date, $0.key) < ($1.date, $1.key) }
+    }
+
+    static func mismatchLog(server: Int, cache: Int) -> String {
+        "stats: count mismatch (server \(server), cache \(cache)) -> full reload"
     }
 
     static func maxDate(_ rows: [PRRow]) -> String { rows.map(\.date).max() ?? "" }
@@ -239,6 +263,12 @@ struct PRCache: Codable, Equatable, Sendable {
     /// The `since` date of an incremental read.
     static func since(_ c: PRCache) -> Date? {
         PlaybackReportingQuery.instant(c.maxDate).map { $0.addingTimeInterval(-overlap) }
+    }
+
+    /// Whether the server's play count says the cache is missing (or still holds) rows an incremental read can't
+    /// see: plays copied in with old dates (another server's history imported), rows the plugin removed.
+    static func countMismatch(server: Int, cache: PRCache) -> Bool {
+        server != cache.rows.count + (cache.duplicates ?? 0)
     }
 
     static func fileName(server: String) -> String {
@@ -277,6 +307,8 @@ final class PlaybackReportingStore {
     /// Server + session → why the custom query isn't used (remembered so it isn't asked again).
     private(set) var unavailable: [String: String] = [:]
     private(set) var revision = 0
+    /// Bumped by Clear / server removal: a read still running then doesn't put the old rows back.
+    private var generation = 0
 
     struct Context: Sendable {
         let server: String
@@ -317,19 +349,43 @@ final class PlaybackReportingStore {
         forceFull.insert(s); lastSync[s] = nil
     }
 
+    /// The next load reads newer rows again instead of using the last read as it is (tests).
+    func markStale(server: String) { lastSync[server.lowercased()] = nil }
+
+    /// Waits for a read of this server still running in the background (tests).
+    func settle(server: String) async {
+        if let t = running[server.lowercased()] { _ = await t.value }
+    }
+
     /// Forget a remembered failure (tests / a new session).
     func clearFailures() { unavailable = [:] }
 
     private func sync(_ c: Context) async -> PRCache? {
         let s = c.server.lowercased()
-        defer { running[s] = nil }
+        let gen = generation
+        defer { if generation == gen { running[s] = nil } }
         let old = memory[s]
-        let full = PRCache.needsFull(old, server: s, isJellyfin: c.isJellyfin, userCount: c.userCount,
+        var full = PRCache.needsFull(old, server: s, isJellyfin: c.isJellyfin, userCount: c.userCount,
                                      force: forceFull.contains(s))
         let since = full ? nil : old.flatMap(PRCache.since)
         guard let sql = try? PlaybackReportingQuery.sql(isJellyfin: c.isJellyfin, since: since) else { return old }
         let t0 = Date()
-        let got = await Self.run(sql, isJellyfin: c.isJellyfin, post: c.post)
+        var got = await Self.run(sql, isJellyfin: c.isJellyfin, post: c.post)
+        guard generation == gen else { return nil }   // cleared meanwhile
+        // After an incremental read: does the server hold as many plays as the cache? Plays copied in with old
+        // dates (or rows the plugin removed) never show up in "newer than" reads, so a different count reads all.
+        if !full, case .success(let new) = got, let o = old,
+           let n = await Self.count(isJellyfin: c.isJellyfin, post: c.post) {
+            guard generation == gen else { return nil }
+            var probe = o
+            probe.rows = PRCache.merge(o.rows, new)
+            if PRCache.countMismatch(server: n, cache: probe), let all = try? PlaybackReportingQuery.sql(isJellyfin: c.isJellyfin) {
+                DebugLog.write(PRCache.mismatchLog(server: n, cache: probe.rows.count + (probe.duplicates ?? 0)))
+                full = true
+                got = await Self.run(all, isJellyfin: c.isJellyfin, post: c.post)
+                guard generation == gen else { return nil }
+            }
+        }
         let secs = String(format: "%.1f", Date().timeIntervalSince(t0))
         switch got {
         case .failure(let f):
@@ -343,8 +399,10 @@ final class PlaybackReportingStore {
         case .success(let new):
             var cache: PRCache
             if full || old == nil {
+                let rows = PRCache.merge([], new)
                 cache = PRCache(server: s, isJellyfin: c.isJellyfin, userCount: c.userCount ?? old?.userCount,
-                                maxDate: PRCache.maxDate(new), lastFull: Date(), rows: PRCache.merge([], new))
+                                maxDate: PRCache.maxDate(new), lastFull: Date(), rows: rows,
+                                duplicates: max(0, new.count - rows.count))
                 DebugLog.write("stats: playback reporting one query (\(new.count) rows, \(secs)s)")
             } else {
                 cache = old!
@@ -366,6 +424,13 @@ final class PlaybackReportingStore {
             }
             return cache
         }
+    }
+
+    /// The server's COUNT(*); nil when it didn't answer readably (then the cache is kept as it is).
+    private nonisolated static func count(isJellyfin: Bool, post: StatsPost) async -> Int? {
+        guard let r = await post(PlaybackReportingQuery.path, PlaybackReportingQuery.body(PlaybackReportingQuery.countSQL)),
+              (200..<300).contains(r.status) else { return nil }
+        return PlaybackReportingQuery.decodeCount(r.data)
     }
 
     private nonisolated static func run(_ sql: String, isJellyfin: Bool, post: StatsPost) async -> Result<[PRRow], PRFailure> {
@@ -398,14 +463,17 @@ final class PlaybackReportingStore {
     /// Sign-out / server removed: its rows go.
     func removeServer(_ server: String) {
         let s = server.lowercased()
-        memory[s] = nil; lastSync[s] = nil
+        memory[s] = nil; lastSync[s] = nil; running[s] = nil
+        generation += 1; revision += 1
         try? FileManager.default.removeItem(at: Self.url(server: s))
     }
 
     /// Settings → Storage → Clear.
     func clear() {
-        memory = [:]; lastSync = [:]
+        memory = [:]; lastSync = [:]; running = [:]
+        generation += 1; revision += 1   // a read still running doesn't write the old rows back
         try? FileManager.default.removeItem(at: Self.directory)
+        NotificationCenter.default.post(name: Self.updated, object: nil)   // open Stats pages forget what they computed
     }
 
     nonisolated static func totalBytes() -> Int {
@@ -435,6 +503,10 @@ final class PlaybackReportingPlays {
     private var types: [String: Set<String>] = [:]        // session → type filter
     private var ignore: [String: Int] = [:]               // session → Emby IgnoreSmallerThan
     private var mapped: [String: (revision: Int, count: Int, byUser: [String: [String: [StatsPlay]]])] = [:]
+    /// server → user (normalised) → raw cached rows (before the type filter / 60 s rule), for the debug log.
+    private(set) var rowCounts: [String: [String: Int]] = [:]
+
+    func rowCount(server: String, userId: String) -> Int? { rowCounts[server.lowercased()]?[StatsDecode.norm(userId)] }
 
     struct Source: Sendable {
         let server: String
@@ -477,6 +549,7 @@ final class PlaybackReportingPlays {
             return Dictionary(grouping: ps, by: \.userId).mapValues { Dictionary(grouping: $0, by: \.day) }
         }.value
         mapped[s] = (store.revision, cache.rows.count, grouped)
+        rowCounts[s] = PlaybackReportingQuery.rowsPerUser(rows)
         return grouped
     }
 

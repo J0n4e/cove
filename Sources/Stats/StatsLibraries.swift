@@ -26,7 +26,7 @@ struct StatsLibrariesView: View {
                                    message: "Movie, TV and music libraries you can see show here.")
                 }
             }
-            .task(id: model.range) { await model.loadLibraries(emby) }
+            .task(id: "\(model.range.rawValue)|\(model.dataRevision)") { await model.loadLibraries(emby) }
         }
     }
 }
