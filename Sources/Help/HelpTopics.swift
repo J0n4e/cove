@@ -212,7 +212,8 @@ enum HelpTopics {
                   sections: [
                     HelpSection(heading: "Buttons", blocks: [
                         .bullets(["Play starts from the beginning. Resume (↻ with a time) goes on where you stopped.",
-                                  "On a show's page, Play picks the episode you're in the middle of (also when you're re-watching one you'd already watched), otherwise the next episode to watch.",
+                                  "On a show's page, Play picks the episode you're in the middle of (also when you're re-watching one you'd already watched), otherwise the episode after the one you watched most recently (not the furthest one), otherwise the next episode to watch.",
+                                  "⋯ on a show or collection → Rewatch “name”… marks every episode or film as unwatched (after you confirm) and starts again from the first episode or film. Mark whole series as unwatched / watched is there too. Your watch history, statistics and Trakt stay unchanged.",
                                   "Trailer plays the trailer, when the server has one.",
                                   "✓ Watched marks it as watched or unwatched.",
                                   "♡ Favorite adds it to your Favorites.",
@@ -308,7 +309,8 @@ enum HelpTopics {
                     HelpSection(heading: "Playing a collection", blocks: [
                         .bullets(["Play collection starts the first film and plays the others one after another.",
                                   "Resume goes on with the film you stopped in.",
-                                  "A collection counts as watched when all its films are watched. ✓ on the collection marks all of them."]),
+                                  "A collection counts as watched when all its films are watched. ✓ on the collection marks all of them.",
+                                  "⋯ → Rewatch “name”… marks all films unwatched and plays the collection from the first film. Mark all films unwatched / watched is in the same menu."]),
                         .place("Library → Collections"),
                     ]),
                   ]),
@@ -493,7 +495,7 @@ enum HelpTopics {
                     ]),
                   ]),
         HelpTopic(id: "title-tools", group: .admin, title: "Title tools", symbol: "ellipsis.circle",
-                  intro: "Admins get a ⋯ menu on movie, series, season, episode and collection pages.",
+                  intro: "Admins get a ⋯ menu on movie, series, season, episode and collection pages. On shows and collections everyone gets the same ⋯ with Rewatch at the top; the admin tools follow below.",
                   sections: [
                     HelpSection(heading: "The ⋯ menu", blocks: [
                         .bullets(["Edit metadata…: title, story, dates, genres and other fields.",
