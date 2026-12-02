@@ -42,7 +42,7 @@ struct StatsUsersView: View {
                     .frame(maxWidth: .infinity)   // the column spans the page so the cards sit in its middle
                 }
             }
-            .task(id: model.range) { await model.loadUsers() }
+            .task(id: "\(model.range.rawValue)|\(model.dataRevision)") { await model.loadUsers() }
             }
         }
     }
@@ -76,7 +76,7 @@ private struct StatsUserOverview: View {
                 }
             }
         }
-        .task(id: "\(user.id)|\(model.range.rawValue)") { await model.loadUserOverview() }
+        .task(id: "\(user.id)|\(model.range.rawValue)|\(model.dataRevision)") { await model.loadUserOverview() }
     }
 }
 

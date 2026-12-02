@@ -11,7 +11,7 @@ struct StatsOverviewView: View {
                 if model.overviewLoading && model.overview.isEmpty { SkeletonShimmer().padding(.vertical, Glass3DTokens.Space.xxl).skeletonCrossfade() }
                 else { StatsOverviewContent(plays: model.overview, range: model.range) }
             }
-            .task(id: model.range) { await model.loadOverview() }
+            .task(id: "\(model.range.rawValue)|\(model.dataRevision)") { await model.loadOverview() }
         }
     }
 }

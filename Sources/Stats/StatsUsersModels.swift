@@ -128,6 +128,12 @@ enum StatsUsersAggregate {
     /// The cards shown: users with at least one play in the range, in the given (watch time) order.
     static func withPlays(_ users: [StatsUserSummary]) -> [StatsUserSummary] { users.filter { $0.plays > 0 } }
 
+    /// Debug log, one line per user on a Users load: "stats users: Larisa 544 rows -> 389 plays (69 days)"
+    /// (rows = saved Playback Reporting rows of that user, "-" on the per-day path).
+    static func logLine(name: String, rows: Int?, plays: Int, days: Int) -> String {
+        "stats users: \(name) \(rows.map(String.init) ?? "-") rows -> \(plays) plays (\(days) days)"
+    }
+
     static func totals(_ users: [StatsUserSummary]) -> StatsUsersTotals {
         let active = users.filter { $0.plays > 0 }
         let n = Double(active.count)

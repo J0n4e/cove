@@ -28,6 +28,9 @@ final class StatsModel: ObservableObject {
     @Published var librariesTruncated = false       // more played items than `libraryMapLimit`: the rest left out
     @Published var fallback: [Item] = []
     @Published var fallbackLoaded = false
+    /// Bumped when Playback Reporting's saved plays changed after a page was computed from them (a newer read, a
+    /// full re-read, Clear): every Stats page's `.task(id:)` includes it, so the shown numbers are computed again.
+    @Published private(set) var dataRevision = 0
 
     /// History loads this many active days at a time ("Show more" adds the next ones).
     static let historyPage = 7
@@ -56,9 +59,13 @@ final class StatsModel: ObservableObject {
     }
 
     /// Newer plays arrived after the cache was shown: the next load of each tab uses them.
+    /// Before: only the caches were dropped, and the open page (Users: `.task(id: range)`) never ran again, so a
+    /// user whose plays only arrived with the newer read (Larisa's copied history) kept 0 plays and no card.
     private func playbackReportingUpdated() {
         dayCache = [:]; userDayCache = [:]
         usersRange = nil; allPlaysRange = nil; graphsRange = nil; librariesRange = nil
+        history = []; historyDays = []; historyShown = 0
+        dataRevision += 1
     }
 
     func noteUserCount(_ n: Int) { if n > 0 { prUserCount = n } }
@@ -191,6 +198,7 @@ final class StatsModel: ObservableObject {
         let range = self.range
         usersLoading = true
         defer { usersLoading = false }
+        let rev = dataRevision
         guard let list = try? await service.serverUsers() else { return }
         noteUserCount(list.count)
         let usage = (try? await service.activityAll(days: range.days)) ?? [:]
@@ -209,8 +217,11 @@ final class StatsModel: ObservableObject {
             let plays = StatsAggregate.inRange(days.flatMap { userDayCache[u.id + "|" + $0] ?? [] }, range)
             out.append(StatsUsersAggregate.summary(u, plays: plays))
             all += plays
+            let rows = prSource.flatMap { PlaybackReportingPlays.shared.rowCount(server: $0.server, userId: u.id) }
+            DebugLog.write(StatsUsersAggregate.logLine(name: u.name, rows: rows, plays: plays.count, days: days.count))
         }
-        guard !Task.isCancelled, range == self.range else { return }
+        // the saved plays changed while this ran: the page's task runs again with the new revision
+        guard !Task.isCancelled, range == self.range, rev == dataRevision else { return }
         users = StatsUsersAggregate.sorted(out)
         usersRange = range
         allPlays = all
