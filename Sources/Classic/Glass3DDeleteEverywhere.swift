@@ -84,6 +84,7 @@ struct DeleteConfirmView: View {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                 Text("Delete \(kindWord)?").cvFont(12, weight: .semibold).foregroundColor(.white.opacity(0.6))
                 Text(DeleteConfirmView.shortTitle(p.text.scopeLine)).cvFont(18, weight: .bold).foregroundColor(.white)
+                    .textSelection(.enabled)   // owner: select & copy the title
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 if let error {
                     // the error takes the size/badge line, so the compact window never needs to grow
