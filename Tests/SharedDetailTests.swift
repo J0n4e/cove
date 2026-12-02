@@ -197,7 +197,7 @@ final class SharedDetailTests: XCTestCase {
         f.playedIds = Set(f.eps.map(\.Id))
         let c = DetailModel(item: item("show", "Series"), defaults: freshDefaults()); c.bind(f)
         await c.load()
-        XCTAssertEqual(c.nextEp?.Id, "sp1")
+        XCTAssertEqual(c.nextEp?.Id, "e11")   // everything watched: the first episode that isn't a special
     }
 
     func testResumePointFollowsThePlayTarget() async {

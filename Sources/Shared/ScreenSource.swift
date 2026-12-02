@@ -27,6 +27,8 @@ protocol DetailSource: AnyObject {
     func collections(containing id: String) async -> [Item]
     func similar(_ id: String) async -> [Item]
     func isPlayed(_ it: Item) -> Bool
+    /// A show or season was marked watched / unwatched: these episodes follow it in the app's state
+    func notePlayed(_ ids: [String], _ v: Bool)
     func resumeAt(_ it: Item) -> Double
     func play(_ it: Item) async
     var openSeason: Int? { get set }
@@ -37,4 +39,5 @@ extension Emby: DetailSource {}
 
 extension DetailSource {
     func noteCollection(_ boxId: String, _ children: [Item]) {}
+    func notePlayed(_ ids: [String], _ v: Bool) {}
 }

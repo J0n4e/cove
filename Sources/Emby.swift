@@ -47,7 +47,9 @@ struct Item: Identifiable, Decodable, Hashable {
     let PremiereDate: String?            // a person's birth date
     let ProductionLocations: [String]?   // a person's birthplace
     let ProviderIds: [String: String]?   // IMDb / TMDB / TVDB ids, for Trakt (ratings on posters, watched sync)
-    struct UD: Decodable, Hashable { let Played: Bool?; let IsFavorite: Bool?; let PlayedPercentage: Double?; let UnplayedItemCount: Int?; let PlaybackPositionTicks: Int64? }
+    struct UD: Decodable, Hashable { let Played: Bool?; let IsFavorite: Bool?; let PlayedPercentage: Double?; let UnplayedItemCount: Int?; let PlaybackPositionTicks: Int64?
+        /// When this user last played it (series Play picks the most recent episode in progress)
+        var LastPlayedDate: String? = nil }
     var id: String { Id }
     var backdropId: String? { (BackdropImageTags ?? []).isEmpty ? ParentBackdropItemId : Id }
     var posterId: String { `Type` == "Episode" ? (SeriesId ?? Id) : Id }
@@ -1076,7 +1078,7 @@ final class Emby: ObservableObject {
     }
 
     func episodes(_ seriesId: String) async -> [Item] {
-        let r: ItemList? = try? await get("/Shows/\(seriesId)/Episodes", ["UserId": userId, "Fields": "Overview"])
+        let r: ItemList? = try? await get("/Shows/\(seriesId)/Episodes", ["UserId": userId, "Fields": "Overview,UserDataLastPlayedDate"])
         return r?.Items ?? []
     }
 
@@ -1093,6 +1095,15 @@ final class Emby: ObservableObject {
     }
 
     // MARK: Watched / favorites / play
+
+    /// The server took a watched / unwatched mark on a whole show or season: its episodes follow it here too, and
+    /// their saved positions go (the server clears them), so old ticks or a Resume ring can't outlive the mark.
+    func notePlayed(_ ids: [String], _ v: Bool) {
+        guard !ids.isEmpty else { return }
+        var p = played
+        for i in ids { p[i] = v; positions[i] = 0 }
+        played = p
+    }
 
     func isPlayed(_ it: Item) -> Bool {
         if let p = played[it.id] { return p }
@@ -1318,6 +1329,8 @@ final class Emby: ObservableObject {
             toast = BadgeRollback.failureToast
             return false
         }
+        // Pages showing this item (or its show/season) read their episodes, counts and Play target again
+        if ok { NotificationCenter.default.post(name: .covePlayedChanged, object: nil, userInfo: ["id": id, "played": v]) }
         if name != nil { await Trakt.shared.setWatched(itemId: id, v, emby: self) }   // a click, not the player or a sync
         return ok
     }
@@ -1380,8 +1393,9 @@ final class Emby: ObservableObject {
         if it.isSeries {
             let eps = await episodes(it.id)
             let next = await nextUp(it.id)
-            if let e = next ?? eps.first(where: { !isPlayed($0) }) ?? eps.first {
-                playing = PlayRequest(item: e, start: resumeAt(e))
+            if let p = SeriesPlayTarget.pick(episodes: eps, nextUp: next, resumeAt: { resumeAt($0) }, isPlayed: { isPlayed($0) }) {
+                DebugLog.write(SeriesPlayTarget.logLine(p))
+                playing = PlayRequest(item: p.item, start: resumeAt(p.item))
             }
         } else if it.isBox {
             if let f = await children(it.id).first { playing = PlayRequest(item: f) }

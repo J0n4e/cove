@@ -307,7 +307,13 @@ final class WatchHistoryStore: ObservableObject {
             self?.data.removeAll()
             self?.generation += 1
         }
+        // A watched / unwatched mark changes "x of y episodes watched" and the ✓ counts: load them again
+        playedWatch = PlayedChangeWatch { [weak self] _, _ in
+            self?.data.removeAll()
+            self?.generation += 1
+        }
     }
+    private var playedWatch: PlayedChangeWatch?
 
     func key(_ emby: Emby, _ itemId: String) -> String { emby.server.lowercased() + "|" + emby.userId + "|" + itemId }
 
