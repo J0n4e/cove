@@ -287,10 +287,7 @@ final class SavedViewStore: ObservableObject {
     /// Removes the view and its place in Settings → Libraries' order.
     func delete(_ id: String, defaults: UserDefaults = .standard) {
         views.removeAll { $0.id == id }; persist()
-        if let saved = defaults.string(forKey: NavOrder.key) {
-            let kept = saved.split(separator: ",").map(String.init).filter { $0 != SavedViewNav.prefix + id }
-            defaults.set(kept.joined(separator: ","), forKey: NavOrder.key)
-        }
+        NavOrder.removeEverywhere(SavedViewNav.prefix + id, defaults: defaults)
     }
 
     /// Settings → Libraries' Sidebar / Home boxes.

@@ -377,7 +377,8 @@ struct HomeSettings: View {
 /// settings files never contain them.
 enum InternalPrefs {
     static let keys: Set<String> = ["server", "token", "uid", "servers", "did", "importedEmbyFlix",
-                                    "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key]
+                                    "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key,
+                                    NavOrder.legacyServersKey, NavOrder.legacyActiveKey, NavOrder.lastServerKey]
     static let prefixes = ["jellyfin-"]
     static func contains(_ key: String) -> Bool { keys.contains(key) || prefixes.contains { key.hasPrefix($0) } }
 }
@@ -540,7 +541,8 @@ struct LibrariesSettings: View {
     @AppStorage("similarLayout") private var similarLayout = "row"
     @AppStorage("castSize") private var castSize = "normal"
     @AppStorage("moviePage") private var moviePage = "banner"
-    @AppStorage(NavOrder.key) private var navOrder = ""
+    @ObservedObject private var navStore = NavOrderStore.shared   // per-server order (NavOrderStore)
+    private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @AppStorage("showEpisodeDescription") private var showEpDesc = true
     @AppStorage("episodeLayoutTV") private var epLayout = "row"
     @AppStorage("seasonLayoutTV") private var seasonLayout = "row"
@@ -775,7 +777,7 @@ struct LibrariesSettings: View {
     /// Splits a table order back into the library order and the sections' places.
     func applyOrder(_ rows: [String]) {
         // hidden views keep their stored places around the reordered visible rows
-        navOrder = SavedViewOrder.merge(rows, into: allRows).joined(separator: ",")
+        navStore.save(SavedViewOrder.merge(rows, into: allRows).joined(separator: ","), server: emby.server)
         let byId = Dictionary(emby.libs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         emby.libs = rows.compactMap { byId[$0] }
     }

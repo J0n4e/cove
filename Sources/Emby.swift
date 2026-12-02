@@ -1015,7 +1015,7 @@ final class Emby: ObservableObject {
         let up = showUp ? await feed(.nextUp, limit: 20).filter { !started.contains($0.id) } : []
         if !up.isEmpty { rows.append(Row(title: "Up Next", items: up, feed: .nextUp)) }
         // Libraries and saved views in Settings → Libraries' order (a view's Home box adds its row)
-        let order = UserDefaults.standard.string(forKey: NavOrder.key) ?? ""
+        let order = NavOrder.stored(server: server, libIds: libs.map(\.id))   // this server's order
         let views = SavedViewStore.load(from: SavedViewStore.defaultURL)
         for e in SavedViewOrder.entries(order, libs: libs, views: views, server: server, home: true) {
             switch e {
