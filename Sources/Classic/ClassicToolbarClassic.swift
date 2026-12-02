@@ -22,7 +22,8 @@ struct ClassicTopNavCenterClassic: View {
 struct ClassicTopNavButtonsClassic: View {
     @AppStorage("accent") private var accentName = "red"
     @EnvironmentObject var emby: Emby
-    @AppStorage(NavOrder.key) private var navOrder = ""
+    @ObservedObject private var navStore = NavOrderStore.shared   // per-server order (NavOrderStore)
+    private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @ObservedObject private var nav = ClassicNavState.shared
     @ObservedObject private var savedViews = SavedViewStore.shared
     @Namespace private var hoverNS   // Settings → Hover effect → Sliding light glides in it

@@ -63,7 +63,8 @@ struct ClassicHomeView: View {
     @State private var titleBarH: CGFloat = 0
     @State private var reloadToken = 0
     @AppStorage("navStyle") private var navStyle = "sidebar"   // Settings → General → Appearance: "sidebar" or "topbar"
-    @AppStorage(NavOrder.key) private var navOrder = ""
+    @ObservedObject private var navStore = NavOrderStore.shared   // per-server order (NavOrderStore)
+    private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @ObservedObject private var savedViews = SavedViewStore.shared
 
     @AppStorage(ToolbarStyle.key) private var toolbarStyleRaw = ToolbarStyle.defaultValue.rawValue
@@ -424,7 +425,8 @@ struct ClassicTopNavBar: View {
 
 struct ClassicTopNavButtons: View {
     @EnvironmentObject var emby: Emby
-    @AppStorage(NavOrder.key) private var navOrder = ""
+    @ObservedObject private var navStore = NavOrderStore.shared   // per-server order (NavOrderStore)
+    private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @ObservedObject private var nav = ClassicNavState.shared
     @ObservedObject private var savedViews = SavedViewStore.shared
     @AppStorage("topBarLabels") private var labels = "both"   // Settings → General: "both", "names" or "icons"
