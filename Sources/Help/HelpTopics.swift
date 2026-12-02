@@ -212,6 +212,7 @@ enum HelpTopics {
                   sections: [
                     HelpSection(heading: "Buttons", blocks: [
                         .bullets(["Play starts from the beginning. Resume (↻ with a time) goes on where you stopped.",
+                                  "On a show's page, Play picks the episode you're in the middle of (also when you're re-watching one you'd already watched), otherwise the next episode to watch.",
                                   "Trailer plays the trailer, when the server has one.",
                                   "✓ Watched marks it as watched or unwatched.",
                                   "♡ Favorite adds it to your Favorites.",

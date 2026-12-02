@@ -38,7 +38,10 @@ final class DetailModel: ObservableObject {
         liveWatch = ItemChangeWatch { [weak self] fresh in self?.itemsChanged(fresh) }
         // A playback stopped: a series asks again for its next episode and the episodes' progress
         stopWatch = PlaybackStopWatch { [weak self] id, _ in self?.playbackStopped(id) }
+        // Marked watched / unwatched (this show, a season or an episode): counts, ticks and Play follow at once
+        playedWatch = PlayedChangeWatch { [weak self] id, v in self?.playedChanged(id, v) }
     }
+    private var playedWatch: PlayedChangeWatch?
     private var liveWatch: ItemChangeWatch?
     private var stopWatch: PlaybackStopWatch?
     private let liveTask = TaskHolder()
@@ -62,17 +65,51 @@ final class DetailModel: ObservableObject {
 
     /// After a stop the server needs a moment to save; then a series' episodes and Next Up are read again.
     func playbackStopped(_ id: String) {
-        guard item.isSeries, let source else { return }
-        let sid = item.id
+        guard item.isSeries, source != nil else { return }
         liveTask.task = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(LiveRefresh.afterStopDelay * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            let eps = await source.episodes(sid)
-            let next = await source.nextUp(sid)
-            guard !Task.isCancelled, let self else { return }
-            if !eps.isEmpty { self.kids = eps }
-            self.nextEp = next ?? self.kids.first { !source.isPlayed($0) } ?? self.kids.first
+            await self?.reloadSeriesState()
         }
+    }
+
+    /// The server took a watched / unwatched mark. For this show, one of its seasons or one of its episodes, the
+    /// episodes (ticks, "x of y watched"), Next Up and the Play target are read again right away; a show or season
+    /// mark first carries over to its episodes in the app's state, so no old tick survives until a relaunch.
+    func playedChanged(_ id: String, _ v: Bool) {
+        guard item.isSeries, let source else { return }
+        let affected: [Item]
+        if id == item.id { affected = kids }
+        else if let s = seasonItems.first(where: { $0.id == id }) {
+            affected = kids.filter { ($0.ParentIndexNumber ?? -1) == (s.IndexNumber ?? -2) }
+        } else if kids.contains(where: { $0.id == id }) { affected = [] }
+        else { return }
+        source.notePlayed(affected.map(\.id), v)
+        DebugLog.write("series page: watched mark on \(id == item.id ? "show" : affected.isEmpty ? "episode" : "season") -> reload")
+        liveTask.task = Task { [weak self] in await self?.reloadSeriesState() }
+    }
+
+    /// Episodes, seasons (unwatched counts), Next Up and the Play target, read again.
+    func reloadSeriesState() async {
+        guard item.isSeries, let source else { return }
+        let sid = item.id
+        async let e = source.episodes(sid)
+        async let s = source.seasons(sid)
+        let eps = await e, ss = await s
+        let next = await source.nextUp(sid)
+        guard !Task.isCancelled else { return }
+        if !eps.isEmpty { kids = eps }
+        if !ss.isEmpty { seasonItems = ss }
+        choosePlayTarget(next)
+    }
+
+    /// The series' Play target: an episode in progress (even a re-watch of a watched one), else Next Up, else the
+    /// first episode (SeriesPlayTarget).
+    private func choosePlayTarget(_ next: Item?) {
+        guard let source else { return }
+        let p = SeriesPlayTarget.pick(episodes: kids, nextUp: next, resumeAt: { source.resumeAt($0) }, isPlayed: { source.isPlayed($0) })
+        if let p { DebugLog.write(SeriesPlayTarget.logLine(p)) }
+        nextEp = p?.item
     }
 
     func bind(_ source: DetailSource) { self.source = source }
@@ -103,7 +140,7 @@ final class DetailModel: ObservableObject {
             if let s = source.openSeason { season = s; source.openSeason = nil }
             let next = await source.nextUp(item.id)
             guard !Task.isCancelled else { return }
-            nextEp = next ?? kids.first { !source.isPlayed($0) } ?? kids.first
+            choosePlayTarget(next)
             if let first = kids.first {
                 let ff = await source.full(first.id)
                 guard !Task.isCancelled else { return }
