@@ -948,11 +948,8 @@ final class Emby: ObservableObject {
         if !f.isEmpty { q["Filters"] = f.joined(separator: ",") }
         if !genre.isEmpty { q["Genres"] = genre }
         if letter == "#" { q["NameLessThan"] = "A" } else if !letter.isEmpty { q["NameStartsWith"] = letter }
-        // Movies that belong to a collection are replaced by that collection (Emby does the grouping)
-        if groupCollections {
-            q["GroupItemsIntoCollections"] = "true"
-            if !types.contains("BoxSet") { q["IncludeItemTypes"] = types + ",BoxSet" }
-        }
+        // Movies that belong to a collection are replaced by that collection (the server does the grouping)
+        q.merge(Emby.groupParams(groupCollections, types: types, jellyfin: isJellyfin)) { $1 }
         // Added in the last N days (AddedWithin): Emby filters on the server (MinDateCreated)…
         q.merge(AddedWithin.serverParams(days: addedDays, jellyfin: isJellyfin)) { $1 }
         // …Jellyfin has no such parameter: read the library newest-first up to the cutoff and sort that here
@@ -961,6 +958,17 @@ final class Emby: ObservableObject {
         }
         // nil when the request failed: the caller keeps what it has (an empty list would end paging for good)
         return try? await get("/Users/\(userId)/Items", q)
+    }
+
+    /// "Group by Collection" query parameters. Emby reads GroupItemsIntoCollections; Jellyfin ignores it and
+    /// uses CollapseBoxSetItems instead. Never both. BoxSet is always among the types so collections show up.
+    /// (Also applies to the Jellyfin "Added within" fallback, which reuses this query: a collection is then
+    /// kept or dropped by its own DateCreated, not its newest film's.)
+    static func groupParams(_ on: Bool, types: String, jellyfin: Bool) -> [String: String] {
+        guard on else { return [:] }
+        var q = [jellyfin ? "CollapseBoxSetItems" : "GroupItemsIntoCollections": "true"]
+        if !types.split(separator: ",").contains("BoxSet") { q["IncludeItemTypes"] = types + ",BoxSet" }
+        return q
     }
 
     /// Jellyfin fallback of the "Added in the last N days" filter: the whole (recent) result in one answer, so the
