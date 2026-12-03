@@ -964,7 +964,7 @@ final class Emby: ObservableObject {
     /// uses CollapseBoxSetItems instead. Never both. BoxSet is always among the types so collections show up.
     /// (Also applies to the Jellyfin "Added within" fallback, which reuses this query: a collection is then
     /// kept or dropped by its own DateCreated, not its newest film's.)
-    static func groupParams(_ on: Bool, types: String, jellyfin: Bool) -> [String: String] {
+    nonisolated static func groupParams(_ on: Bool, types: String, jellyfin: Bool) -> [String: String] {
         guard on else { return [:] }
         var q = [jellyfin ? "CollapseBoxSetItems" : "GroupItemsIntoCollections": "true"]
         if !types.split(separator: ",").contains("BoxSet") { q["IncludeItemTypes"] = types + ",BoxSet" }
