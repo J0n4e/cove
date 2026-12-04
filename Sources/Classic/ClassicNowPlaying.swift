@@ -151,6 +151,7 @@ struct ClassicNowPlayingView: View {
                     let s = await emby.nowPlaying()
                     withAnimation(Glass3DTokens.Motion.slow) { sessions = s; fetchedAt = Date() }
                     loaded = true
+                    ActivityBadge.publish(sessions: s, .page)   // the badge shows exactly what the page shows
                 }
                 try? await Task.sleep(for: .seconds(NowPlayingLive.pollInterval))
             }
@@ -183,8 +184,7 @@ struct ClassicNowPlayingView: View {
     }
 }
 
-/// v1.19.0: subscribes to Jellyfin's Sessions messages while the page is shown (again after a reconnect) and
-/// feeds them into the page; unsubscribes when it goes away.
+/// v1.19.0: feeds Jellyfin's Sessions messages into the page (subscription: ActivityBadgeFeed at the root).
 private struct NowPlayingSocketFeed: ViewModifier {
     @EnvironmentObject var emby: Emby
     @Binding var sessions: [ActiveSession]
@@ -197,26 +197,20 @@ private struct NowPlayingSocketFeed: ViewModifier {
             .onReceive(emby.syncPlay.sessions) { all in
                 guard live else { return }
                 withAnimation(Glass3DTokens.Motion.slow) { sessions = Emby.playingSessions(all); fetchedAt = Date() }
+                ActivityBadge.publish(sessions: all, .socket)
                 loaded = true
                 lastPush = Date()
             }
             .onReceive(emby.syncPlay.$connected.removeDuplicates()) { up in
-                if up { subscribe() } else { lastPush = nil }   // down: the 5 s polling takes over
+                if !up { lastPush = nil }   // down: the 5 s polling takes over
             }
-            .onDisappear {
-                let sp = emby.syncPlay
-                Task { await sp.sendSocketText(NowPlayingLive.stopText) }
-            }
+            // The SessionsStart subscription itself is owned by ActivityBadgeFeed at the root (it also feeds the
+            // badge), so leaving this page no longer sends SessionsStop.
     }
 
     private var live: Bool {
         NowPlayingLive.source(isJellyfin: emby.isJellyfin, liveSetting: SyncPlayService.liveSocketDefault(),
                               socketConnected: emby.syncPlay.connected) == .socket
-    }
-    private func subscribe() {
-        guard live else { return }
-        let sp = emby.syncPlay
-        Task { await sp.sendSocketText(NowPlayingLive.startText) }
     }
 }
 
