@@ -288,12 +288,12 @@ struct ClassicHomeView: View {
             while !Task.isCancelled {
                 // Not while the app is hidden or fully covered: nobody sees the count (refreshed within 20 s of coming back)
                 if AppVisibility.isVisible {
-                    let n = await emby.nowPlaying().count
-                    if nav.activeCount != n { nav.activeCount = n }      // publish only real changes
+                    ActivityBadge.publish(sessions: await emby.nowPlaying(), .poll)   // only real changes are published
                 }
-                try? await Task.sleep(for: .seconds(20))
+                try? await Task.sleep(for: .seconds(ActivityBadge.pollInterval))
             }
         }
+        .modifier(ActivityBadgeFeed())   // live Sessions (Jellyfin socket) + refresh right after Cove's playback stops
         .onChange(of: sel) { path = NavigationPath(); query = "" }
         // Typing a search on a page opened from results (an actor, a movie) goes back to the results
         .onChange(of: query) {
