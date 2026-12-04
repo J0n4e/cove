@@ -310,6 +310,7 @@ enum HelpTopics {
                         .bullets(["Play collection starts the first film and plays the others one after another.",
                                   "Resume goes on with the film you stopped in.",
                                   "A collection counts as watched when all its films are watched. ✓ on the collection marks all of them.",
+                                  "On Jellyfin, a collection poster shows a row of silver discs along its bottom, one per film (up to 6). On Emby the server's own poster artwork shows them instead.",
                                   "⋯ → Rewatch “name”… marks all films unwatched and plays the collection from the first film. Mark all films unwatched / watched is in the same menu."]),
                         .place("Library → Collections"),
                     ]),
