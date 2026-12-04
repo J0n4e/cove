@@ -596,7 +596,8 @@ final class PosterGridCell: NSCollectionViewItem {
         poster.cornerRadius = look.radius
         // The badges are always in this picture, at rest and on hover (no swap: the same pixels, zoomed)
         let key = PosterGridCell.decorKey(played: played, unwatched: unwatched, fav: fav,
-                                          rating: rating, progress: progress, accent: accent)
+                                          rating: rating, progress: progress, accent: accent,
+                                          discs: CollectionDiscs.count(item, emby: emby))
         decor.contents = Raster.image(key, scale: scale, pad: 0) {
             PosterDecor(item: item, played: played, fav: fav, progress: progress, accent: Theme.accent(accent), look: look,
                         badges: true)
@@ -705,8 +706,8 @@ final class PosterGridCell: NSCollectionViewItem {
 
     /// The decor picture's cache key: nothing about the hover in it (the badges never change on hover)
     static func decorKey(played: Bool, unwatched: Int, fav: Bool, rating: Int?, progress: Int,
-                         accent: String) -> String {
-        "gridDecor|true|\(played)|\(unwatched)|\(fav)|\(rating ?? 0)|\(progress)|\(accent)|true"
+                         accent: String, discs: Int = 0) -> String {
+        "gridDecor|true|\(played)|\(unwatched)|\(fav)|\(rating ?? 0)|\(progress)|\(accent)|true" + (discs > 0 ? "|d\(discs)" : "")
     }
 
     /// A picture arriving later fades in (the layer's own implicit animation) and goes to the screen with the
