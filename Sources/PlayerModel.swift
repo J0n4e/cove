@@ -182,6 +182,7 @@ final class PlayerModel: ObservableObject {
         self.emby = emby
         Self.active = self
         self.req = req
+        dlog("play: \(req.item.Name) (\(req.item.Id))\(pendingSeek > 0 ? " from \(fmt(pendingSeek))" : "")\(req.collection.map { " · collection film \($0.index + 1) of \($0.items.count)" } ?? "")")
         sub = req.sub; quality = req.maxBitrate ?? 0
         // Playback Insight: asked in parallel with the usual work, waited for at most 1.5 s (never blocks playback)
         let freshStart = seek == nil

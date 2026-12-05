@@ -406,7 +406,10 @@ struct ClassicPlayerView: View {
         .onChange(of: model.playing) { RemoteControls.update(item, model) }
         .onChange(of: model.duration) { RemoteControls.update(item, model) }
         .onChange(of: Int(model.time / 10)) { RemoteControls.update(item, model) }
-        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { n in
+            // Only the item playing here, really at its end: a stray end (another item, or a just-seeked resume
+            // stream) used to start the next film/episode from 0 instead of resuming (PlaybackEnd.swift)
+            guard model.acceptEnd(n.object as AnyObject?) else { return }
             if emby.syncPlay.group.itemEnded() { return }   // SyncPlay phase 4: the group's next item
             if let c = req.cinema { PlayerUIModel.quietNextStart = true; model.stop(); emby.playing = c.next; return }   // Cinema mode
             if let n = ui.shouldAutoPlayNext(autoNext: autoNext, item) { play(n, auto: true) } else { close() }
