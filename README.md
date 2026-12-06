@@ -177,3 +177,5 @@ VERSION=v1.18.14 ./make-app.sh   # set the version shown in the app (default: la
 ## License
 
 See [LICENSE](LICENSE).
+
+Jellyfin logo © Jellyfin contributors, CC BY-SA 4.0; Emby is a trademark of Emby LLC, used to identify the server.
