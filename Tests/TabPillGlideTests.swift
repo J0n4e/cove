@@ -24,18 +24,26 @@ final class TabPillGlideTests: XCTestCase {
         XCTAssertNotNil(TabPillGlide.animation(from: "home", to: "a", visible: ["home", "a"], reduceMotion: false))
     }
 
-    func testBothStylesUseOneMatchedPill() throws {
+    func testBothStylesUseOneAnchoredGlidingPill() throws {
         let glide = try src("Sources/Classic/TabPillGlide.swift")
-        XCTAssertTrue(glide.contains("matchedGeometryEffect(id: TabPillGlide.id, in: ns)"))
-        XCTAssertTrue(glide.contains(".transition(.identity)"), "no crossfade double capsule")
+        XCTAssertTrue(glide.contains("anchorPreference(key: TabPillFramesKey.self"), "tabs report their frames")
+        XCTAssertTrue(glide.contains("backgroundPreferenceValue(TabPillFramesKey.self)"), "one capsule in the bar")
+        XCTAssertTrue(glide.contains(".offset(x: r.minX, y: r.minY)"), "the capsule's frame is what animates")
+        XCTAssertTrue(glide.contains("anchors[state.sel]"), "position from the animated selection only")
+        XCTAssertTrue(glide.contains("withAnimation(a) { pill.sel = new }"))
+        XCTAssertFalse(glide.contains("matchedGeometryEffect"), "matched geometry didn't glide (beta 30)")
         XCTAssertTrue(glide.contains("accessibilityReduceMotion"))
         XCTAssertTrue(glide.contains("glassEffect(.clear.interactive(), in: Capsule())"), "the glass moves with the pill")
         for f in ["Sources/Classic/ClassicToolbarClassic.swift", "Sources/Classic/ClassicRoot.swift"] {
             let s = try src(f)
-            XCTAssertTrue(s.contains("@Namespace private var pillNS"), f)
-            XCTAssertTrue(s.contains("TabPillFollow(sel: nav.sel, pill: $pill"), f)
+            XCTAssertTrue(s.contains("TabPillFollow(sel: nav.sel"), f)
+            XCTAssertTrue(s.contains(".modifier(TabPillBackground {"), f)
+            XCTAssertTrue(s.contains(".tabPillAnchor("), f)
+            XCTAssertFalse(s.contains("pill ?? nav.sel"), "\(f): the capsule never follows nav.sel directly")
         }
-        XCTAssertTrue(try src("Sources/Classic/ClassicToolbarClassic.swift").contains("TabPillBackground(shown:"))
-        XCTAssertTrue(try src("Sources/Classic/Glass3DToolbar.swift").contains("TabPillBackground(shown: pillOn, ns: ns)"))
+    }
+
+    func testSharedStateSurvivesRebuilds() {
+        XCTAssertTrue(TabPillState.shared === TabPillState.shared)
     }
 }
