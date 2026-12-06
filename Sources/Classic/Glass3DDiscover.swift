@@ -64,7 +64,7 @@ struct ClassicDiscoverView: View {
         .background(bg)
         .overlay(alignment: .bottom) { undoToast }
         .modifier(DiscoverLifecycle(model: model, session: session, hidden: hidden, length: length, undo: $undo))
-        .onAppear { lengthRaw = DiscoverLength.migrated(lengthRaw) }   // the retired "Under 1h30" → Any length
+        .onAppear { lengthRaw = DiscoverLength.migrated(lengthRaw) }   // the retired "Under 1h30" → New for you
     }
 
     /// Loading, error or nothing to suggest.
@@ -142,7 +142,7 @@ private struct DiscoverLifecycle: ViewModifier {
 }
 
 /// The page title (the section's name from Settings → Libraries), a grey line under it, and the chips
-/// (Any length · Rewatch · An episode or two). Drawn above Tonight's pick (zIndex) so the chips always take clicks.
+/// (New for you · Rewatch · Episodes). Drawn above Tonight's pick (zIndex) so the chips always take clicks.
 struct DiscoverHeader: View {
     let title: String
     @Binding var length: String
