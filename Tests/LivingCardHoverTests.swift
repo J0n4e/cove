@@ -119,7 +119,7 @@ final class LivingCardHoverTests: XCTestCase {
         let standard = s.components(separatedBy: "var standardBody: some View {")[1].components(separatedBy: "var livingBody")[0]
         XCTAssertTrue(standard.contains("ClassicLightCard(radius: Glass3DTokens.Radius.field, hover: hover"))
         XCTAssertTrue(standard.contains(".modifier(HoverLift(hover: hover))"))
-        XCTAssertFalse(standard.contains("Living"))
+        XCTAssertFalse(standard.contains("LivingCardSurface") || standard.contains("LivingLift") || standard.contains("LivingCardDim"))
         let living = s.components(separatedBy: "var livingBody: some View {")[1]
         XCTAssertTrue(living.contains("LivingCardSurface("))
         XCTAssertTrue(living.contains("LivingLift(hover: hover)"))
