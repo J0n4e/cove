@@ -461,7 +461,7 @@ struct FrostedAboutCard: ViewModifier {
 struct AboutSpecularRim: View {
     let radius: CGFloat
     var body: some View {
-        let S = Glass3DTokens.Specular.self
+        let S = Glass3DTokens.DetailRim.self
         ZStack {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(LinearGradient(colors: [.white.opacity(S.outerTop), .white.opacity(S.outerBottom)],

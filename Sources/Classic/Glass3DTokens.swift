@@ -160,7 +160,7 @@ enum Glass3DTokens {
 
     // MARK: Detail page, below the fold (Cast & Crew, About)
     /// The light specular edges of the cast cards and the About card (brighter top-left, low opacity).
-    enum Specular {
+    enum DetailRim {
         /// Cast cards: one 1 pt gradient stroke
         static let castTop = 0.32
         static let castBottom = 0.06

@@ -198,10 +198,10 @@ struct ClassicCastTile: View {
             .frame(width: photo.width, height: photo.height)
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(Glass3DTokens.Specular.castTop),
-                                                           .white.opacity(Glass3DTokens.Specular.castBottom)],
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(Glass3DTokens.DetailRim.castTop),
+                                                           .white.opacity(Glass3DTokens.DetailRim.castBottom)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                                   lineWidth: Glass3DTokens.Specular.width)
+                                   lineWidth: Glass3DTokens.DetailRim.width)
                     .allowsHitTesting(false)
             }
             // Favorites show a small heart top left, as posters do

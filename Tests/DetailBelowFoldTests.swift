@@ -11,11 +11,11 @@ final class DetailBelowFoldTests: XCTestCase {
         XCTAssertEqual(T.Radius.castCard, 10)
         XCTAssertEqual(T.Space.moreLikeThis, 12)
         XCTAssertEqual(T.Motion.castHoverScale, 1.03)
-        XCTAssertEqual(T.Specular.width, 1)
-        XCTAssertEqual(T.Specular.innerInset, 1)
-        XCTAssertGreaterThan(T.Specular.outerTop, T.Specular.innerTop)       // inner rim is fainter
-        XCTAssertGreaterThan(T.Specular.castTop, T.Specular.castBottom)      // brighter top-left
-        XCTAssertLessThan(T.Specular.castTop, 0.5)                           // low opacity
+        XCTAssertEqual(T.DetailRim.width, 1)
+        XCTAssertEqual(T.DetailRim.innerInset, 1)
+        XCTAssertGreaterThan(T.DetailRim.outerTop, T.DetailRim.innerTop)       // inner rim is fainter
+        XCTAssertGreaterThan(T.DetailRim.castTop, T.DetailRim.castBottom)      // brighter top-left
+        XCTAssertLessThan(T.DetailRim.castTop, 0.5)                           // low opacity
     }
 
     // MARK: Warm tint sampler
