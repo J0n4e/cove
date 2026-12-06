@@ -237,8 +237,10 @@ struct CachedImage<Content: View>: View {
                 if shownURL == url { return }
                 if let img = ImageCache.shared.cached(url) { phase = .success(Image(nsImage: img)); shownURL = url; return }
                 // A preview not decoded yet is decoded off the main thread (it's cached for the next time)
-                let blur = BlurHash.cachedPreview(for: url) ?? (BlurHash.key(for: url) == nil ? nil
-                    : await Task.detached(priority: .userInitiated) { BlurHash.preview(for: url) }.value)
+                var blur = BlurHash.cachedPreview(for: url)
+                if blur == nil, BlurHash.key(for: url) != nil {
+                    blur = await Task.detached(priority: .userInitiated) { BlurHash.preview(for: url) }.value
+                }
                 if Task.isCancelled { return }
                 if let blur { phase = .success(Image(nsImage: blur)) }
                 else if case .success = phase {} else { phase = .empty }
