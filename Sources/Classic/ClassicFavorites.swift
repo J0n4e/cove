@@ -118,7 +118,7 @@ struct ClassicFavoriteGridView: View {
                        insets: NSEdgeInsets(top: 0, left: 32, bottom: 24, right: 32),
                        header: AnyView(ClassicPageTitle(text: title, icon: "heart.fill")
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Glass3DTokens.Space.page).padding(.top, 24)),
-                       topInset: g.safeAreaInsets.top, spacing: Glass3DTokens.Space.l, lineSpacing: 22,
+                       topInset: g.safeAreaInsets.top,
                        open: { ClassicNavState.shared.open($0) })
             .ignoresSafeArea(edges: .top)
             .modifier(ClassicGridTopFade())   // the AppKit grid: soft fade under the bar

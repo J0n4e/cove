@@ -10,6 +10,8 @@ enum Glass3DTokens {
         static let card: CGFloat = 12
         /// Cast & Crew portrait cards on detail pages (owner)
         static let castCard: CGFloat = 10
+        /// Library grid posters (PosterGrid): soft corners, the same as the cast cards (owner)
+        static let poster: CGFloat = 10
         static let panel: CGFloat = 14
         static let row: CGFloat = 10
         static let field: CGFloat = 8
@@ -113,6 +115,41 @@ enum Glass3DTokens {
         static let page: CGFloat = 32
         /// Wide page side inset (detail pages, library)
         static let pageWide: CGFloat = 40
+        /// Gap between library grid posters, across and down (PosterGrid; owner: 16–20 pt)
+        static let posterGutter: CGFloat = 18
+    }
+
+    // MARK: Library grid poster shadows (PosterGrid)
+    /// Two layered shadows under every grid poster: a tight dark contact shadow plus a wide, faint ambient one.
+    /// In Living card mode the hovered poster's colour glow takes the ambient shadow's place.
+    enum PosterShadow {
+        static let contact = Shadow(radius: 3, y: 2, opacity: 0.45)
+        static let ambient = Shadow(radius: 18, y: 8, opacity: 0.22)
+    }
+
+    // MARK: A–Z index (library pages, right edge)
+    /// The slim frosted capsule with the letters, and the glass indicator behind the active / hovered letter.
+    enum AZIndex {
+        /// Capsule width = each letter's hit area (the whole width)
+        static let width: CGFloat = 26
+        static let letterSize: CGFloat = 11
+        /// Light fill over the frosted material: at rest and while the pointer is on the capsule
+        static let restFill = 0.04
+        static let hoverFill = 0.10
+        /// The 1 pt specular border: brighter top, faint bottom
+        static let rimWidth: CGFloat = 1
+        static let rimTop = 0.40
+        static let rimBottom = 0.08
+        /// The indicator pill behind the active / hovered letter
+        static let indicator: CGFloat = 20
+        static let indicatorFill = 0.30
+        static let indicatorRimTop = 0.75
+        static let indicatorRimBottom = 0.20
+        /// Letters without the indicator
+        static let letterOpacity = 0.62
+        /// The capsule brightening on hover, and the indicator gliding to the next letter
+        static let hover = Motion.fast
+        static let glide = Motion.spring
     }
 
     // MARK: Animation
