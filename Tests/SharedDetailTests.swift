@@ -98,10 +98,10 @@ final class SharedDetailTests: XCTestCase {
         XCTAssertEqual(m.seasonItems.map(\.Id), ["s1", "s2"])
         XCTAssertEqual(m.epLangs.map(\.code), ["english", "french"])
         XCTAssertTrue(m.includedIn.isEmpty)
-        // full, then episodes and seasons together, then next up, the first episode's subtitles, Included In, similar
-        XCTAssertEqual(f.calls.first, "full:show")
-        XCTAssertEqual(Set(f.calls[1...2]), ["episodes", "seasons"])
-        XCTAssertEqual(Array(f.calls[3...]), ["nextUp", "full:sp1", "collections", "similar"])
+        // the same requests, started together; the first episode's subtitles only once the episodes are in
+        XCTAssertEqual(f.calls.count, 7)
+        XCTAssertEqual(Set(f.calls), ["full:show", "episodes", "seasons", "nextUp", "full:sp1", "collections", "similar"])
+        XCTAssertLessThan(f.calls.firstIndex(of: "episodes")!, f.calls.firstIndex(of: "full:sp1")!)
         XCTAssertEqual(m.seasonNumbers, [1, 2, 0])          // Specials last
         XCTAssertEqual(m.seasonTitle(2), "Season Two")
         XCTAssertEqual(m.seasonTitle(3), "Season 3")
@@ -112,7 +112,7 @@ final class SharedDetailTests: XCTestCase {
         let f = Fake(); f.fulls = ["m": movieFull()]
         let movie = DetailModel(item: item("m", "Movie"), defaults: freshDefaults()); movie.bind(f)
         await movie.load()
-        XCTAssertEqual(f.calls, ["full:m", "collections", "similar"])
+        XCTAssertEqual(f.calls.sorted(), ["collections", "full:m", "similar"])
 
         f.calls = []
         let ep = DetailModel(item: item("e", "Episode"), defaults: freshDefaults()); ep.bind(f)
@@ -122,7 +122,7 @@ final class SharedDetailTests: XCTestCase {
         f.calls = []; f.kids = [item("a", "Movie"), item("b", "Movie")]
         let box = DetailModel(item: item("b", "BoxSet"), defaults: freshDefaults()); box.bind(f)
         await box.load()
-        XCTAssertEqual(f.calls, ["full:b", "children", "similar"])
+        XCTAssertEqual(f.calls.sorted(), ["children", "full:b", "similar"])
         XCTAssertEqual(box.kids.map(\.Id), ["a", "b"])
     }
 
@@ -136,7 +136,8 @@ final class SharedDetailTests: XCTestCase {
         XCTAssertNil(m.full)
         XCTAssertTrue(m.kids.isEmpty)
         XCTAssertNil(m.nextEp)
-        XCTAssertEqual(f.calls, ["full:show"])   // nothing after the cancelled step
+        XCTAssertTrue(m.similar.isEmpty)
+        XCTAssertFalse(f.calls.contains("full:sp1"))   // nothing after the cancelled step
     }
 
     // MARK: Season and next episode
