@@ -429,8 +429,6 @@ struct ClassicTopNavButtons: View {
     /// Width the sections may use (0 = not measured yet: show all)
     var available: CGFloat = 0
     @State private var widths: [String: CGFloat] = [:]
-    @Namespace private var pillNS   // the selected capsule glides between tabs in it (TabPillGlide)
-    @State private var pill: String?   // the capsule's selection: follows nav.sel with the tab spring
     @State private var shownIds: Set<String> = []   // tabs in the bar (not in More): only these glide
 
     struct Entry: Identifiable { let id: String; let title: String; let icon: String; var view: SavedView? = nil }
@@ -466,8 +464,8 @@ struct ClassicTopNavButtons: View {
     /// A tab in the bar: its selected capsule is the bar's gliding one.
     func barLabel(_ e: Entry) -> some View {
         ToolbarItemLabel(title: e.title, icon: e.icon, labels: labels, on: nav.sel == e.id,
-                         activity: e.id == "nowplaying", streams: nav.activeCount,
-                         pillNS: pillNS, pillOn: (pill ?? nav.sel) == e.id)
+                         activity: e.id == "nowplaying", streams: nav.activeCount, barPill: true)
+            .tabPillAnchor(e.id)   // the bar's gliding capsule sits at this frame when selected (TabPillGlide)
     }
 
     func item(_ e: Entry) -> some View {
@@ -491,6 +489,7 @@ struct ClassicTopNavButtons: View {
                                   selected: nav.sel, pick: select)
             }
         }
+        .modifier(TabPillBackground { ToolbarSelectedCapsule(on: true) })   // ONE capsule glides behind the tabs
         .padding(Glass3DTokens.Space.xs)
         .frame(height: Glass3DTokens.Toolbar.barHeight)
         .modifier(ToolbarBarSurface())   // steady tinted glass + hairline (macOS 26 and 14/15)
@@ -503,7 +502,7 @@ struct ClassicTopNavButtons: View {
             .fixedSize().hidden().allowsHitTesting(false)
         }
         .onPreferenceChange(ToolbarWidthsKey.self) { w in if w != widths { widths = w } }
-        .modifier(TabPillFollow(sel: nav.sel, pill: $pill, visible: shownIds))
+        .modifier(TabPillFollow(sel: nav.sel, visible: shownIds))
         .onChange(of: split.visible) { _, v in shownIds = Set(v) }
         .onAppear { shownIds = Set(split.visible) }
     }
