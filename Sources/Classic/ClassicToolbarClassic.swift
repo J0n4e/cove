@@ -28,6 +28,8 @@ struct ClassicTopNavButtonsClassic: View {
     @ObservedObject private var savedViews = SavedViewStore.shared
     @Namespace private var hoverNS   // Settings → Hover effect → Sliding light glides in it
     @StateObject private var slide = TopBarSlideState()
+    @Namespace private var pillNS   // the selected capsule glides between tabs in it (TabPillGlide)
+    @State private var pill: String?   // the capsule's selection: follows nav.sel with the tab spring
     @AppStorage("topBarLabels") private var labelSetting = "both"   // Settings → General: "both", "names" or "icons"
     /// The window is too narrow for the names: icons only, whatever Settings says.
     var compact = false
@@ -50,7 +52,8 @@ struct ClassicTopNavButtonsClassic: View {
                 if badge > 0 { CountBadge(count: badge) }
             }
                 .padding(.horizontal, labels == "names" ? 18 : 16).frame(height: 36)
-                .classicSelectedPill(on)   // only the selected section gets the banner Play button's glass pill
+                .modifier(ClassicTabSelectedLabel(on: on))   // the selected section's lettering and hover
+                .modifier(TabPillBackground(shown: (pill ?? nav.sel) == id, ns: pillNS) { ClassicTabGlass() })   // its glass pill glides
                 .modifier(Glass3DTabHover(on: on))   // the others: a lighter dark pill; hover sheen, lift and white label
                 .modifier(SectionHoverGlow(on: !on, slideId: id))   // the others: the chosen hover look (Sliding light: shared)
                 .contentShape(Capsule())
@@ -81,6 +84,7 @@ struct ClassicTopNavButtonsClassic: View {
         .padding(Glass3DTokens.Space.xs)
         .frame(height: 44)
         .classicClearGlass()
+        .modifier(TabPillFollow(sel: nav.sel, pill: $pill))
 
     }
 }
