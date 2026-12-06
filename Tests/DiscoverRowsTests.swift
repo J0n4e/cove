@@ -260,4 +260,27 @@ final class DiscoverRowsTests: XCTestCase {
             XCTAssertEqual(ids.count, Set(ids).count)
         }
     }
+
+    // MARK: pick crop
+
+    func testPickHeroHeightClamp() {
+        XCTAssertEqual(DiscoverCardLayout.heroHeight(forWidth: 600), 420)
+        XCTAssertEqual(DiscoverCardLayout.heroHeight(forWidth: 1280), 1280 * 0.42, accuracy: 0.001)
+        XCTAssertEqual(DiscoverCardLayout.heroHeight(forWidth: 3000), 620)
+    }
+
+    private func pickSource(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    func testPickCropSourceGuards() throws {
+        let home = try pickSource("Sources/Classic/ClassicHome.swift")
+        XCTAssertTrue(home.contains("var cropAnchor: Alignment = .center"), "Home's banner keeps a centred crop")
+        XCTAssertTrue(home.contains("var heightForWidth: ((CGFloat) -> CGFloat)? = nil"))
+        XCTAssertTrue(home.contains(".overlay(alignment: cropAnchor)"))
+        let disc = try pickSource("Sources/Classic/Glass3DDiscover.swift")
+        XCTAssertTrue(disc.contains("heightForWidth: DiscoverCardLayout.heroHeight(forWidth:), cropAnchor: .top"))
+        XCTAssertTrue(disc.contains(".clipped().contentShape(Rectangle())"))
+    }
 }
