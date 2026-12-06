@@ -81,7 +81,7 @@ struct CollectionCountBadge: View {
             Circle().fill(Color.black.opacity(0.55)).frame(width: hub, height: hub)
             Text("\(count)").cvFont(diameter * 0.4, weight: .semibold).foregroundColor(.white)
                 .lineLimit(1).minimumScaleFactor(0.6)
-                .shadow(color: .black.opacity(0.6), radius: 1.2, x: 0, y: 0.5)
+                .g3Shadow(Glass3DTokens.shadowSmall)
                 .frame(width: hub * 0.95)
         }
         .frame(width: diameter, height: diameter)
