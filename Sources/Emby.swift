@@ -517,11 +517,18 @@ final class Emby: ObservableObject {
     }
 
     /// Asks the server what it is ("Jellyfin Server" in ProductName) and remembers the answer per server.
-    static func detectJellyfin(_ s: String) async -> Bool? {
+    static func detectJellyfin(_ s: String) async -> Bool? { await publicInfo(s)?.jellyfin }
+
+    /// One /System/Info/Public read: whether it is Jellyfin, and its version.
+    static func publicInfo(_ s: String) async -> (jellyfin: Bool, version: String?)? {
         guard let u = URL(string: s + "/System/Info/Public"),
               let (data, _) = try? await Net.session.data(for: URLRequest(url: u, timeoutInterval: 10)),
               let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return ((j["ProductName"] as? String) ?? "").localizedCaseInsensitiveContains("jellyfin")
+        return Self.parseInfo(j)
+    }
+
+    nonisolated static func parseInfo(_ j: [String: Any]) -> (jellyfin: Bool, version: String?) {
+        (((j["ProductName"] as? String) ?? "").localizedCaseInsensitiveContains("jellyfin"), j["Version"] as? String)
     }
 
     func refreshServerKind() async {
@@ -529,18 +536,26 @@ final class Emby: ObservableObject {
         let key = "jellyfin-" + s.lowercased()
         isJellyfin = d.bool(forKey: key)
         ReportIssue.note(server: s, jellyfin: isJellyfin, version: d.string(forKey: "serverVersion-" + s.lowercased()))
-        guard let j = await Self.detectJellyfin(s) else { return }
+        guard let info = await Self.publicInfo(s) else { return }
+        let j = info.jellyfin
         d.set(j, forKey: key)
         if server == s { isJellyfin = j }       // the user may have switched server meanwhile
         if server == s { Task { await probeCoveHelper() } }   // optional plugin; never awaited by callers
-        // Server version for the bug report (Report an issue…), cached per server
-        if let u = URL(string: s + "/System/Info/Public"),
-           let (data, _) = try? await Net.session.data(for: URLRequest(url: u, timeoutInterval: 10)),
-           let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let v = o["Version"] as? String {
-            d.set(v, forKey: "serverVersion-" + s.lowercased())
-        }
+        // Server version for the bug report (Report an issue…), cached per server (same answer, no second request)
+        if let v = info.version { d.set(v, forKey: "serverVersion-" + s.lowercased()) }
         if server == s {
             ReportIssue.note(server: s, jellyfin: j, version: d.string(forKey: "serverVersion-" + s.lowercased()))
+        }
+    }
+
+    /// At launch: a server whose kind is already known gets checked in the background (Home doesn't wait);
+    /// an unknown one is still asked first, so the first requests use the right flavour.
+    func refreshServerKindForLaunch() async {
+        if d.object(forKey: "jellyfin-" + server.lowercased()) != nil {
+            isJellyfin = d.bool(forKey: "jellyfin-" + server.lowercased())
+            Task { await refreshServerKind() }
+        } else {
+            await refreshServerKind()
         }
     }
 
@@ -636,7 +651,7 @@ final class Emby: ObservableObject {
         resetSession()
         server = e.url; token = t; userId = u
         d.set(server, forKey: "server"); d.set(u, forKey: "uid")
-        await refreshServerKind()
+        await refreshServerKindForLaunch()
         await ensureLibs()      // the top bar lists every library whatever page shows first
         return .ok
     }
@@ -1011,38 +1026,75 @@ final class Emby: ObservableObject {
     func loadHome() async -> [Row] {
         lastFailure = nil
         await ensureLibs()
-        var rows: [Row] = []
-        let fromServer: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
-            ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"])
-        let resume = Array(await withLocalResume(fromServer?.Items ?? []).prefix(20))
-        if !resume.isEmpty { rows.append(Row(title: "Continue Watching", items: resume, feed: .resume)) }
-        // Up Next (Apple TV): the next episode of each show you're watching, minus ones already in Continue Watching
-        let started = Set(rows.first?.items.map { $0.id } ?? [])
         // Settings → Libraries → Sections → Up Next row (on by default)
         let showUp = UserDefaults.standard.object(forKey: "showUpNextRow") as? Bool ?? true
-        let up = showUp ? await feed(.nextUp, limit: 20).filter { !started.contains($0.id) } : []
-        if !up.isEmpty { rows.append(Row(title: "Up Next", items: up, feed: .nextUp)) }
         // Libraries and saved views in Settings → Libraries' order (a view's Home box adds its row)
         let order = NavOrder.stored(server: server, libIds: libs.map(\.id))   // this server's order
         let views = SavedViewStore.load(from: SavedViewStore.defaultURL)
-        for e in SavedViewOrder.entries(order, libs: libs, views: views, server: server, home: true) {
+        let entries = SavedViewOrder.entries(order, libs: libs, views: views, server: server, home: true)
+        // Every row is asked for at once; the rows are put back in their usual order afterwards
+        async let resumeItems = homeResume()
+        async let upItems = homeUpNext(showUp)
+        let libItems: [[Item]] = await withTaskGroup(of: (Int, [Item]).self) { g in
+            for (i, e) in entries.enumerated() { g.addTask { (i, await self.homeRowItems(e)) } }
+            var got: [(Int, [Item])] = []
+            for await r in g { got.append(r) }
+            return Self.inOrder(got, count: entries.count, empty: [])
+        }
+        var rows: [Row] = []
+        let resume = await resumeItems
+        if !resume.isEmpty { rows.append(Row(title: "Continue Watching", items: resume, feed: .resume)) }
+        // Up Next (Apple TV): the next episode of each show you're watching, minus ones already in Continue Watching
+        let started = Set(resume.map { $0.id })
+        let up = (await upItems).filter { !started.contains($0.id) }
+        if !up.isEmpty { rows.append(Row(title: "Up Next", items: up, feed: .nextUp)) }
+        for (i, e) in entries.enumerated() {
+            let items = libItems[i]
+            guard !items.isEmpty else { continue }
             switch e {
             case .library(let lib) where lib.visible && lib.onHome:
-                // "Latest" rows use Emby's own Latest list, like the Emby apps (newest titles, no collections,
-                // new episodes grouped under their show)
-                let items = lib.style == "latest" ? await latest(lib, limit: 20) : (await libraryItems(lib, limit: 20))?.Items ?? []
-                if !items.isEmpty { rows.append(Row(title: lib.title, items: items, libId: lib.id)) }
-            case .view(let v, let lib):
-                // The view's own filters and sort; "›" opens the view
-                let q = SavedViewQuery(v.filters, lib: lib)
-                let items = (await libraryItems(lib, limit: 20, sort: q.sort, desc: q.desc, watch: q.watch, genre: q.genre,
-                                                favorites: q.favorites, types: q.types, groupCollections: q.groupCollections,
-                                                addedDays: q.addedDays))?.Items ?? []
-                if !items.isEmpty { rows.append(Row(title: v.name, items: items, libId: SavedViewNav.id(v))) }
+                rows.append(Row(title: lib.title, items: items, libId: lib.id))
+            case .view(let v, _):
+                rows.append(Row(title: v.name, items: items, libId: SavedViewNav.id(v)))
             default: break
             }
         }
         return rows
+    }
+
+    /// Results gathered in finishing order, put back in their starting order (a missing one gives `empty`).
+    nonisolated static func inOrder<T>(_ got: [(Int, T)], count: Int, empty: T) -> [T] {
+        var out = Array(repeating: empty, count: count)
+        for (i, v) in got where out.indices.contains(i) { out[i] = v }
+        return out
+    }
+
+    private func homeResume() async -> [Item] {
+        let fromServer: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
+            ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"])
+        return Array(await withLocalResume(fromServer?.Items ?? []).prefix(20))
+    }
+
+    private func homeUpNext(_ show: Bool) async -> [Item] {
+        guard show else { return [] }
+        return await feed(.nextUp, limit: 20)
+    }
+
+    /// One Home library or saved-view row's titles (empty for an entry that has no Home row).
+    private func homeRowItems(_ e: NavEntry) async -> [Item] {
+        switch e {
+        case .library(let lib) where lib.visible && lib.onHome:
+            // "Latest" rows use Emby's own Latest list, like the Emby apps (newest titles, no collections,
+            // new episodes grouped under their show)
+            return lib.style == "latest" ? await latest(lib, limit: 20) : (await libraryItems(lib, limit: 20))?.Items ?? []
+        case .view(let v, let lib):
+            // The view's own filters and sort; "›" opens the view
+            let q = SavedViewQuery(v.filters, lib: lib)
+            return (await libraryItems(lib, limit: 20, sort: q.sort, desc: q.desc, watch: q.watch, genre: q.genre,
+                                       favorites: q.favorites, types: q.types, groupCollections: q.groupCollections,
+                                       addedDays: q.addedDays))?.Items ?? []
+        default: return []
+        }
     }
 
     /// Continue Watching = the server's list + what Cove has a saved position for that the server leaves out

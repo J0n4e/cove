@@ -118,51 +118,62 @@ final class DetailModel: ObservableObject {
 
     // MARK: Loading
 
-    /// Same requests in the same order as the pages always made: the item, then (series) episodes and seasons
-    /// together, the next episode and the first episode's subtitle languages, (collection) its titles, then
-    /// Included In and More Like This.
+    /// The same requests as the pages always made, now started together: the item, (series) episodes, seasons and
+    /// the next episode, (collection) its titles, Included In and More Like This. The first episode's subtitle
+    /// languages follow as soon as the episodes arrive. The results are written in the usual order, and a
+    /// cancelled load writes nothing more.
     func load() async {
         guard let source else { return }
-        let f = await source.full(item.id)
+        let id = item.id
+        let series = item.isSeries, box = item.isBox, episode = item.isEpisode
+        async let fullR = source.full(id)
+        async let epsR: [Item] = Self.when(series, []) { await source.episodes(id) }
+        async let ssR: [Item] = Self.when(series, []) { await source.seasons(id) }
+        async let nextR: Item? = Self.when(series, nil) { await source.nextUp(id) }
+        async let kidsR: [Item] = Self.when(box, []) { await source.children(id) }
+        async let inR: [Item] = Self.when(!episode && !box, []) { await source.collections(containing: id) }
+        async let simR: [Item] = Self.when(!episode, []) { await source.similar(id) }
+        let f = await fullR
         guard !Task.isCancelled else { return }
         full = f
         audioIdx = defaultAudio
         applyPreferredSub()
-        if item.isSeries {
-            async let eps = source.episodes(item.id)
-            async let ss = source.seasons(item.id)
-            let e = await eps
+        if series {
+            let e = await epsR
             guard !Task.isCancelled else { return }
             kids = e
-            let s = await ss
+            // The first episode's subtitle languages: asked for now, while the rest still arrives
+            let firstId = kids.first?.id
+            async let langR: Full? = Self.when(firstId != nil, nil) { await source.full(firstId ?? "") }
+            let s = await ssR
             guard !Task.isCancelled else { return }
             seasonItems = s
             if let s = source.openSeason { season = s; source.openSeason = nil }
-            let next = await source.nextUp(item.id)
+            let next = await nextR
             guard !Task.isCancelled else { return }
             choosePlayTarget(next)
-            if let first = kids.first {
-                let ff = await source.full(first.id)
-                guard !Task.isCancelled else { return }
-                epLangs = Self.subLangs(ff)
-            }
+            let ff = await langR
+            guard !Task.isCancelled else { return }
+            if firstId != nil { epLangs = Self.subLangs(ff) }
         }
-        else if item.isBox {
-            let c = await source.children(item.id)
+        else if box {
+            let c = await kidsR
             guard !Task.isCancelled else { return }
             kids = c
-            source.noteCollection(item.id, c)
+            source.noteCollection(id, c)
         }
-        if !item.isEpisode && !item.isBox {
-            let c = await source.collections(containing: item.id)
-            guard !Task.isCancelled else { return }
-            includedIn = c
-        }
-        if !item.isEpisode {
-            let s = await source.similar(item.id)
-            guard !Task.isCancelled else { return }
-            similar = s
-        }
+        let c = await inR
+        guard !Task.isCancelled else { return }
+        if !episode && !box { includedIn = c }
+        let sim = await simR
+        guard !Task.isCancelled else { return }
+        if !episode { similar = sim }
+    }
+
+    /// `run()` when `go`, else `empty` (a request a page of this kind doesn't make).
+    nonisolated static func when<T>(_ go: Bool, _ empty: T, _ run: () async -> T) async -> T {
+        if go { return await run() }
+        return empty
     }
 
     /// Fresh watch state for the episodes (after a playback ends), without reloading the whole page.
