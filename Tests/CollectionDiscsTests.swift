@@ -1,7 +1,7 @@
 import XCTest
 @testable import Cove
 
-/// Jellyfin collection posters get one silver disc per film (max 6, no text); Emby draws none (CoverArt bakes them).
+/// Jellyfin collection posters get one disc + the film count, bottom-left; Emby draws none (CoverArt bakes them).
 final class CollectionDiscsTests: XCTestCase {
     private func source(_ f: String) throws -> String {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -12,7 +12,6 @@ final class CollectionDiscsTests: XCTestCase {
         XCTAssertEqual(CollectionDiscs.count(0), 0)
         XCTAssertEqual(CollectionDiscs.count(1), 1)
         XCTAssertEqual(CollectionDiscs.count(6), 6)
-        XCTAssertEqual(CollectionDiscs.count(8), 6)
         XCTAssertEqual(CollectionDiscs.count(nil), 0)
         XCTAssertEqual(CollectionDiscs.count(-3), 0)
     }
@@ -23,7 +22,7 @@ final class CollectionDiscsTests: XCTestCase {
 
     func testJellyfinCollectionGetsDiscs() {
         XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: 3, knownFilms: nil, isJellyfin: true), 3)
-        XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: 8, knownFilms: nil, isJellyfin: true), 6)
+        XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: 8, knownFilms: nil, isJellyfin: true), 8)
         // the films Cove already fetched win over ChildCount
         XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: 7, knownFilms: 5, isJellyfin: true), 5)
         XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: nil, knownFilms: nil, isJellyfin: true), 0)
@@ -35,19 +34,8 @@ final class CollectionDiscsTests: XCTestCase {
         }
     }
 
-    func testRowOverlapsAndFits() {
-        XCTAssertEqual(CollectionDiscs.rowWidth(0, diameter: 30), 0)
-        XCTAssertEqual(CollectionDiscs.rowWidth(1, diameter: 30), 30)
-        XCTAssertLessThan(CollectionDiscs.stepShare, 1)   // each disc partly covers the previous one
-        // 6 discs stay inside the poster width with room for the inset
-        let w: CGFloat = 150
-        XCTAssertLessThan(CollectionDiscs.rowWidth(6, diameter: w * CollectionDiscs.diameterShare), w - 2 * PosterBadges.inset)
-    }
-
-    func testOverlayHasNoTextAndIsWiredIntoPosterBadges() throws {
-        let s = try source("Sources/Classic/Glass3DCollectionDiscs.swift")
-        XCTAssertFalse(s.contains("Text("), "discs carry no numbers or text")
-        XCTAssertTrue(s.contains("emby.isJellyfin"))
+    func testOverlayIsWiredIntoPosterBadges() throws {
+        XCTAssertTrue(try source("Sources/Classic/Glass3DCollectionDiscs.swift").contains("emby.isJellyfin"))
         XCTAssertTrue(try source("Sources/Classic/Glass3DPosterBadges.swift").contains("CollectionDiscsOverlay(item: item)"))
         XCTAssertTrue(try source("Sources/PosterGrid.swift").contains("discs: CollectionDiscs.count(item, emby: emby)"))
     }
@@ -58,5 +46,33 @@ final class CollectionDiscsTests: XCTestCase {
         XCTAssertNotEqual(a, b)
         XCTAssertEqual(a, PosterGridCell.decorKey(played: false, unwatched: 0, fav: false, rating: nil, progress: 0,
                                                   accent: "red", discs: 0))
+    }
+
+    // MARK: count badge
+
+    func testCountIsNotCapped() {
+        XCTAssertEqual(CollectionDiscs.count(12), 12)
+        XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: 40, knownFilms: nil, isJellyfin: true), 40)
+    }
+
+    func testZeroOrUnknownShowsNoBadge() {
+        XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: 0, knownFilms: nil, isJellyfin: true), 0)
+        XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: nil, knownFilms: 0, isJellyfin: true), 0)
+    }
+
+    func testEmbyShowsNoBadge() {
+        XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: 5, knownFilms: 5, isJellyfin: false), 0)
+    }
+
+    func testBadgePlacedBottomLeftAndSmall() throws {
+        XCTAssertEqual(CollectionDiscs.alignment, .bottomLeading)
+        for w in [CGFloat(90), 150, 300] {
+            let d = CollectionDiscs.diameter(posterWidth: w)
+            XCTAssertLessThanOrEqual(d, w * 0.18)
+            XCTAssertLessThanOrEqual(d, PosterBadges.size)
+        }
+        let s = try source("Sources/Classic/Glass3DCollectionDiscs.swift")
+        XCTAssertTrue(s.contains(".padding(PosterBadges.inset)"))
+        XCTAssertFalse(s.contains("ForEach"), "one disc, not a row")
     }
 }

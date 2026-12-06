@@ -1,28 +1,26 @@
 import SwiftUI
 
-// Collection discs (Jellyfin only): a row of overlapping silver discs along the bottom of a collection (BoxSet)
-// poster, one per film, at most 6, no numbers. On Emby the CoverArt plugin already bakes discs into the image, so
-// Cove draws nothing there. Vector-drawn, sized from the poster width so it scales in every layout.
+// Collection count badge (Jellyfin only): one small silver disc and the film count ("💿 5") on a dark glass capsule
+// in the poster's bottom-left corner, inset like the top badges. On Emby the CoverArt plugin already bakes discs into
+// the image, so Cove draws nothing there. Sized from the poster width so it scales in every layout.
 
 enum CollectionDiscs {
-    /// Most discs drawn, however many films the collection has.
-    nonisolated static let maxDiscs = 6
-    /// Disc diameter as a share of the poster width.
-    nonisolated static let diameterShare: CGFloat = 0.2
-    /// How far each disc moves right of the previous one, as a share of the diameter (the rest overlaps).
-    nonisolated static let stepShare: CGFloat = 0.6
+    /// Disc diameter as a share of the poster width (capped by `maxDiameter`).
+    nonisolated static let diameterShare: CGFloat = 0.12
+    nonisolated static let maxDiameter: CGFloat = 16
+    nonisolated static let minDiameter: CGFloat = 10
     /// Centre hole diameter as a share of the disc.
     nonisolated static let holeShare: CGFloat = 0.16
     /// Light hub ring around the hole, as a share of the disc.
     nonisolated static let hubShare: CGFloat = 0.36
 
-    /// Discs for a film count: 0 or unknown → none, capped at `maxDiscs`.
+    /// The film count shown: 0 or unknown → no badge. Not capped.
     nonisolated static func count(_ films: Int?) -> Int {
         guard let n = films, n > 0 else { return 0 }
-        return min(n, maxDiscs)
+        return n
     }
 
-    /// Discs on a poster: only for collections on Jellyfin. The films Cove already knows (`boxFilms`) win over the
+    /// Count on a poster: only for collections on Jellyfin. The films Cove already knows (`boxFilms`) win over the
     /// server's ChildCount.
     nonisolated static func count(type: String?, childCount: Int?, knownFilms: Int?, isJellyfin: Bool) -> Int {
         guard isJellyfin, type == "BoxSet" else { return 0 }
@@ -34,10 +32,13 @@ enum CollectionDiscs {
               isJellyfin: emby.isJellyfin)
     }
 
-    /// Width of the row for `n` discs of diameter `d`.
-    nonisolated static func rowWidth(_ n: Int, diameter d: CGFloat) -> CGFloat {
-        n > 0 ? d + d * stepShare * CGFloat(n - 1) : 0
+    /// Disc diameter for a poster of width `w`.
+    nonisolated static func diameter(posterWidth w: CGFloat) -> CGFloat {
+        min(maxDiameter, max(minDiameter, w * diameterShare))
     }
+
+    /// Where the badge sits on the poster: bottom-left, inset like the top badges.
+    nonisolated static let alignment: Alignment = .bottomLeading
 }
 
 /// One silver disc: metallic radial gradient with a faint rainbow sheen, light hub, small dark hole, darker rim.
@@ -63,8 +64,27 @@ struct CollectionDisc: View {
     }
 }
 
-/// The disc row over a whole poster (bottom centre, inset like the badges). Draws nothing off Jellyfin, for
-/// non-collections, or when the film count is 0 / unknown.
+/// The count badge: one disc + the number, white semibold with a soft shadow, on dark glass.
+struct CollectionCountBadge: View {
+    let count: Int
+    let diameter: CGFloat
+    var body: some View {
+        HStack(spacing: 4) {
+            CollectionDisc(diameter: diameter)
+            Text("\(count)").cvFont(11, weight: .semibold).foregroundColor(.white)
+                .shadow(color: .black.opacity(0.5), radius: 1.5, x: 0, y: 0.5)
+                .fixedSize()
+        }
+        .padding(.leading, 4).padding(.trailing, 7)
+        .frame(minHeight: PosterBadges.size)
+        .background(PosterBadgeGlass(shape: Capsule()))
+        .accessibilityLabel("\(count) film\(count == 1 ? "" : "s")")
+    }
+}
+
+/// The count badge over a whole poster (bottom-left, inset like the top badges). Shared by every poster (grid
+/// pre-render and live hover use the same view). Draws nothing off Jellyfin, for non-collections, or when the film
+/// count is 0 / unknown.
 struct CollectionDiscsOverlay: View {
     let item: Item
     @EnvironmentObject var emby: Emby
@@ -72,15 +92,9 @@ struct CollectionDiscsOverlay: View {
         let n = CollectionDiscs.count(item, emby: emby)
         if n > 0 {
             GeometryReader { g in
-                let d = g.size.width * CollectionDiscs.diameterShare
-                ZStack(alignment: .leading) {
-                    ForEach(0..<n, id: \.self) { i in
-                        CollectionDisc(diameter: d).offset(x: d * CollectionDiscs.stepShare * CGFloat(i))
-                    }
-                }
-                .frame(width: CollectionDiscs.rowWidth(n, diameter: d), height: d, alignment: .leading)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, PosterBadges.inset)
+                CollectionCountBadge(count: n, diameter: CollectionDiscs.diameter(posterWidth: g.size.width))
+                    .padding(PosterBadges.inset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CollectionDiscs.alignment)
             }
             .allowsHitTesting(false)
         }

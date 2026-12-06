@@ -187,7 +187,7 @@ struct PosterBadgesOverlay: View {
     var body: some View {
         ZStack(alignment: .top) {
             Color.clear.allowsHitTesting(false)
-            // Jellyfin collections: one silver disc per film along the bottom (nothing on Emby)
+            // Jellyfin collections: disc + film count, bottom-left (nothing on Emby)
             CollectionDiscsOverlay(item: item)
             HStack(alignment: .top, spacing: 0) {
                 PosterBadgesLeading(item: item, hover: hover)
