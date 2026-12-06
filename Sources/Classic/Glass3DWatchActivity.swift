@@ -9,6 +9,8 @@ struct WatchActivityPill: View {
     @EnvironmentObject var emby: Emby
     @ObservedObject private var store = WatchActivityStore.shared
     @ObservedObject private var profile = ProfileModel.shared
+    /// The ✓ Watched pill next door: while it's hovered/open this panel stays closed, so it can't eat its click.
+    @ObservedObject private var popovers = DetailInfoPopovers.shared
     @State private var open = false
     @State private var hoverPill = false
     @State private var hoverList = false
@@ -41,10 +43,11 @@ struct WatchActivityPill: View {
         .buttonStyle(.plainHand)
         .accessibilityLabel("Watch activity: \(s.text)")
         .onHover { h in hoverPill = h; hoverChanged() }
-        .popover(isPresented: $open, arrowEdge: .bottom) {
+        .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             WatchActivityList(item: item, data: d, folder: folder)
                 .onHover { h in hoverList = h; hoverChanged() }
         }
+        .onChange(of: popovers.historyActive) { _, on in if on { open = false } }
     }
 
     /// Opens on hover (after a short pause), closes a moment after the pointer left both the pill and the list.
@@ -53,7 +56,7 @@ struct WatchActivityPill: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(inside ? 350 : 400))
             let now = hoverPill || hoverList
-            if now == inside { open = inside }
+            if now == inside { open = inside && !popovers.historyActive }
         }
     }
 }

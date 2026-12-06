@@ -170,7 +170,8 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(q["SortBy"], "SortName")
         XCTAssertEqual(q["SortOrder"], "Ascending")
         XCTAssertEqual(q["Filters"], "IsPlayed,IsFavorite")
-        XCTAssertEqual(q["GroupItemsIntoCollections"], "true")
+        XCTAssertEqual(q["CollapseBoxSetItems"], "true")
+        XCTAssertNil(q["GroupItemsIntoCollections"])
         XCTAssertEqual(q["StartIndex"], "0")
         // Jellyfin reads Authorization (with the token), Emby X-Emby-Token: both are always sent
         XCTAssertEqual(r.headers["X-Emby-Token"], token)

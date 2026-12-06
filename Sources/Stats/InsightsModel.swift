@@ -22,6 +22,13 @@ final class InsightsModel: ObservableObject {
     @Published var reviewKey = ""               // "user|year" the review is for
     @Published var reviewLoading = false
     @Published var limited = false              // built from the normal API (no plugin data)
+    /// Cove Helper Library Stats: where the shown Insights / review came from (nil = computed on the Mac).
+    @Published var insightsSource: LibraryStatsSource?
+    @Published var yearSource: LibraryStatsSource?
+    /// Reviews the server sent along (prepareYear asks for the default year), by "user|year".
+    private var serverReviews: [String: (YearReview, LibraryStatsSource)] = [:]
+    /// Why the server's Year in review isn't used this session (nil = ask it): saves a second wait per year.
+    private var yearServerOff: String?
 
     private var sessionKey = ""
     private var genreMap: [String: [String]] = [:]   // item id → genres (episodes: their series' genres)
@@ -29,6 +36,24 @@ final class InsightsModel: ObservableObject {
     private var retentionLoaded = false
     /// Genres are looked up for at most this many distinct played items per load (the most recent ones).
     static let genreLimit = 1500
+    /// Bumped when Playback Reporting's cached rows got newer plays (the pages load again, keeping what's shown).
+    @Published var revision = 0
+    private var prObserver: NSObjectProtocol?
+
+    init() {
+        prObserver = NotificationCenter.default.addObserver(forName: PlaybackReportingStore.updated, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.playbackReportingUpdated() }
+        }
+    }
+
+    /// Shown from the cache, then newer plays arrived: computed on the Mac pages load again (data stays visible).
+    private func playbackReportingUpdated() {
+        if insightsSource == nil && data != nil { insightsStale = true }
+        if yearSource == nil && review != nil { yearStale = true }
+        revision += 1
+    }
+    private var insightsStale = false
+    private var yearStale = false
 
     private func reset(_ stats: StatsModel) {
         guard stats.currentSessionKey != sessionKey else { return }
@@ -36,18 +61,46 @@ final class InsightsModel: ObservableObject {
         data = nil; dataRange = nil; maxDataAge = nil; retentionLoaded = false
         users = []; yearUserId = ""; years = []; review = nil; reviewKey = ""; limited = false
         genreMap = [:]; fallbackPlays = nil
+        insightsSource = nil; yearSource = nil; serverReviews = [:]; yearServerOff = nil
+    }
+
+    /// After a server refresh (Library Stats): forget what was shown so the pages ask again.
+    func reloadAfterRefresh() {
+        // Playback Reporting's one-query cache is read in full again too
+        if let server = sessionKey.split(separator: "|").first { PlaybackReportingStore.shared.invalidate(server: String(server)) }
+        data = nil; dataRange = nil; insightsSource = nil
+        review = nil; reviewKey = ""; yearSource = nil; serverReviews = [:]; yearServerOff = nil
+    }
+
+    /// Admin as far as Year in review knows (Policy via the profile, or Playback Reporting answering).
+    private func yearAdmin(_ stats: StatsModel) -> Bool {
+        ProfileModel.shared.admin == true || stats.availability == .available
     }
 
     // MARK: Insights
 
     func loadInsights(_ stats: StatsModel, _ emby: Emby) async {
         reset(stats)
-        guard let service = stats.statsService, stats.availability == .available, dataRange != range || data == nil else { return }
+        guard let service = stats.statsService, stats.availability == .available, dataRange != range || data == nil || insightsStale else { return }
+        insightsStale = false
         let range = self.range
         loading = true
         defer { loading = false }
+        // Cove Helper Library Stats: the server's pre-computed answer, else on the Mac exactly as before.
+        let (pick, age) = await emby.serverInsights(range, isAdmin: true)   // available ⇒ admin
+        DebugLog.write(pick.log("insights"))
+        if let d = pick.value {
+            if let age { maxDataAge = age; retentionLoaded = true } else { await loadRetention(service.fetch) }
+            guard !Task.isCancelled, range == self.range else { return }
+            data = d
+            dataRange = range
+            insightsSource = pick.source
+            return
+        }
+        insightsSource = nil
         await loadRetention(service.fetch)
         if users.isEmpty, let u = try? await service.serverUsers() { users = u }
+        stats.noteUserCount(users.count)
         let usage = (try? await service.activityAll(days: Insights.lookback(range))) ?? [:]
         let current = Set(StatsAggregate.days(range)), previous = Set(Insights.previousDays(range))
         var cur: [StatsPlay] = [], prev: [StatsPlay] = []
@@ -128,7 +181,24 @@ final class InsightsModel: ObservableObject {
         reset(stats)
         if yearUserId.isEmpty { yearUserId = emby.userId }
         guard years.isEmpty else { return }
-        if stats.availability == .available, let service = stats.statsService {
+        let full = stats.availability == .available
+        let (pick, dto) = await emby.serverYear(userId: yearUserId, year: nil, coveFull: full, isAdmin: yearAdmin(stats))
+        if let r = pick.value, let src = pick.source, let ys = dto?.years, !ys.isEmpty {
+            if full {
+                if let m = dto?.maxDataAge { maxDataAge = m; retentionLoaded = true }
+                if users.isEmpty { users = LibraryStatsMap.users(dto?.users) }
+                if users.isEmpty, let u = try? await stats.statsService?.serverUsers() { users = u }
+            }
+            years = ys
+            serverReviews[yearUserId + "|\(r.year)"] = (r, src)
+            if !years.contains(year), let y = years.first { year = y }
+            return
+        }
+        if case .mac(let why) = pick {
+            DebugLog.write(pick.log("year in review"))
+            if why != "not ready" { yearServerOff = why }
+        }
+        if full, let service = stats.statsService {
             await loadRetention(service.fetch)
             if users.isEmpty, let u = try? await service.serverUsers() { users = u }
             let usage = (try? await service.activity(userId: yearUserId, days: StatsRange.all.days)) ?? [:]
@@ -143,9 +213,32 @@ final class InsightsModel: ObservableObject {
     func loadYear(_ stats: StatsModel, _ emby: Emby) async {
         reset(stats)
         let key = yearKey, year = self.year, uid = yearUserId
-        guard !uid.isEmpty, reviewKey != key || review == nil else { return }
+        guard !uid.isEmpty, reviewKey != key || review == nil || yearStale else { return }
+        yearStale = false
         reviewLoading = true
         defer { reviewLoading = false }
+        // Cove Helper Library Stats first (the same review, pre-computed); on the Mac exactly as before otherwise.
+        let full = stats.availability == .available
+        var got = serverReviews[key]
+        if let why = yearServerOff {
+            DebugLog.write("stats: year in review on Mac (\(why))")
+        } else if got == nil {
+            let (pick, _) = await emby.serverYear(userId: uid, year: year, coveFull: full, isAdmin: yearAdmin(stats))
+            DebugLog.write(pick.log("year in review"))
+            if let r = pick.value, let s = pick.source { got = (r, s) }
+        } else if let s = got?.1 {
+            DebugLog.write("stats: year in review from server (computed \(s.age()))")
+        }
+        if let g = got {
+            let (r, s) = g
+            guard !Task.isCancelled, key == yearKey else { return }
+            limited = !full
+            review = r
+            reviewKey = key
+            yearSource = s
+            return
+        }
+        yearSource = nil
         let plays: [StatsPlay]
         if stats.availability == .available, let service = stats.statsService {
             limited = false

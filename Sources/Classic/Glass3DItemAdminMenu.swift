@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The admin ⋯ button at the end of a detail page's button row (after ★). Admins only; others see nothing.
-/// Opens the glass list: Refresh metadata…, Identify… (movies/shows), Edit images…, Open in web dashboard.
+/// The ⋯ button at the end of a detail page's button row (after ♡). Series and collections: everyone gets the
+/// Watch section (Rewatch …, Glass3DRewatch.swift); admins also get the Admin list: Refresh metadata…, Identify… (movies/shows), Edit images…, Open in web dashboard.
 struct ItemAdminButton: View {
     let item: Item
     /// Called after a change, so the page reloads (new pictures, new metadata).
@@ -15,23 +15,56 @@ struct ItemAdminButton: View {
         let actions = ItemAdminAPI.detailMenu(type: item.`Type`, admin: profile.admin)
         // Delete… last, set apart under its own header (DeleteEverywhere*.swift)
         let canDelete = NexcrateAPI.canDelete(type: item.`Type`, admin: profile.admin)
-        if !actions.isEmpty {
+        // Watch (series / collections, every user): Rewatch “<name>”… and the whole-show marks, at the top
+        let watch = Rewatch.entries(type: item.`Type`)
+        if !actions.isEmpty || !watch.isEmpty {
             GlassListButton(list: {
-                (["Admin"] + actions.map(\.title) + (canDelete ? ["Danger zone", "Delete\u{2026}"] : []), [],
-                 Set(canDelete ? [0, actions.count + 1] : [0]), { i in
-                    if canDelete, i == actions.count + 2 { DeleteEverywhereWindow.open(item, emby: emby); return }
-                    guard i >= 1, i <= actions.count else { return }
-                    ItemAdminWindows.run(actions[i - 1], item: item, emby: emby, onChange: onChange)
+                let films = emby.boxFilms[item.id]?.count
+                let m = ItemMoreMenu.layout(watch: watch.map { Rewatch.title($0, type: item.`Type`, name: item.Name, filmCount: films) },
+                                            admin: actions.map(\.title), delete: canDelete)
+                return (m.options, [], m.headers, { i in
+                    switch m.target(i) {
+                    case .watch(let k): RewatchActions.run(watch[k], item: item, emby: emby)
+                    case .admin(let k): ItemAdminWindows.run(actions[k], item: item, emby: emby, onChange: onChange)
+                    case .delete: DeleteEverywhereWindow.open(item, emby: emby)
+                    case .header: break
+                    }
                 })
             }) {
-                Label("Admin", systemImage: "ellipsis").labelStyle(.iconOnly)
+                MoreGlyph(label: actions.isEmpty ? "More" : "Admin")
                     .classicGlassPill(size: 44).glass3DRoundOutline()
             }
-            .helpLabel("Admin tools")
+            .helpLabel(actions.isEmpty ? "More" : "More and admin tools")
             .padding(.leading, Glass3DTokens.Space.xs)
             // This page's item was deleted: back to where it was opened from (episode → season / series)
             .onReceive(DeletedItems.shared.deleted) { ids in if ids.contains(item.id) { dismissPage() } }
+            .onAppear { if item.isBox { emby.ensureCollectionWatched(item) } }
         }
+    }
+}
+
+/// The detail ⋯ menu's rows: Watch (everyone, series / collections), Admin, Danger zone. Pure, tested.
+enum ItemMoreMenu {
+    enum Target: Equatable { case watch(Int), admin(Int), delete, header }
+
+    struct Layout {
+        let options: [String]
+        let headers: Set<Int>
+        let targets: [Target]
+        func target(_ i: Int) -> Target { targets.indices.contains(i) ? targets[i] : .header }
+    }
+
+    static func layout(watch: [String], admin: [String], delete: Bool) -> Layout {
+        var o: [String] = [], h: Set<Int> = [], t: [Target] = []
+        func section(_ title: String, _ rows: [String], _ make: (Int) -> Target) {
+            guard !rows.isEmpty else { return }
+            h.insert(o.count); o.append(title); t.append(.header)
+            for (k, r) in rows.enumerated() { o.append(r); t.append(make(k)) }
+        }
+        section(Rewatch.header, watch) { .watch($0) }
+        section("Admin", admin) { .admin($0) }
+        if delete { section("Danger zone", ["Delete\u{2026}"]) { _ in .delete } }
+        return Layout(options: o, headers: h, targets: t)
     }
 }
 
@@ -50,7 +83,7 @@ struct ItemAdminLibraryButton: View {
                     ItemAdminWindows.missing(actions[i - 1] == .missingPosters ? .poster : .backdrop, lib: lib, emby: emby)
                 })
             }) {
-                Label("Admin", systemImage: "ellipsis").labelStyle(.iconOnly)
+                MoreGlyph(label: "Admin")
                     .classicGlassPill(size: 44).glass3DRoundOutline()
             }
             .helpLabel("Admin tools")
@@ -92,6 +125,18 @@ enum ItemAdminWindows {
         switch a {
         case .editMetadata: MetadataEditorWindow.open(item.id, name: item.Name, emby: emby, onChange: onChange)
         case .refresh: refresh(item, emby: emby, onChange: onChange)
+        case .subtitles:
+            // One click, no window: the scan picks up subtitle files added next to the video; the page then reloads
+            Task {
+                emby.toast = Emby.Toast(text: "Looking for new subtitles for \u{201C}\(item.Name)\u{201D}…", icon: "captions.bubble")
+                if let err = await ItemAdminService.refresh(item.id, name: item.Name, mode: .scan, replaceImages: false,
+                                                            emby: emby, toast: false) {
+                    emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
+                } else {
+                    emby.toast = Emby.Toast(text: "Subtitles checked for \u{201C}\(item.Name)\u{201D}", icon: "checkmark.circle.fill")
+                    onChange()
+                }
+            }
         case .identify: identify(item, emby: emby, onChange: onChange)
         case .images: images(item, emby: emby, onChange: onChange)
         case .web: ItemAdminService.openWeb(item.id, emby: emby)

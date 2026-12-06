@@ -12,6 +12,8 @@ struct CleanupView: View {
     @AppStorage("cleanupFilter") private var filterRaw = CleanupFilter.all.rawValue
     @AppStorage("cleanupRated") private var ratedRaw = CleanupRated.any.rawValue
     @AppStorage("cleanupKind") private var kindRaw = CleanupKind.both.rawValue
+    /// "Added in the last N days" (0 = any time), AddedWithin
+    @AppStorage("cleanupAddedDays") private var addedDays = 0
     @State private var library: String?
     @State private var query = ""
     @State private var selecting = false
@@ -28,6 +30,13 @@ struct CleanupView: View {
     private var columns: CleanupColumns { CleanupColumns(selecting: selecting, requests: nexview.configured) }
     private var rated: CleanupRated { CleanupRated(rawValue: ratedRaw) ?? .any }
     private var kind: CleanupKind { CleanupKind(rawValue: kindRaw) ?? .both }
+    /// Any time / 7 / 14 / 30 / 90 days, the current custom number, Custom… (-1)
+    private var addedOptions: [(Int, String)] {
+        var o: [(Int, String)] = AddedWithin.presets.map { ($0, AddedWithin.title($0)) }
+        if !AddedWithin.presets.contains(addedDays) { o.append((addedDays, AddedWithin.title(addedDays))) }
+        o.append((-1, "Custom\u{2026}"))
+        return o
+    }
 
     /// Your ★ ratings (Trakt) on the items, by their IMDb/TMDB/TVDB ids
     private func withMyRatings(_ items: [CleanupItem]) -> [CleanupItem] {
@@ -38,7 +47,7 @@ struct CleanupView: View {
     }
 
     var body: some View {
-        let shown = Cleanup.sorted(Cleanup.searched(Cleanup.filtered(withMyRatings(store.items), library: library, kind: kind, filter: filter).filter { rated.matches($0) }, query), by: sort)
+        let shown = Cleanup.sorted(Cleanup.searched(Cleanup.filtered(withMyRatings(store.items), library: library, kind: kind, filter: filter).filter { rated.matches($0) && AddedWithin.admits($0.dateAdded, days: addedDays) }, query), by: sort)
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
             header(shown)
             if store.items.isEmpty {
@@ -86,6 +95,11 @@ struct CleanupView: View {
             CleanupMenu(symbol: "line.3.horizontal.decrease", value: filter.title,
                         options: CleanupFilter.options(nexview: nexview.configured).map { ($0.rawValue, $0.title) },
                         selected: filterRaw, help: "Filter") { filterRaw = $0 }
+            CleanupMenu(symbol: "calendar.badge.plus", value: addedDays > 0 ? AddedWithin.chipText(addedDays) : "Added: any time",
+                        options: addedOptions,
+                        selected: addedDays, help: "Added in the last N days") { d in
+                if d < 0 { SavedViewWindows.customDays(current: addedDays) { addedDays = $0 } } else { addedDays = d }
+            }
             CleanupMenu(symbol: "star", value: rated.title, options: CleanupRated.allCases.map { ($0.rawValue, $0.title) },
                         selected: ratedRaw, help: "Rated or not") { ratedRaw = $0 }
             CleanupMenu(symbol: "arrow.up.arrow.down", value: sort.title,
@@ -120,6 +134,11 @@ struct CleanupView: View {
                 if store.loading, let p = store.progress {
                     ProgressView().controlSize(.mini)
                     Text(p).cvFont(Glass3DTokens.Text.meta).foregroundColor(Glass3DTokens.Grey.tertiary)
+                }
+            }
+            if let s = store.serverSource {
+                LibraryStatsCaption(source: s, isAdmin: ProfileModel.shared.admin == true) {
+                    Task { await store.load(emby, force: true) }
                 }
             }
         }

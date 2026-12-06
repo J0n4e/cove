@@ -8,6 +8,10 @@ enum Glass3DTokens {
     // MARK: Corner radius
     enum Radius {
         static let card: CGFloat = 12
+        /// Cast & Crew portrait cards on detail pages (owner)
+        static let castCard: CGFloat = 10
+        /// Library grid posters (PosterGrid): soft corners, the same as the cast cards (owner)
+        static let poster: CGFloat = 10
         static let panel: CGFloat = 14
         static let row: CGFloat = 10
         static let field: CGFloat = 8
@@ -98,6 +102,8 @@ enum Glass3DTokens {
     // MARK: Spacing (padding / stack spacing scale)
     enum Space {
         static let xs: CGFloat = 4
+        /// Gap between the More Like This poster cards on detail pages (owner)
+        static let moreLikeThis: CGFloat = 12
         /// Room around a card so its lit edge is never clipped
         static let edgeRoom: CGFloat = 2
         static let s: CGFloat = 6
@@ -109,6 +115,41 @@ enum Glass3DTokens {
         static let page: CGFloat = 32
         /// Wide page side inset (detail pages, library)
         static let pageWide: CGFloat = 40
+        /// Gap between library grid posters, across and down (PosterGrid; owner: 16–20 pt)
+        static let posterGutter: CGFloat = 18
+    }
+
+    // MARK: Library grid poster shadows (PosterGrid)
+    /// Two layered shadows under every grid poster: a tight dark contact shadow plus a wide, faint ambient one.
+    /// In Living card mode the hovered poster's colour glow takes the ambient shadow's place.
+    enum PosterShadow {
+        static let contact = Shadow(radius: 3, y: 2, opacity: 0.45)
+        static let ambient = Shadow(radius: 18, y: 8, opacity: 0.22)
+    }
+
+    // MARK: A–Z index (library pages, right edge)
+    /// The slim frosted capsule with the letters, and the glass indicator behind the active / hovered letter.
+    enum AZIndex {
+        /// Capsule width = each letter's hit area (the whole width)
+        static let width: CGFloat = 26
+        static let letterSize: CGFloat = 11
+        /// Light fill over the frosted material: at rest and while the pointer is on the capsule
+        static let restFill = 0.04
+        static let hoverFill = 0.10
+        /// The 1 pt specular border: brighter top, faint bottom
+        static let rimWidth: CGFloat = 1
+        static let rimTop = 0.40
+        static let rimBottom = 0.08
+        /// The indicator pill behind the active / hovered letter
+        static let indicator: CGFloat = 20
+        static let indicatorFill = 0.30
+        static let indicatorRimTop = 0.75
+        static let indicatorRimBottom = 0.20
+        /// Letters without the indicator
+        static let letterOpacity = 0.62
+        /// The capsule brightening on hover, and the indicator gliding to the next letter
+        static let hover = Motion.fast
+        static let glide = Motion.spring
     }
 
     // MARK: Animation
@@ -129,11 +170,25 @@ enum Glass3DTokens {
         static let springResponse: Double = 0.32
         static let springDamping: Double = 0.86
         static let spring = Animation.spring(response: springResponse, dampingFraction: springDamping)
+        /// The selected top-bar tab's capsule gliding to the newly picked tab (both toolbar styles; `TabPillGlide`).
+        static let tabPillResponse: Double = 0.32
+        static let tabPillDamping: Double = 0.78
+        static let tabPill = Animation.spring(response: tabPillResponse, dampingFraction: tabPillDamping)
+        /// The ⋮ → ⋯ turn of every More button while its menu is open (`MoreGlyph`).
+        static let turnResponse: Double = 0.25
+        static let turn = Animation.spring(response: turnResponse, dampingFraction: springDamping)
         /// The card-deck move (Home banner deck, season / collection deck): one slow eased step.
         static let deckSeconds: Double = 0.7
         static let deck = Animation.easeInOut(duration: deckSeconds)
         /// Shimmer sweep of skeleton placeholders (one pass).
         static let shimmerPeriod: Double = 1.4
+        /// Cast & Crew cards' hover scale: the posters' zoom motion, a gentler 1.03× size (owner)
+        static let castHover = fast
+        static let castHoverScale: CGFloat = 1.03
+        /// Living card poster hover (Settings → Appearance → Poster hover): the lift to 1.08×, a soft spring.
+        static let livingCardResponse: Double = 0.36
+        static let livingCardDamping: Double = 0.78
+        static let livingCard = Animation.spring(response: livingCardResponse, dampingFraction: livingCardDamping)
 
         static func animation(_ s: Speed) -> Animation {
             switch s { case .fast: return fast; case .standard: return standard; case .slow: return slow }
@@ -142,6 +197,50 @@ enum Glass3DTokens {
         static func resolved(_ a: Animation, reduceMotion: Bool) -> Animation? { reduceMotion ? nil : a }
         /// Whether a looping effect (shimmer, Ken Burns) may run.
         static func allowsLoop(reduceMotion: Bool) -> Bool { !reduceMotion }
+    }
+
+    // MARK: Detail page, below the fold (Cast & Crew, About)
+    /// The light specular edges of the cast cards and the About card (brighter top-left, low opacity).
+    enum DetailRim {
+        /// Cast cards: one 1 pt gradient stroke
+        static let castTop = 0.32
+        static let castBottom = 0.06
+        static let width: CGFloat = 1
+        /// About card: an outer thin rim plus a fainter inner rim inset by 1 pt
+        static let outerTop = 0.30
+        static let outerBottom = 0.06
+        static let innerTop = 0.12
+        static let innerBottom = 0.02
+        static let innerInset: CGFloat = 1
+    }
+
+    // MARK: Living card (Settings → Appearance → Poster hover → Living card)
+    /// The optional poster hover: elevation, a 1 pt specular rim, an ambient glow in the poster's own colour and
+    /// the neighbours stepping back. Standard (the default) uses none of these.
+    enum LivingCard {
+        /// Hovered poster scale (Standard: 1.06)
+        static let scale: CGFloat = 1.08
+        /// Neighbours while another card of the same row / grid is hovered: opacity and saturation
+        static let dim = 0.85
+        static let dimSaturation = 0.9
+        /// The 1 pt specular rim: top-left / bottom-right opacity at rest and lit
+        static let rimWidth: CGFloat = 1
+        static let rimRestTop = 0.30
+        static let rimRestBottom = 0.05
+        static let rimLitTop = 0.70
+        static let rimLitBottom = 0.16
+        /// Ambient glow behind the hovered poster, in its dominant colour
+        static let glowRadius: CGFloat = 26
+        static let glowOpacity = 0.42
+        /// Sampled colour: saturation boost, clamp, and the darkest brightness used (so a dark poster still glows)
+        static let saturationBoost = 1.25
+        static let maxSaturation = 0.85
+        static let minBrightness = 0.55
+        /// Pixels ignored when sampling: too grey or too dark to give a colour
+        static let sampleMinSaturation = 0.18
+        static let sampleMinBrightness = 0.15
+        /// Size of the thumbnail the colour is sampled from
+        static let sampleSize = 16
     }
 
     // MARK: Pill hover (Settings → Appearance → Pill hover)
@@ -204,6 +303,17 @@ enum Glass3DTokens {
         static let success = Color(red: 0.30, green: 0.82, blue: 0.42)
         static let warning = Color(red: 1, green: 0.62, blue: 0.04)
         static let info = Color(red: 0.35, green: 0.65, blue: 1)
+    }
+
+    // MARK: Brand colours (server badge logos on the profile circle, Glass3DServerBadge.swift)
+    enum Brand {
+        /// Jellyfin logo gradient #AA5CC3 → #00A4DC
+        static let jellyfinStart = Color(red: 0xAA / 255.0, green: 0x5C / 255.0, blue: 0xC3 / 255.0)
+        static let jellyfinEnd = Color(red: 0x00 / 255.0, green: 0xA4 / 255.0, blue: 0xDC / 255.0)
+        /// Dark disc behind both logos
+        static let logoBackdrop = Color(red: 0.07, green: 0.07, blue: 0.11)
+        /// Emby green #52B54B (fill of the official Emby icon SVG)
+        static let emby = Color(red: 0x52 / 255.0, green: 0xB5 / 255.0, blue: 0x4B / 255.0)
     }
 
     // MARK: Icons

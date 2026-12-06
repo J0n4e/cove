@@ -81,7 +81,7 @@ private struct WatchTogetherInner: View {
             Button { open.toggle() } label: { label }
                 .buttonStyle(HoverButton())
                 .helpLabel("Watch together")
-                .popover(isPresented: $open, arrowEdge: .bottom) {
+                .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                     SyncPlayGroupPicker(group: service.group, service: service, item: item, start: start,
                                         classic: classic) { open = false }
                 }

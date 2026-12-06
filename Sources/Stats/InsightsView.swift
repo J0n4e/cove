@@ -11,6 +11,12 @@ struct StatsInsightsView: View {
         StatsGate(model: model) {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.xl) {
                 InsightsRangePills(range: $insights.range)
+                if let s = insights.insightsSource, insights.dataRange == insights.range {
+                    LibraryStatsCaption(source: s, isAdmin: true) {
+                        insights.reloadAfterRefresh()
+                        Task { await insights.loadInsights(model, emby) }
+                    }
+                }
                 if let h = InsightsRetention.hint(maxAge: insights.maxDataAge, need: insights.range == .month ? 2 : 12) {
                     InsightsHint(text: h)
                 }
@@ -25,7 +31,7 @@ struct StatsInsightsView: View {
                                    message: "The server didn't answer. Open this tab again to retry.")
                 }
             }
-            .task(id: "\(insights.range.rawValue)|\(model.availability == .available)") { await insights.loadInsights(model, emby) }
+            .task(id: "\(insights.range.rawValue)|\(model.availability == .available)|\(insights.revision)") { await insights.loadInsights(model, emby) }
         }
     }
 }

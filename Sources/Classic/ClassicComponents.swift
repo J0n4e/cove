@@ -132,18 +132,50 @@ struct ClassicPosterCard: View {
     @EnvironmentObject var emby: Emby
     @AppStorage("accent") private var accentName = "red"
     let item: Item
-    @State private var hover = false
     // Settings → Libraries → Poster labels
     @AppStorage("posterShowTitle") private var showTitle = true
     @AppStorage("posterShowYear") private var showYear = true
     @AppStorage("posterLabelAlign") private var labelAlign = "center"
-    var centered: Bool { labelAlign == "center" }
+    // Settings → Appearance → Poster hover: Standard (default) or Living card
+    @AppStorage(PosterHoverStyle.key) private var posterHoverStyle = PosterHoverStyle.defaultValue.rawValue
     var body: some View {
-        let played = emby.isPlayed(item)
         NavigationLink(value: item) {
+            // Hover lives in the child: hovering redraws only it, not this view's server lookups
+            ClassicPosterCardFace(item: item, played: emby.isPlayed(item),
+                                  imageURL: emby.image(item.posterId, width: 360),
+                                  resume: emby.showsResume(item) ? emby.progressFraction(item) : nil,
+                                  accent: Theme.accent(accentName), showTitle: showTitle, showYear: showYear,
+                                  centered: labelAlign == "center",
+                                  living: PosterHoverStyle.resolve(posterHoverStyle) == .living)
+        }.buttonStyle(.plainHand)
+    }
+}
+
+/// What ClassicPosterCard draws, given its values; owns the hover state (see ClassicPosterCard).
+struct ClassicPosterCardFace: View {
+    let item: Item
+    let played: Bool
+    let imageURL: URL?
+    /// The Resume ring's fraction, nil = no ring
+    let resume: Double?
+    let accent: Color
+    let showTitle: Bool
+    let showYear: Bool
+    let centered: Bool
+    /// Settings → Appearance → Poster hover is Living card (false: Standard, the body below unchanged)
+    var living = false
+    @State private var hover = false
+    /// Living card: the poster's own colour for the glow (nil: the accent until it's sampled)
+    @State private var glowColour: Color?
+    var body: some View {
+        if living { livingBody } else { standardBody }
+    }
+
+    /// Standard poster hover: exactly the look from before the Poster hover setting.
+    var standardBody: some View {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                 ZStack(alignment: .topTrailing) {
-                    CachedImage(url: emby.image(item.posterId, width: 360)) { p in
+                    CachedImage(url: imageURL) { p in
                         p.resizable().aspectRatio(contentMode: .fill)
                     } placeholder: {
                         ZStack { Color(white: 0.15); Text(item.Name).cvFont(10, weight: .regular).padding(Glass3DTokens.Space.s) }
@@ -153,10 +185,10 @@ struct ClassicPosterCard: View {
                 }
                 .overlay {
                     // the Resume ring (owner: no bottom progress lines)
-                    if emby.showsResume(item) { ResumeRingMark(fraction: emby.progressFraction(item)) }
+                    if let resume { ResumeRingMark(fraction: resume) }
                 }
                 .cornerRadius(Glass3DTokens.Radius.field)
-                .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.field, hover: hover, accent: Theme.accent(accentName), size: CGSize(width: 150, height: 225)))
+                .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.field, hover: hover, accent: accent, size: CGSize(width: 150, height: 225)))
                 // Soft light following the pointer on the hovered poster, under the badges (owner: no tilt)
                 .posterShine(hover: hover, radius: Glass3DTokens.Radius.field)
                 // ♡ ★ ✓ as on the library grid: after the clip and the glass edge, so their soft shadow isn't cut off
@@ -176,7 +208,50 @@ struct ClassicPosterCard: View {
             .contentShape(Rectangle())
             .scrollHover($hover)   // not while scrolling past
             .zIndex(hover ? 1 : 0)
-        }.buttonStyle(.plainHand)
+    }
+
+    /// Living card: a clean poster with a 1 pt specular rim; on hover it rises on a spring, the rim brightens, a
+    /// glow in the poster's own colour spreads around it and the row's other cards step back (LivingCard.swift).
+    /// The ♡ ✓ ★ badges and the shine stay as in Standard and zoom with the poster (no swap).
+    var livingBody: some View {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+                ZStack(alignment: .topTrailing) {
+                    CachedImage(url: imageURL) { p in
+                        p.resizable().aspectRatio(contentMode: .fill)
+                    } placeholder: {
+                        ZStack { Color(white: 0.15); Text(item.Name).cvFont(10, weight: .regular).padding(Glass3DTokens.Space.s) }
+                    }
+                    .frame(width: 150, height: 225).clipped()
+                    .watchedDim(played)
+                }
+                .overlay {
+                    if let resume { ResumeRingMark(fraction: resume) }
+                }
+                .cornerRadius(Glass3DTokens.Radius.field)
+                .modifier(LivingCardSurface(hover: hover, radius: Glass3DTokens.Radius.field, glow: glowColour ?? accent))
+                .posterShine(hover: hover, radius: Glass3DTokens.Radius.field)
+                .overlay { PosterBadgesOverlay(item: item, hover: hover).environment(\.posterBadgeHalo, hover) }
+                .modifier(LivingLift(hover: hover))
+                if showTitle || showYear {
+                    VStack(alignment: centered ? .center : .leading, spacing: 2) {
+                        if showTitle { Text(item.Name).cvFont(12, weight: .regular).lineLimit(1) }
+                        if showYear { Text(item.yearText).cvFont(10, weight: .regular).foregroundColor(.secondary) }
+                    }
+                    .multilineTextAlignment(centered ? .center : .leading)
+                    .frame(width: 150, alignment: centered ? .center : .leading)
+                }
+            }
+            .frame(width: 150, alignment: .leading)
+            .contentShape(Rectangle())
+            .scrollHover($hover)
+            .modifier(LivingCardDim(id: item.id, hover: hover))
+            .zIndex(hover ? 1 : 0)
+            .task(id: hover) {
+                // Sampled once per item (cached), only when hovered
+                guard hover, glowColour == nil,
+                      let rgb = await LivingCardAccent.shared.accent(id: item.id, url: imageURL) else { return }
+                withAnimation(Glass3DTokens.Motion.fast) { glowColour = LivingCardMath.saturated(rgb).color }
+            }
     }
 }
 

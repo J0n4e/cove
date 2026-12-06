@@ -29,7 +29,22 @@ struct ProfileAvatar: View {
     }
 }
 
-/// Far right of the Glass3D top bar: the profile circle. Click opens the profile menu.
+/// A subtle glass ring around the avatar: a thin light gradient stroke, brighter at the top left and faint at the
+/// bottom right, like the specular rim of the glass pills. Drawn inside the circle so its size never changes.
+struct ProfileGlassRing: View {
+    static let width: CGFloat = 1.75
+    var body: some View {
+        Circle()
+            .strokeBorder(LinearGradient(colors: [.white.opacity(0.42), .white.opacity(0.14), .white.opacity(0.04)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing),
+                          lineWidth: Self.width)
+            .blendMode(.plusLighter)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Far right of the Glass3D top bar (both toolbar styles): the profile circle with the server badge. Click opens
+/// the profile menu.
 struct Glass3DProfileCircle: View {
     @EnvironmentObject var emby: Emby
     @ObservedObject private var profile = ProfileModel.shared
@@ -37,18 +52,30 @@ struct Glass3DProfileCircle: View {
         if emby.loggedIn {
             Button { profile.menuOpen.toggle() } label: {
                 ProfileAvatar(size: 44)   // as big as the 44-pt glass pills of the top bar (owner)
+                    .overlay(ProfileGlassRing())   // subtle glass rim, inside the 44 pt (size unchanged)
+                    .overlay(alignment: .bottomTrailing) {
+                        // Which server this is (Glass3DServerBadge.swift), slightly over the circle's edge
+                        ServerKindBadgeView(mark: ServerKindBadge.mark(jellyfin: emby.isJellyfin),
+                                            greyed: ServerKindBadge.greyed(online: profile.online[emby.server.lowercased()]))
+                            .offset(x: 2, y: 2)
+                    }
                     .frame(width: 44, height: 44).contentShape(Circle())
             }
             .buttonStyle(HoverButton())
             .focusEffectDisabled()
-            .tip(ProfileInitials.tooltip(user: profile.name.isEmpty ? (emby.currentServer?.user ?? "") : profile.name,
-                                         server: emby.currentServerName))
+            .tip(ServerKindBadge.tooltip(jellyfin: emby.isJellyfin, server: emby.currentServerName,
+                                     user: profile.name.isEmpty ? (emby.currentServer?.user ?? "") : profile.name))
             .accessibilityLabel("Profile")
             .anchorPreference(key: ProfileCircleAnchor.self, value: .bounds) { $0 }
             .task(id: emby.server + "|" + emby.userId) {
                 profile.menuOpen = false
+                ServerSwitchWatch.note(emby)   // "Now on <server>" after a switch, not at launch
                 await profile.load(emby)
                 ProfileActions.rememberCurrent(emby)
+                await profile.checkOnline(emby.currentServer.map { [$0] } ?? [])   // badge grey when unreachable
+            }
+            .onChange(of: emby.lastFailure) {
+                Task { await profile.checkOnline(emby.currentServer.map { [$0] } ?? []) }
             }
         }
     }

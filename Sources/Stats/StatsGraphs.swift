@@ -18,7 +18,7 @@ struct StatsGraphsView: View {
                                    message: "The server didn't answer. Open this tab again to retry.")
                 }
             }
-            .task(id: model.range) { await model.loadGraphs() }
+            .task(id: "\(model.range.rawValue)|\(model.dataRevision)") { await model.loadGraphs() }
         }
     }
 }

@@ -32,7 +32,7 @@ struct RatingButton: View {
             Button { open.toggle() } label: { label(r) }
                 .buttonStyle(HoverButton()).helpLabel(help)
                 .overlay(alignment: .topTrailing) { badge }
-                .popover(isPresented: $open, arrowEdge: .bottom) {
+                .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                     RatingPicker(current: r, connected: trakt.isConnected, accent: Theme.accent(accentName)) { v in
                         open = false
                         Task { await trakt.rate(kind: kind, ids: ids, v) }

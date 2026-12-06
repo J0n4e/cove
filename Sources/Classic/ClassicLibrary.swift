@@ -16,10 +16,22 @@ struct ClassicLibraryView: View {
     /// The page-title icon follows Settings → Appearance → Toolbar style
     @AppStorage(ToolbarStyle.key) private var toolbarStyle = ToolbarStyle.defaultValue.rawValue
 
-    init(lib: LibPref, refresh: Int = 0) {
+    /// A saved view shown on this library (its tab in the top bar), nil = the library itself.
+    let savedView: SavedView?
+    @ObservedObject private var views = SavedViewStore.shared
+
+    init(lib: LibPref, view: SavedView? = nil, refresh: Int = 0) {
         self.lib = lib
-        _model = StateObject(wrappedValue: LibraryModel(lib: lib))
+        self.savedView = view
+        _model = StateObject(wrappedValue: LibraryModel(lib: lib, view: view))
         self.refresh = refresh
+    }
+
+    /// The page title: the view's name and icon, or the library's.
+    var pageTitle: String { model.view?.name ?? lib.title }
+    var pageIcon: String { model.view?.icon ?? ClassicPageTitle.icon(lib.kind, name: lib.name, style: ToolbarStyle(raw: toolbarStyle)) }
+    var countLine: String {
+        model.view == nil ? Glass3DTokens.itemCount(model.visibleCount) : lib.title + " \u{00B7} " + Glass3DTokens.itemCount(model.visibleCount)
     }
 
     var body: some View {
@@ -62,31 +74,18 @@ struct ClassicLibraryView: View {
         .onDisappear { model.cancel() }
         .onChange(of: refresh) { model.reload() }
         .task { model.bind(emby); await model.loadGenres() }
-        .onChange(of: model.sort) { model.sortChanged() }
         .onChange(of: model.savedKey) { model.save() }
-    }
-
-    /// The letter under the pointer, for the Dock-style zoom of the A–Z bar.
-    @State private var alphaHover: Int?
-    func alphaScale(_ i: Int) -> CGFloat {
-        guard let h = alphaHover else { return 1 }
-        switch abs(i - h) { case 0: return 1.7; case 1: return 1.35; case 2: return 1.12; default: return 1 }
+        // Edit… / Rename… on the view's tab: the open page follows
+        .onChange(of: views.views) { _, all in
+            if let cur = model.view, let n = all.first(where: { $0.id == cur.id }), n != cur { model.viewEdited(n) }
+        }
     }
 
     func alphaBar(_ letters: [String]) -> some View {
-        // Letters on a slim glass strip, as the top bar's sections
-        VStack(spacing: 1) {
-            ForEach(Array(letters.enumerated()), id: \.element) { i, l in
-                ClassicAlphaLetter(l: l, on: model.letter == l, action: { model.letter = (model.letter == l) ? "" : l },
-                                   scale: alphaScale(i), hovering: { inside in
-                    if inside { alphaHover = i } else if alphaHover == i { alphaHover = nil }
-                })
-            }
+        // A slim frosted capsule on the right edge; a glass pill marks the chosen / hovered letter
+        ClassicAlphaIndex(letters: letters, active: model.letter) { l, dragged in
+            model.letter = AlphaIndex.commit(current: model.letter, picked: l, dragged: dragged)
         }
-        .animation(Glass3DTokens.Motion.fast, value: alphaHover)
-        .padding(.vertical, Glass3DTokens.Space.s).padding(.horizontal, Glass3DTokens.Space.xs)
-        .background(Capsule().fill(Color.black.opacity(0.3)))
-        .background(ClassicGlassBacking(shape: Capsule()))
         .padding(.trailing, Glass3DTokens.Space.page)
     }
 
@@ -96,8 +95,8 @@ struct ClassicLibraryView: View {
                 // Title on the grid's leading edge, the count as small grey text under it
                 HStack {
                     VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
-                        ClassicPageTitle(text: lib.title, icon: ClassicPageTitle.icon(lib.kind, name: lib.name, style: ToolbarStyle(raw: toolbarStyle)))
-                        Text(Glass3DTokens.itemCount(model.visibleCount))
+                        ClassicPageTitle(text: pageTitle, icon: pageIcon)
+                        Text(countLine)
                             .cvFont(Glass3DTokens.Text.meta, weight: .medium).foregroundColor(Glass3DTokens.Grey.secondary)
                     }
                     Spacer()
@@ -131,22 +130,12 @@ struct ClassicLibraryView: View {
                 var ck: Set<Int> = [model.desc ? 7 : 6]
                 if let i = sorts.firstIndex(where: { $0.0 == model.sort }) { ck.insert(i + 1) }
                 return (opts, ck, [0, 5], { i in
-                    if (1...4).contains(i) { model.sort = sorts[i - 1].0 } else if i == 6 { model.desc = false } else if i == 7 { model.desc = true }
+                    if (1...4).contains(i) { model.pickSort(sorts[i - 1].0) } else if i == 6 { model.desc = false } else if i == 7 { model.desc = true }
                 })
             }) {
                 glossyLabel(Glass3DTokens.sortLabel(field: model.sortLabel, ascending: !model.desc), "arrow.up.arrow.down").classicGlassPill(size: 44, iconOnly: false)
             }.helpLabel("Sort")
-            GlassListButton(list: {
-                let status = [("all", "All"), ("unwatched", "Unwatched"), ("watched", "Watched")]
-                let opts = ["Status"] + status.map(\.1) + ["Genre", "All Genres"] + model.genres
-                var ck: Set<Int> = []
-                if let i = status.firstIndex(where: { $0.0 == model.watch }) { ck.insert(i + 1) }
-                ck.insert(model.genre.isEmpty ? 5 : (model.genres.firstIndex(of: model.genre).map { $0 + 6 } ?? 5))
-                return (opts, ck, [0, 4], { i in
-                    if (1...3).contains(i) { model.watch = status[i - 1].0 }
-                    else if i == 5 { model.genre = "" } else if i >= 6 { model.genre = model.genres[i - 6] }
-                })
-            }) {
+            GlassListButton(list: { filterList }) {
                 Label("Filter", systemImage: model.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                     .classicGlassPill(size: 44)
             }.helpLabel("Filter")
@@ -154,16 +143,58 @@ struct ClassicLibraryView: View {
                 Button { model.genre = "" } label: { glossyLabel(model.genre, "xmark").classicGlassPill(size: 44, iconOnly: false) }
                     .buttonStyle(HoverButton()).helpLabel("Clear genre")
             }
+            if model.addedDays > 0 {
+                Button { model.addedDays = 0 } label: { glossyLabel(AddedWithin.chipText(model.addedDays), "xmark").classicGlassPill(size: 44, iconOnly: false) }
+                    .buttonStyle(HoverButton()).helpLabel("Clear the Added filter")
+            }
             layoutToggle
             GlassListButton(list: {
-                let opts = (model.canGroup ? ["Group by Collection"] : []) + ["Refresh"]
+                let opts = (model.canGroup ? ["Group by Collection"] : []) + ["Refresh", "Save as view\u{2026}"]
                 return (opts, model.canGroup && model.groupCol ? [0] : [], [], { i in
-                    if model.canGroup && i == 0 { model.groupCol.toggle() } else { model.reload() }
+                    let j = model.canGroup ? i - 1 : i
+                    if j < 0 { model.groupCol.toggle() } else if j == 0 { model.reload() } else { saveAsView() }
                 })
             }) {
-                Label("More", systemImage: "ellipsis").classicGlassPill(size: 44)
+                MoreGlyph().classicGlassPill(size: 44)
             }.helpLabel("More")
+            // A saved view whose filters were changed here: keep them in the view, or go back to the saved ones
+            if model.viewChanged {
+                Button { model.updateView(views) } label: { glossyLabel("Update view", "checkmark").classicGlassPill(size: 44, iconOnly: false) }
+                    .buttonStyle(HoverButton()).helpLabel("Save these filters and sort in the view")
+                Button { model.revertView() } label: { glossyLabel("Revert", "arrow.uturn.backward").classicGlassPill(size: 44, iconOnly: false) }
+                    .buttonStyle(HoverButton()).helpLabel("Back to the view's saved filters and sort")
+            }
         }
+    }
+
+    /// Library ⋮ → Save as view…: opens the new view's tab once saved.
+    func saveAsView() {
+        SavedViewWindows.create(lib: lib, filters: model.filters, server: emby.server) { v in
+            ClassicNavState.shared.sel = SavedViewNav.id(v)
+        }
+    }
+
+    /// The Filter list: Status, Added (in the last N days) and Genre sections.
+    var filterList: (options: [String], checked: Set<Int>, headers: Set<Int>, pick: (Int) -> Void) {
+        var opts: [String] = [], ck: Set<Int> = [], heads: Set<Int> = []
+        var acts: [Int: () -> Void] = [:]
+        func head(_ t: String) { heads.insert(opts.count); opts.append(t) }
+        func row(_ t: String, _ on: Bool, _ a: @escaping () -> Void) {
+            if on { ck.insert(opts.count) }
+            acts[opts.count] = a; opts.append(t)
+        }
+        let m = model
+        head("Status")
+        for (k, t) in [("all", "All"), ("unwatched", "Unwatched"), ("watched", "Watched")] { row(t, m.watch == k) { m.watch = k } }
+        head("Added")
+        for d in AddedWithin.presets { row(AddedWithin.title(d), m.addedDays == d) { m.addedDays = d } }
+        if !AddedWithin.presets.contains(m.addedDays) { row(AddedWithin.title(m.addedDays), true) {} }
+        row("Custom\u{2026}", false) { SavedViewWindows.customDays(current: m.addedDays) { m.addedDays = $0 } }
+        head("Genre")
+        row("All Genres", m.genre.isEmpty) { m.genre = "" }
+        for g in m.genres { row(g, m.genre == g) { m.genre = g } }
+        let table = acts
+        return (opts, ck, heads, { i in table[i]?() })
     }
 
     var grid: some View {
@@ -222,56 +253,102 @@ struct ClassicLibraryView: View {
     }
 }
 
-/// One letter of the Classic A–Z bar: the original look, plus a pointing hand and a light circle under the mouse.
-struct ClassicAlphaLetter: View {
-    let l: String
-    let on: Bool
-    let action: () -> Void
-    /// Dock-style zoom: set by the bar from how close the pointer is to this letter.
-    var scale: CGFloat = 1
-    var hovering: (Bool) -> Void = { _ in }
-    @State private var hover = false
-    @AppStorage("accent") private var accentName = "red"
+/// The Classic A–Z index: a slim frosted-glass capsule (material + 1 pt specular border, brighter on hover) with the
+/// letters. A bright glass pill sits behind the chosen letter, and follows the pointer while it hovers or drags
+/// (scrubbing) on a spring (instant with Reduce Motion). Click picks a letter (again: show all), a drag picks the
+/// letter where it ends. Each letter's hit area is the whole capsule width.
+struct ClassicAlphaIndex: View {
+    let letters: [String]
+    let active: String
+    /// (letter, picked by a drag)
+    let pick: (String, Bool) -> Void
+    @State private var hover: String?
+    @State private var inside = false
+    @State private var dragged = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private typealias T = Glass3DTokens.AZIndex
+    private static let space = "classicAlphaIndex"
+
     var body: some View {
-        Button(action: action) {
-            // The chosen letter lit in the accent, the one under the pointer in the top bar's hover look
-            Text(l).cvFont(12, weight: .bold)
-                .frame(width: 22, height: 20)
-                .foregroundColor(on || hover ? .white : .white.opacity(0.55))
-                .background {
-                    if on {
-                        Circle().fill(Theme.accent(accentName).opacity(0.6))
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.4), lineWidth: 0.5))
-                    } else if hover {
-                        ClassicHoverEffect()   // the top bar's hover look (Settings → General → Hover effect)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plainHand)
-        .scaleEffect(scale)
-        .padding(.vertical, (scale - 1) * 10)   // a zoomed letter makes room, so its neighbours move apart
-        // The pointer covers the letter itself: a large preview of it beside the bar, to the left, in a teardrop pointing at it
-        .overlay(alignment: .trailing) {
-            if hover {
-                Text(l).cvFont(19, weight: .heavy).foregroundColor(.black.opacity(0.85))
-                    .frame(width: 34, height: 36)
-                    .offset(x: 7, y: -15)   // the turn moves the drop's round part up-left; the letter follows
-                    .padding(.trailing, Glass3DTokens.Space.s)   // the point
-                    // The drop lies like a backslash: round part up-left, the point down-right at the letter
-                    .background(TeardropGlass().rotationEffect(.degrees(45), anchor: .trailing))
-                    .fixedSize()
-                    .offset(x: -15, y: -6)   // the point reaches toward the letter under the pointer
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+        let lit = AlphaIndex.highlighted(active: active, hover: hover, letters: letters)
+        VStack(spacing: 0) {
+            ForEach(letters, id: \.self) { l in
+                Text(l).cvFont(T.letterSize, weight: .bold)
+                    .foregroundColor(l == lit ? .white : .white.opacity(T.letterOpacity))
+                    .frame(width: T.width, height: AlphaBar.rowHeight)
+                    .contentShape(Rectangle())   // the whole capsule width
+                    .accessibilityElement()
+                    .accessibilityLabel(active == l ? "Show all" : l == "#" ? "Titles starting with a number" : "Jump to \(l)")
+                    .accessibilityAddTraits(active == l ? [.isButton, .isSelected] : [.isButton])
+                    .accessibilityAction { pick(l, false) }
             }
         }
-        .zIndex(scale > 1 ? 1 : 0)
-        .onHover { inside in
-            hover = inside
-            hovering(inside)
-            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        .background(alignment: .top) {
+            if let lit, let y = AlphaIndex.indicatorY(lit, letters: letters, rowHeight: AlphaBar.rowHeight, size: T.indicator) {
+                indicator.offset(y: y)
+                    .animation(Glass3DTokens.Motion.resolved(T.glide, reduceMotion: reduceMotion), value: lit)
+                    .allowsHitTesting(false)
+            }
         }
-        .accessibilityLabel(on ? "Show all" : l == "#" ? "Titles starting with a number" : "Jump to \(l)")   // no tooltip
+        .overlay(alignment: .topLeading) { preview }
+        .contentShape(Rectangle())
+        .coordinateSpace(name: Self.space)
+        .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
+            switch phase {
+            case .active(let p): hover = AlphaIndex.letter(atY: p.y, letters: letters, rowHeight: AlphaBar.rowHeight)
+            case .ended: if !dragged { hover = nil }
+            }
+        }
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
+            .onChanged { v in
+                if abs(v.translation.height) > AlphaBar.rowHeight / 2 { dragged = true }
+                hover = AlphaIndex.letter(atY: v.location.y, letters: letters, rowHeight: AlphaBar.rowHeight)
+            }
+            .onEnded { v in
+                if let l = AlphaIndex.letter(atY: v.location.y, letters: letters, rowHeight: AlphaBar.rowHeight) { pick(l, dragged) }
+                dragged = false
+                if !inside { hover = nil }
+            })
+        .padding(.vertical, Glass3DTokens.Space.s)
+        .background(capsule)
+        .onHover { h in
+            withAnimation(Glass3DTokens.Motion.resolved(T.hover, reduceMotion: reduceMotion)) { inside = h }
+            if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+    }
+
+    /// The frosted capsule: material, a light fill that brightens on hover, and the 1 pt specular border.
+    private var capsule: some View {
+        Capsule()
+            .fill(Color.white.opacity(inside ? T.hoverFill : T.restFill))
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(T.rimTop), .white.opacity(T.rimBottom)],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: T.rimWidth))
+            .allowsHitTesting(false)
+    }
+
+    /// The bright glass pill behind the active / hovered letter: glass, a brighter fill and a specular rim.
+    private var indicator: some View {
+        Circle()
+            .fill(Color.white.opacity(T.indicatorFill))
+            .background(.thinMaterial, in: Circle())
+            .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(T.indicatorRimTop), .white.opacity(T.indicatorRimBottom)],
+                                                          startPoint: .top, endPoint: .bottom), lineWidth: T.rimWidth))
+            .frame(width: T.indicator, height: T.indicator)
+    }
+
+    /// While the pointer is on a letter: a large preview of it beside the capsule, in the teardrop pointing at it.
+    @ViewBuilder private var preview: some View {
+        if let h = hover, let i = letters.firstIndex(of: h) {
+            Text(h).cvFont(19, weight: .heavy).foregroundColor(.black.opacity(0.85))
+                .frame(width: 34, height: 36)
+                .offset(x: 7, y: -15)
+                .padding(.trailing, Glass3DTokens.Space.s)
+                .background(TeardropGlass().rotationEffect(.degrees(45), anchor: .trailing))
+                .fixedSize()
+                .offset(x: -44, y: AlphaBar.rowHeight * CGFloat(i) - 6)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
     }
 }

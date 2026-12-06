@@ -28,6 +28,9 @@ final class StatsModel: ObservableObject {
     @Published var librariesTruncated = false       // more played items than `libraryMapLimit`: the rest left out
     @Published var fallback: [Item] = []
     @Published var fallbackLoaded = false
+    /// Bumped when Playback Reporting's saved plays changed after a page was computed from them (a newer read, a
+    /// full re-read, Clear): every Stats page's `.task(id:)` includes it, so the shown numbers are computed again.
+    @Published private(set) var dataRevision = 0
 
     /// History loads this many active days at a time ("Show more" adds the next ones).
     static let historyPage = 7
@@ -43,6 +46,40 @@ final class StatsModel: ObservableObject {
     private var libraryCounts: [String: [StatsLibCount]] = [:]
     /// Libraries maps at most this many distinct played items per load (the most recent ones).
     static let libraryMapLimit = 1500
+    /// Playback Reporting in one request (PlaybackReportingQuery.swift); nil until `start`.
+    private var prSource: PlaybackReportingPlays.Source?
+    /// The server's user count as last seen (a change re-reads the one-query cache).
+    private var prUserCount: Int?
+    private var prObserver: NSObjectProtocol?
+
+    init() {
+        prObserver = NotificationCenter.default.addObserver(forName: PlaybackReportingStore.updated, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.playbackReportingUpdated() }
+        }
+    }
+
+    /// Newer plays arrived after the cache was shown: the next load of each tab uses them.
+    /// Before: only the caches were dropped, and the open page (Users: `.task(id: range)`) never ran again, so a
+    /// user whose plays only arrived with the newer read (Larisa's copied history) kept 0 plays and no card.
+    private func playbackReportingUpdated() {
+        dayCache = [:]; userDayCache = [:]
+        usersRange = nil; allPlaysRange = nil; graphsRange = nil; librariesRange = nil
+        history = []; historyDays = []; historyShown = 0
+        dataRevision += 1
+    }
+
+    func noteUserCount(_ n: Int) { if n > 0 { prUserCount = n } }
+
+    /// One user's plays on these days: from Playback Reporting's one-query rows when the server allows it,
+    /// else exactly the per-day requests as before.
+    private func userDays(_ uid: String, _ days: [String], _ service: any StatsService) async -> [StatsPlay] {
+        guard !days.isEmpty else { return [] }
+        if availability == .available, let src = prSource,
+           let ps = await PlaybackReportingPlays.shared.plays(src, userId: uid, days: days, userCount: prUserCount) {
+            return ps
+        }
+        return await service.plays(userId: uid, days: days)
+    }
 
     func start(_ emby: Emby) async {
         let key = StatsAvailabilityCache.key(server: emby.server, userId: emby.userId)
@@ -57,6 +94,7 @@ final class StatsModel: ObservableObject {
         userId = emby.userId
         let fetch = emby.statsFetcher()
         service = StatsServices.make(isJellyfin: emby.isJellyfin, fetch: fetch)
+        prSource = PlaybackReportingPlays.source(emby)
         if let a = StatsAvailabilityCache.results[key] { availability = a; return }
         let a = await StatsServices.detect(userId: emby.userId, fetch: fetch)
         if a != .failed { StatsAvailabilityCache.results[key] = a }   // a failure is tried again next time
@@ -91,7 +129,7 @@ final class StatsModel: ObservableObject {
         let today = StatsDecode.dayFormat.string(from: Date())
         let missing = days.filter { $0 == today || userDayCache[u.id + "|" + $0] == nil }
         if !missing.isEmpty {
-            let got = await service.plays(userId: u.id, days: missing)
+            let got = await userDays(u.id, missing, service)
             let byDay = Dictionary(grouping: got, by: \.day)
             for d in missing { userDayCache[u.id + "|" + d] = byDay[d] ?? [] }
         }
@@ -133,7 +171,7 @@ final class StatsModel: ObservableObject {
         let today = StatsDecode.dayFormat.string(from: Date())
         let missing = days.filter { $0 == today || userDayCache[uid + "|" + $0] == nil }
         if !missing.isEmpty {
-            let got = await service.plays(userId: uid, days: missing)
+            let got = await userDays(uid, missing, service)
             let byDay = Dictionary(grouping: got, by: \.day)
             for d in missing { userDayCache[uid + "|" + d] = byDay[d] ?? [] }
         }
@@ -146,7 +184,7 @@ final class StatsModel: ObservableObject {
         let today = StatsDecode.dayFormat.string(from: Date())
         let missing = days.filter { $0 == today || dayCache[$0] == nil }
         if !missing.isEmpty {
-            let got = await service.plays(userId: userId, days: missing)
+            let got = await userDays(userId, missing, service)
             let byDay = Dictionary(grouping: got, by: \.day)
             for d in missing { dayCache[d] = byDay[d] ?? [] }
         }
@@ -160,7 +198,9 @@ final class StatsModel: ObservableObject {
         let range = self.range
         usersLoading = true
         defer { usersLoading = false }
+        let rev = dataRevision
         guard let list = try? await service.serverUsers() else { return }
+        noteUserCount(list.count)
         let usage = (try? await service.activityAll(days: range.days)) ?? [:]
         let today = StatsDecode.dayFormat.string(from: Date())
         var out: [StatsUserSummary] = []
@@ -170,15 +210,18 @@ final class StatsModel: ObservableObject {
             let days = StatsAggregate.activeDays(usage[StatsDecode.norm(u.id)] ?? [:])
             let missing = days.filter { $0 == today || userDayCache[u.id + "|" + $0] == nil }
             if !missing.isEmpty {
-                let got = await service.plays(userId: u.id, days: missing)
+                let got = await userDays(u.id, missing, service)
                 let byDay = Dictionary(grouping: got, by: \.day)
                 for d in missing { userDayCache[u.id + "|" + d] = byDay[d] ?? [] }
             }
             let plays = StatsAggregate.inRange(days.flatMap { userDayCache[u.id + "|" + $0] ?? [] }, range)
             out.append(StatsUsersAggregate.summary(u, plays: plays))
             all += plays
+            let rows = prSource.flatMap { PlaybackReportingPlays.shared.rowCount(server: $0.server, userId: u.id) }
+            DebugLog.write(StatsUsersAggregate.logLine(name: u.name, rows: rows, plays: plays.count, days: days.count))
         }
-        guard !Task.isCancelled, range == self.range else { return }
+        // the saved plays changed while this ran: the page's task runs again with the new revision
+        guard !Task.isCancelled, range == self.range, rev == dataRevision else { return }
         users = StatsUsersAggregate.sorted(out)
         usersRange = range
         allPlays = all

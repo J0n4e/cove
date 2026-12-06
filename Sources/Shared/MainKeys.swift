@@ -82,7 +82,7 @@ final class NavState: ObservableObject {
     }
 
     /// Pages that exist on every server; any other selection is a library id.
-    static let fixedPages: Set<String> = ["home", "favorites", "nowplaying", "recent"]
+    static let fixedPages: Set<String> = ["home", "favorites", "nowplaying", "recent", "discover"]
 
     /// The selection to keep once the library list is known: a library that isn't in it goes back to Home.
     /// An empty list (still loading) keeps the selection.
@@ -103,10 +103,17 @@ struct HideToolbarTitle: ViewModifier {
 struct ToastOverlay: View {
     @EnvironmentObject var emby: Emby
     var raised = false   // the search box is open at the bottom: sit above it
+    var body: some View { ToastOverlayContent(center: emby.toasts, raised: raised) }
+}
+
+/// The toast itself: observes only the ToastCenter, so a toast doesn't redraw views observing Emby.
+private struct ToastOverlayContent: View {
+    @ObservedObject var center: ToastCenter
+    let raised: Bool
     var body: some View {
         VStack {
             Spacer()
-            if let t = emby.toast {
+            if let t = center.toast {
                 Label(t.text, systemImage: t.icon)
                     .coveFont(size: 14, weight: .semibold).lineLimit(1)
                     .toastStyle()   // the shared toast look
@@ -115,12 +122,12 @@ struct ToastOverlay: View {
                     .id(t.id)
                     .task(id: t.id) {
                         try? await Task.sleep(for: .seconds(2))
-                        if emby.toast?.id == t.id { emby.toast = nil }
+                        if center.toast?.id == t.id { center.toast = nil }
                     }
             }
         }
         .frame(maxWidth: .infinity)
-        .animation(Glass3DTokens.Toast.animation, value: emby.toast)
+        .animation(Glass3DTokens.Toast.animation, value: center.toast)
         .allowsHitTesting(false)
     }
 }

@@ -116,6 +116,26 @@ final class PlayerModel: ObservableObject {
         guard let s = NSScreen.main else { return nil }
         return Int(s.frame.width * s.backingScaleFactor)
     }
+    // Playback Insight (Cove Helper; Shared/PlaybackInsight.swift) ↓
+    /// The server's answer for this start (nil: not available, playback is as without the plugin).
+    var insight: PlaybackInsight?
+    /// Playback info "Expected" line, set when the stream is chosen.
+    var insightExpected: String?
+    /// A short note at the bottom of the player for a few seconds.
+    @Published var insightToast: String?
+    private var insightToastGen = 0
+    private var hdrToastItem: String?
+    func showInsightToast(_ t: String) {
+        insightToastGen += 1
+        let g = insightToastGen
+        insightToast = t
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, self.insightToastGen == g else { return }
+            self.insightToast = nil
+        }
+    }
+    // ↑ Playback Insight
     /// False until the stream is ready to play (the screen shows a spinner meanwhile).
     @Published var isReady = false
     /// The player that is playing now, so quitting and sleep can reach it.
@@ -162,12 +182,17 @@ final class PlayerModel: ObservableObject {
         self.emby = emby
         Self.active = self
         self.req = req
+        dlog("play: \(req.item.Name) (\(req.item.Id))\(pendingSeek > 0 ? " from \(fmt(pendingSeek))" : "")\(req.collection.map { " · collection film \($0.index + 1) of \($0.items.count)" } ?? "")")
         sub = req.sub; quality = req.maxBitrate ?? 0
+        // Playback Insight: asked in parallel with the usual work, waited for at most 1.5 s (never blocks playback)
+        let freshStart = seek == nil
+        let insightTask = Task { @MainActor in await emby.playbackInsight(itemId: req.item.id, sourceId: req.sourceId) }
         let f = (streams.isEmpty || metaFor != req.item.id) ? await emby.full(req.item.id) : nil
         guard current() else { return }
         if let f {
             let src = f.MediaSources?.first { $0.Id == req.sourceId } ?? f.MediaSources?.first
             if streams.isEmpty { streams = src?.MediaStreams ?? [] }
+            emby.noteSubtitleStreams(req.item.id, src?.Id ?? req.sourceId, src?.MediaStreams ?? [])
             if metaFor != req.item.id {
                 metaFor = req.item.id
                 forceTranscode = false
@@ -194,11 +219,43 @@ final class PlayerModel: ObservableObject {
                 req.audio = st.Index; audio = st.Index; self.req?.audio = st.Index
             }
         }
+        // Settings → Audio language: only when nothing was chosen (player menu, detail page, series memory)
+        if req.audio == nil {
+            let pref = AudioLanguage.preferred
+            if !pref.isEmpty {
+                if let i = AudioLanguage.pick(streams: auds, preferred: pref) {
+                    let name = auds.first { $0.Index == i }?.DisplayTitle ?? ""
+                    dlog("audio: preferred \(pref) → track \(i) (\(name))")
+                    req.audio = i; audio = i; self.req?.audio = i
+                } else {
+                    dlog("audio: preferred \(pref) not in file, using default")
+                }
+            }
+        }
         // "Always load preferred subtitle language"
         let d = UserDefaults.standard
         if req.sub == nil, !req.noSub, d.bool(forKey: "subAlways"), let lang = d.string(forKey: "subLang"), !lang.isEmpty,
            let idx = preferredSub(streams, lang: lang) {
             req.sub = idx; sub = idx; self.req?.sub = idx
+        }
+        let fetched = await insightTask.value
+        guard current() else { return }
+        insight = fetched.insight
+        insightExpected = nil
+        // A picture subtitle makes the server convert the video: ask first (fresh starts only)
+        if freshStart, !req.burnIn, let ask = InsightPlan.subPrompt(selected: req.sub, insight: insight, warn: InsightPlan.warnBeforeBurnIn) {
+            dlog("insight: picture subtitle \(req.sub ?? -1) needs burn-in, asking (text alternative: \(ask.textAlternative.map(String.init) ?? "none"), may convert: \(!ask.noPermission))")
+            let (picked, dontAsk) = await GlassMessage.choose(ask.title, ask.text, choices: ask.choices.map { $0.1 },
+                                                              offerDontAsk: !ask.noPermission)
+            guard current() else { return }
+            if dontAsk { UserDefaults.standard.set(false, forKey: InsightPlan.warnKey) }
+            let choice: InsightPlan.SubPrompt.Choice = picked.map { ask.choices[$0].0 } ?? (ask.noPermission ? .withoutSubtitles : .playAnyway)
+            switch choice {
+            case .useText(let i): req.sub = i; sub = i; self.req?.sub = i
+            case .withoutSubtitles: req.sub = nil; req.noSub = true; sub = nil; self.req?.sub = nil; self.req?.noSub = true
+            case .playAnyway: break
+            }
+            dlog("insight: subtitle answer \(choice)")
         }
         // Text subtitles are drawn by the app and load in the background, so the video starts right away
         // (embedded ones can take a while the first time). Image subtitles are burned in by the server.
@@ -247,9 +304,31 @@ final class PlayerModel: ObservableObject {
         // failure; the retry also goes back to stereo AAC, the proven audio (risk control for the audio copy).
         let mustConvert = forceTranscode || (sourceIsHEVC && !passHEVC)
         if forceTranscode { dlog("stream: retry after a playback error, forcing a conversion (video + stereo AAC)") }
-        let resolved = await emby.resolveStream(req, direct: direct && !forceTranscode, reencode: resumeReencode,
+        // Remote bitrate limit (Insight): cap from the start unless the user chose a lower quality
+        let userQuality = req.maxBitrate ?? 0
+        var insightCap = InsightPlan.bitrateCap(userQuality: userQuality, insight: insight)
+        if let c = insightCap {
+            dlog("insight: remote limit \(insight?.user?.remoteBitrateLimit ?? 0) bps, starting capped at \(c) bps")
+            req.maxBitrate = c
+        }
+        var resolved = await emby.resolveStream(req, direct: direct && !forceTranscode, reencode: resumeReencode,
                                                 hevc: passHEVC, maxWidth: Self.screenWidth,
                                                 convert: mustConvert, safeAudio: forceTranscode)
+        // Busy server (Insight), quality on Auto and the video still needs converting: start lower
+        let busyAudio = (audioStreams.first { $0.Index == req.audio } ?? audioStreams.first { $0.IsDefault == true }
+                         ?? audioStreams.first)?.Codec
+        if let u0 = resolved,
+           let b = InsightPlan.busyFallback(userQuality: userQuality, insight: insight,
+                                            expectedMethod: PlayMethod.guess(url: u0.absoluteString, sourceAudio: busyAudio)) {
+            let cap = min(b, insightCap ?? b)
+            dlog("insight: server busy (\(insight?.server?.busyReason ?? "?")), conversion needed: starting at \(cap) bps, 1080p")
+            req.maxBitrate = cap; insightCap = cap
+            resolved = await emby.resolveStream(req, direct: false, reencode: resumeReencode, hevc: passHEVC,
+                                                maxWidth: min(Self.screenWidth ?? InsightPlan.busyWidth, InsightPlan.busyWidth),
+                                                convert: true, safeAudio: forceTranscode) ?? u0
+            guard current() else { return }
+            showInsightToast("Server is busy — starting at a lower quality")
+        }
         guard let u = resolved else {
             // (a 401 or a server error from PlaybackInfo is shown as is: converting wouldn't help)
             if current(), Self.failureAction(.streamRequest, alreadyConverted: forceTranscode) == .showError {
@@ -261,6 +340,22 @@ final class PlayerModel: ObservableObject {
         let srcAudio = (audioStreams.first { $0.Index == req.audio } ?? audioStreams.first { $0.IsDefault == true }
                         ?? audioStreams.first)?.Codec
         let method = PlayMethod.guess(url: u.absoluteString, sourceAudio: srcAudio)
+        if let i = insight {
+            insightExpected = InsightPlan.expected(method: method, capped: insightCap)
+            // The account may not convert and Cove can't play this file as it is: say so instead of hanging
+            if InsightPlan.permissionBlocked(insight: i, expectedMethod: method) {
+                let why = sourceIsHDR && !Self.screenIsHDR ? "HDR video on a screen without HDR"
+                    : method == PlayMethod.directStream ? "the file has to be repackaged" : "Cove can't play this file as it is"
+                dlog("insight: noTranscodePermission and the stream needs \(method): not starting (\(why))")
+                error = "Your server account isn't allowed to convert this video.\n(\(why))"
+                return
+            }
+            if InsightPlan.hdrToast(insight: i, screenIsHDR: Self.screenIsHDR, expectedMethod: method,
+                                    alreadyShown: hdrToastItem == req.item.id) {
+                hdrToastItem = req.item.id
+                showInsightToast("The server can't convert HDR — colours may look washed out")
+            }
+        }
         streamContainer = emby.lastStreamContainer
         var playURL = u
         if let s = localSub {
@@ -604,6 +699,10 @@ final class PlayerModel: ObservableObject {
         }
         if let idx {
             if isImageSub(idx) {
+                if let t = InsightPlan.switchToast(idx, insight: insight, warn: InsightPlan.warnBeforeBurnIn) {
+                    showInsightToast(t.text)
+                    if !t.allowed { dlog("insight: picture subtitle \(idx) not switched (no conversion allowed)"); return }
+                }
                 await restart(emby) { $0.sub = idx; $0.burnIn = false }
             } else {
                 sub = idx; req?.sub = idx
@@ -784,6 +883,12 @@ final class PlayerModel: ObservableObject {
                 t = ([show, code ?? nil, it.Name] as [String?]).compactMap { $0 }.joined(separator: " · ")
             } else if let y = it.ProductionYear { t += " (\(y))" }
             out.append(("Title", t))
+        }
+        // Playback Insight (Cove Helper): the server and what was expected before the start
+        if let i = insight {
+            out.append(("Server", i.serverLine))
+            if let e = insightExpected { out.append(("Expected", e)) }
+            for a in i.adviceTexts(selectedSub: sub) { out.append(("Note", a)) }
         }
         out.append(("Play method", PlayMethod.describe(method, container: streamContainer,
                                                        sourceVideo: streams.first { $0.`Type` == "Video" }?.Codec,

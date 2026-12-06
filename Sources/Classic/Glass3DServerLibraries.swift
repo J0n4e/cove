@@ -71,7 +71,7 @@ struct ServerLibrariesTab: View {
                     let acts = actions(l)
                     return (acts.map { $0.0 }, Set<Int>(), Set<Int>(), { i in if i >= 0 && i < acts.count { acts[i].1() } })
                 }) {
-                    Label("More", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 30, height: 30).classicGlassPill()
+                    MoreGlyph().frame(width: 30, height: 30).classicGlassPill()
                 }
             }
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {

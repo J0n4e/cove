@@ -19,7 +19,7 @@ struct StatsYearReviewView: View {
             guard model.availability != nil else { return }
             await insights.prepareYear(model, emby)
         }
-        .task(id: "\(insights.yearKey)|\(insights.years.count)") {
+        .task(id: "\(insights.yearKey)|\(insights.years.count)|\(insights.revision)") {
             guard model.availability != nil, !insights.years.isEmpty else { return }
             await insights.loadYear(model, emby)
         }
@@ -41,6 +41,12 @@ struct StatsYearReviewView: View {
                 if let r = insights.review, insights.reviewKey == insights.yearKey, !r.isEmpty {
                     YearShareButton(label: "Copy image", symbol: "doc.on.doc", busy: sharing) { share(r, save: false) }
                     YearShareButton(label: "Save as image", symbol: "square.and.arrow.down", busy: sharing) { share(r, save: true) }
+                }
+            }
+            if let s = insights.yearSource, insights.reviewKey == insights.yearKey {
+                LibraryStatsCaption(source: s, isAdmin: ProfileModel.shared.admin == true || model.availability == .available) {
+                    insights.reloadAfterRefresh()
+                    Task { await insights.loadYear(model, emby) }
                 }
             }
             if insights.limited {

@@ -41,4 +41,13 @@ final class WindowButtonRowTests: XCTestCase {
         XCTAssertTrue(t.contains("onExitCommand"), "Esc closes")
         XCTAssertFalse(t.contains(".controlSize(.large)"), "no flat system button")
     }
+
+    /// Owner: the delete sheet's title (movie / series / season / episode — one shared view) can be selected & copied.
+    func testDeleteSheetTitleSelectable() throws {
+        let t = try src("Sources/Classic/Glass3DDeleteEverywhere.swift")
+        guard let r = t.range(of: "Text(DeleteConfirmView.shortTitle(p.text.scopeLine))") else { return XCTFail("title Text missing") }
+        let line = t[r.lowerBound...].prefix(220)
+        XCTAssertTrue(line.contains(".textSelection(.enabled)"), "delete sheet title is selectable")
+        XCTAssertTrue(t.contains(".keyboardShortcut(.cancelAction)"), "Escape still cancels")
+    }
 }

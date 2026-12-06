@@ -15,7 +15,8 @@ struct CoveApp: App {
         Self.applyIcon()
         ScrollActivity.start()   // hover effects pause while a page scrolls
         ClassicFont.migrate()    // removed font choices → SF Pro
-        NavOrder.moveActivityLastOnce()   // Activity last in the top bar (owner, v1.19.6)
+        NavOrder.moveActivityLastOnce()   // Activity last in the top bar (owner, v1.19.6); legacy key only
+        NavOrder.recordLegacyOnce()       // nav order per server: remember which servers the legacy order covers
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
     /// Dock icon, shown exactly as drawn (newer macOS redraws .icns icons in its own style). The same icon
@@ -61,7 +62,7 @@ struct CoveApp: App {
                 .frame(minWidth: 1000, minHeight: 650)
                 .sessionExpiredAlert(emby)
                 // New movies / episodes as macOS notifications (Sources/Notifications)
-                .task { NewMediaService.shared.attach(to: emby) }
+                .task { NewMediaService.shared.attach(to: emby); HelperFeedService.shared.attach(to: emby) }
                 .task { ServerAlertService.shared.attach(to: emby) }   // server alerts (admins)
                 .task {
                     await WhatsNew.onLaunch()
@@ -143,6 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SystemNotifier.install()
         // Keeps the subtitle cache bounded (size and age), quietly in the background
         Task.detached(priority: .utility) { SubtitleCache.shared.prune() }
+        // Play statistics of servers not opened for 90 days go
+        Task.detached(priority: .utility) { PlaybackReportingStore.prune() }
     }
 
     /// Quitting while a video plays (⌘Q, or closing the last window): tell the server where playback stopped

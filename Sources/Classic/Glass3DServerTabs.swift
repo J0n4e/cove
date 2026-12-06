@@ -17,6 +17,7 @@ struct ServerOverviewTab: View {
                     if let i = model.info { infoCard(i) }
                     else if let e = model.infoError { ServerAdminCard { Text(e).cvFont(13).foregroundColor(Glass3DTokens.Status.danger) } }
                     else { SkeletonShimmer(rows: 2, rowHeight: 44).skeletonCrossfade() }
+                    CoveHelperCard()
                     streamsCard
                     powerCard
                 }

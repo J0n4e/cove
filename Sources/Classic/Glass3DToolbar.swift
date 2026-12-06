@@ -198,6 +198,23 @@ struct ToolbarSelectedCapsule: View {
     }
 }
 
+/// The selected capsule + hover fill behind a section. With a namespace the selected capsule is the bar's gliding
+/// background (matched, no fade); without one it is drawn in place as before.
+struct ToolbarCapsuleLayer: ViewModifier {
+    let on: Bool
+    let hover: Bool
+    /// The selected capsule is the bar's gliding one (TabPillBackground): only the hover fill here
+    let barPill: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if barPill {
+            content
+                .background { ToolbarSelectedCapsule(on: false, hover: hover && !on) }
+        } else {
+            content.background { ToolbarSelectedCapsule(on: on, hover: hover) }
+        }
+    }
+}
+
 /// One section's label: fixed-frame icon (accent when selected), crisp name, a very faint shadow token only.
 struct ToolbarItemLabel: View {
     let title: String
@@ -207,6 +224,8 @@ struct ToolbarItemLabel: View {
     let on: Bool
     var activity = false
     var streams = 0
+    /// Set: the selected capsule is drawn by the bar as one gliding background (TabPillGlide)
+    var barPill = false
     @AppStorage("accent") private var accentName = "red"
     @State private var hover = false
     var body: some View {
@@ -226,7 +245,7 @@ struct ToolbarItemLabel: View {
         .g3Shadow(t.labelShadow)
         .fixedSize()
         .padding(.horizontal, Glass3DTokens.Space.l).frame(height: t.itemHeight)
-        .background { ToolbarSelectedCapsule(on: on, hover: hover) }
+        .modifier(ToolbarCapsuleLayer(on: on, hover: hover, barPill: barPill))
         .pillHoverEffect(hover: hover, in: Capsule())   // on top of the hover fill (Settings → Appearance → Pill hover)
         .contentShape(Capsule())
         .onHover { h in withAnimation(Glass3DTokens.Motion.fast) { hover = h } }
@@ -272,6 +291,11 @@ struct ToolbarMoreButton: View {
     @Environment(\.dropdownCenter) private var center
     @State private var frame: CGRect = .zero
     @State private var hover = false
+    /// The list this button opened (the ⋮ turns into ⋯ while it is open)
+    @State private var openID: UUID?
+    @ViewBuilder private var moreGlyph: some View {
+        if let center { DropdownOpenReader(center: center, listID: openID, content: MoreGlyph()) } else { MoreGlyph() }
+    }
     var body: some View {
         let on = items.contains { $0.0 == selected }
         Button {
@@ -281,8 +305,9 @@ struct ToolbarMoreButton: View {
             center.list = .init(anchor: frame, options: items.map(\.1), selected: -1,
                                 pick: { i in if items.indices.contains(i) { pick(items[i].0) } },
                                 checked: checked)
+            openID = center.list?.id
         } label: {
-            Image(systemName: "ellipsis").toolbarIcon()
+            moreGlyph.toolbarIcon()
                 .foregroundStyle(Color.white)
                 .g3Shadow(Glass3DTokens.Toolbar.labelShadow)
                 .padding(.horizontal, Glass3DTokens.Space.m).frame(height: Glass3DTokens.Toolbar.itemHeight)

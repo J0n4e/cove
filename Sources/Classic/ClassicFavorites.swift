@@ -91,13 +91,13 @@ struct ClassicFavoritesView: View {
             if layout == "grid" {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.l)], alignment: .leading, spacing: Glass3DTokens.Space.xl) {
                     ForEach(list) { ClassicPosterCard(item: $0) }
-                }
+                }.livingCardGroup()
             } else if layout == "list" {
                 LazyVStack(spacing: Glass3DTokens.Space.s) { ForEach(list) { Glass3DListRow(item: $0) } }
             } else {
                 ArrowScrollRow(ids: list.map(\.Id), itemWidth: 150, spacing: Glass3DTokens.Space.l, inset: 0) { id in
                     if let it = byId[id] { ClassicPosterCard(item: it) }
-                }
+                }.livingCardGroup()
             }
         }
     }
@@ -118,7 +118,7 @@ struct ClassicFavoriteGridView: View {
                        insets: NSEdgeInsets(top: 0, left: 32, bottom: 24, right: 32),
                        header: AnyView(ClassicPageTitle(text: title, icon: "heart.fill")
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Glass3DTokens.Space.page).padding(.top, 24)),
-                       topInset: g.safeAreaInsets.top, spacing: Glass3DTokens.Space.l, lineSpacing: 22,
+                       topInset: g.safeAreaInsets.top,
                        open: { ClassicNavState.shared.open($0) })
             .ignoresSafeArea(edges: .top)
             .modifier(ClassicGridTopFade())   // the AppKit grid: soft fade under the bar

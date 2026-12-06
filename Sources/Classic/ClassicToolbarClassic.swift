@@ -22,8 +22,11 @@ struct ClassicTopNavCenterClassic: View {
 struct ClassicTopNavButtonsClassic: View {
     @AppStorage("accent") private var accentName = "red"
     @EnvironmentObject var emby: Emby
-    @AppStorage(NavOrder.key) private var navOrder = ""
+    @ObservedObject private var navStore = NavOrderStore.shared   // per-server order (NavOrderStore)
+    private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @ObservedObject private var nav = ClassicNavState.shared
+    @ObservedObject private var savedViews = SavedViewStore.shared
+    @ObservedObject private var discoverSection = DiscoverSectionStore.shared   // Discover's name / shown, per server
     @Namespace private var hoverNS   // Settings → Hover effect → Sliding light glides in it
     @StateObject private var slide = TopBarSlideState()
     @AppStorage("topBarLabels") private var labelSetting = "both"   // Settings → General: "both", "names" or "icons"
@@ -48,7 +51,8 @@ struct ClassicTopNavButtonsClassic: View {
                 if badge > 0 { CountBadge(count: badge) }
             }
                 .padding(.horizontal, labels == "names" ? 18 : 16).frame(height: 36)
-                .classicSelectedPill(on)   // only the selected section gets the banner Play button's glass pill
+                .modifier(ClassicTabSelectedLabel(on: on))   // the selected section's lettering and hover
+                .tabPillAnchor(id)   // the bar's gliding glass pill sits at this frame when selected (TabPillGlide)
                 .modifier(Glass3DTabHover(on: on))   // the others: a lighter dark pill; hover sheen, lift and white label
                 .modifier(SectionHoverGlow(on: !on, slideId: id))   // the others: the chosen hover look (Sliding light: shared)
                 .contentShape(Capsule())
@@ -60,23 +64,32 @@ struct ClassicTopNavButtonsClassic: View {
     /// Favorites or Activity, wherever Settings → Libraries placed it.
     @ViewBuilder func section(_ id: String) -> some View {
         if id == NavOrder.favorites { item("Favorites", "favorites", "heart.fill") }
+        else if id == NavOrder.discover {
+            if discoverSection.shown(server: emby.server) {
+                item(discoverSection.title(server: emby.server), DiscoverSection.navId, DiscoverSection.icon)
+            }
+        }
         else if id == NavOrder.nowPlaying { item(ActivitySection.title, "nowplaying", ActivitySection.icon, badge: nav.activeCount).modifier(ActivityUnreadDot(inset: 7)) }
     }
     func icon(_ lib: LibPref) -> String { LibraryIcon.classic(kind: lib.kind) }
     var body: some View {
         HStack(spacing: Glass3DTokens.Space.s) {
             item("Home", "home", "house.fill")
-            let rows = NavOrder.rows(navOrder, libIds: emby.libs.map(\.id))
-            ForEach(NavOrder.top(rows), id: \.self) { section($0) }
-            ForEach(emby.libs) { lib in
-                if lib.visible { item(lib.title, lib.id, icon(lib)) }
-                ForEach(NavOrder.after(lib.id, rows), id: \.self) { section($0) }
+            // Settings → Libraries' order: libraries, saved views (right-click: Edit…, Rename…, Delete…), sections
+            ForEach(SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server)) { e in
+                switch e {
+                case .section(let id): section(id)
+                case .library(let lib): if lib.visible { item(lib.title, lib.id, icon(lib)) }
+                case .view(let v, _): item(v.name, SavedViewNav.id(v), v.icon).savedViewMenu(v)
+                }
             }
         }
+        .modifier(TabPillBackground { ClassicTabGlass() })   // ONE glass pill glides behind the tabs
         .environment(\.topBarSlide, TopBarSlide(ns: hoverNS, state: slide))
         .padding(Glass3DTokens.Space.xs)
         .frame(height: 44)
         .classicClearGlass()
+        .modifier(TabPillFollow(sel: nav.sel))
 
     }
 }

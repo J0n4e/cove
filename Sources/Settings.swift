@@ -265,6 +265,7 @@ struct GeneralSettings: View {
 
     @AppStorage(PillHoverStyle.key) private var pillHover = PillHoverStyle.defaultValue.rawValue
     @AppStorage(PillHoverStyle.softPressKey) private var pillSoftPress = PillHoverStyle.defaultSoftPress
+    @AppStorage(PosterHoverStyle.key) private var posterHover = PosterHoverStyle.defaultValue.rawValue
     @AppStorage("showRecent") private var showRecent = true
     @AppStorage("posterShowTitle") private var showTitle = true
     @AppStorage("posterShowYear") private var showYear = true
@@ -285,6 +286,8 @@ struct GeneralSettings: View {
                 }
             }
             PrefNote("Hover effect on every pill and button: a lit accent edge, a light sweep, a glow, a lift, or none. Soft press makes a pill dip when clicked.")
+            PrefRow(label: "Poster hover") { menuPicker($posterHover, PosterHoverStyle.options) }
+            PrefNote("How a poster reacts under the mouse. Standard zooms it a little with a lit glass edge. Living card lifts it higher, brightens a thin light rim, spreads a soft glow in the poster's own colour and dims the other posters of the row a little.")
             PrefRow(label: "Glass") {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                     if GlassFrost.hasLiquidGlass { Toggle("Follow macOS", isOn: $glassFollow) }
@@ -377,7 +380,8 @@ struct HomeSettings: View {
 /// settings files never contain them.
 enum InternalPrefs {
     static let keys: Set<String> = ["server", "token", "uid", "servers", "did", "importedEmbyFlix",
-                                    "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key]
+                                    "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key,
+                                    NavOrder.legacyServersKey, NavOrder.legacyActiveKey, NavOrder.lastServerKey]
     static let prefixes = ["jellyfin-"]
     static func contains(_ key: String) -> Bool { keys.contains(key) || prefixes.contains { key.hasPrefix($0) } }
 }
@@ -387,6 +391,7 @@ struct AboutSettings: View {
     @EnvironmentObject var emby: Emby
     @State private var cacheBytes = 0
     @State private var subtitleBytes = 0
+    @State private var playStatsBytes = 0
     @State private var confirmReset = false
     @State private var backupMessage: String?
 
@@ -448,10 +453,10 @@ struct AboutSettings: View {
     /// Sizes are read off the main thread so Settings opens at once.
     private func refreshStorage() {
         Task {
-            let (img, subs) = await Task.detached(priority: .userInitiated) {
-                (ImageCache.shared.diskUsage, SubtitleCache.shared.totalBytes())
+            let (img, subs, plays) = await Task.detached(priority: .userInitiated) {
+                (ImageCache.shared.diskUsage, SubtitleCache.shared.totalBytes(), PlaybackReportingStore.totalBytes())
             }.value
-            cacheBytes = img; subtitleBytes = subs
+            cacheBytes = img; subtitleBytes = subs; playStatsBytes = plays
         }
     }
 
@@ -478,7 +483,14 @@ struct AboutSettings: View {
                     Button("Clear") { SubtitleCache.shared.clear(); refreshStorage() }
                 }
             }
-            PrefNote("Posters and banners are saved on this Mac so they show instantly next time (up to 500 MB). Subtitle tracks too (up to 100 MB, unused ones go after 90 days).")
+            PrefRow(label: "Play statistics") {
+                HStack(spacing: Glass3DTokens.Space.m) {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(playStatsBytes), countStyle: .file))
+                        .foregroundColor(Glass3DTokens.Grey.secondary).monospacedDigit()
+                    Button("Clear") { PlaybackReportingStore.shared.clear(); refreshStorage() }
+                }
+            }
+            PrefNote("Posters and banners are saved on this Mac so they show instantly next time (up to 500 MB). Subtitle tracks too (up to 100 MB, unused ones go after 90 days). Play statistics: the Playback Reporting plays admins load for Insights and Year in review, one file per server, so they open quickly next time (removed on sign-out, or after 90 days unused).")
         }
         .onAppear { refreshStorage() }
         PrefSection(title: "Backup") {
@@ -532,7 +544,8 @@ struct LibrariesSettings: View {
     @AppStorage("similarLayout") private var similarLayout = "row"
     @AppStorage("castSize") private var castSize = "normal"
     @AppStorage("moviePage") private var moviePage = "banner"
-    @AppStorage(NavOrder.key) private var navOrder = ""
+    @ObservedObject private var navStore = NavOrderStore.shared   // per-server order (NavOrderStore)
+    private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @AppStorage("showEpisodeDescription") private var showEpDesc = true
     @AppStorage("episodeLayoutTV") private var epLayout = "row"
     @AppStorage("seasonLayoutTV") private var seasonLayout = "row"
@@ -551,6 +564,9 @@ struct LibrariesSettings: View {
             PrefRow(label: "Libraries") {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                     libraryTable
+                    if let note = SavedViewOrder.hiddenNote(savedViews.views, libs: emby.libs, server: emby.server) {
+                        Text(note).coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary)
+                    }
                     Text("Drag to reorder. Click a library to change its options below.")
                         .coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary)
                 }
@@ -560,6 +576,10 @@ struct LibrariesSettings: View {
             PrefSection(title: "Favorites") {
                 PrefRow(label: "View") { menuPicker($favLayout, [("row", "Row"), ("grid", "Grid"), ("list", "List")]) }
             }
+        } else if let id = selectedLib.flatMap(SavedViewNav.viewId), let v = savedViews.view(id) {
+            viewOptions(v)
+        } else if selectedLib == NavOrder.discover {
+            discoverOptions()
         } else if selectedLib == NavOrder.nowPlaying {
             PrefSection(title: ActivitySection.title) { PrefNote("Activity shows what is playing on your server right now, plus your stats and history. Move it with its ≡ handle.") }
         } else if let i = emby.libs.firstIndex(where: { $0.id == selectedLib }) ?? (emby.libs.isEmpty ? nil : 0) {
@@ -624,6 +644,7 @@ struct LibrariesSettings: View {
                         Group {
                             if NavOrder.sections.contains(id) { sectionLine(id, on: sel == id) }
                             else if let i = emby.libs.firstIndex(where: { $0.id == id }) { libraryLine(i, on: sel == id) }
+                            else if let v = SavedViewNav.viewId(id).flatMap({ savedViews.view($0) }) { viewLine(v, on: sel == id) }
                         }
                         .zIndex(dragId == id ? 1 : 0)
                     }
@@ -639,8 +660,60 @@ struct LibrariesSettings: View {
         .overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field).stroke(Color.white.opacity(0.1)))
     }
 
-    /// Table order: the libraries, with Favorites and Now Playing at their saved places.
-    var tableRows: [String] { NavOrder.rows(navOrder, libIds: emby.libs.map(\.id)) }
+    /// Every row in the stored order, including views that belong to another server or have no library here.
+    var allRows: [String] {
+        SavedViewOrder.rows(navOrder, libIds: emby.libs.map(\.id), views: savedViews.views, libs: emby.libs, server: emby.server)
+    }
+
+    /// Table order: the libraries and this server's saved views, with Favorites and Now Playing at their saved places.
+    /// Views for other servers (or with no matching library) aren't listed; a note under the table counts them.
+    var tableRows: [String] {
+        SavedViewOrder.visibleRows(allRows, views: savedViews.views, libs: emby.libs, server: emby.server)
+    }
+
+    @ObservedObject private var savedViews = SavedViewStore.shared
+
+    /// A saved view: its icon, name and a small "View" mark. Sidebar = its tab, Home = a Home row. A view listed here always has a
+    /// library on this server (others are filtered out by `tableRows`); `here` stays as a guard.
+    func viewLine(_ v: SavedView, on: Bool) -> some View {
+        let here = SavedViewMatch.library(for: v, libs: emby.libs, server: emby.server) != nil
+        let sidebar = Binding(get: { v.sidebar }, set: { savedViews.set(v.id, sidebar: $0) })
+        let home = Binding(get: { v.onHome }, set: { savedViews.set(v.id, onHome: $0) })
+        return HStack {
+            dragHandle(SavedViewNav.id(v), on: on)
+            Image(systemName: v.icon).foregroundColor(on ? .white : blue).frame(width: 20)
+            Text(v.name).foregroundColor(here && v.sidebar ? .primary : .secondary).lineLimit(1)
+            Text("View").coveFont(size: 10, weight: .semibold).foregroundColor(on ? .white : Glass3DTokens.Grey.secondary)
+                .padding(.horizontal, Glass3DTokens.Space.xs)
+                .overlay(Capsule().stroke(on ? Color.white.opacity(0.6) : Glass3DTokens.Grey.secondary.opacity(0.5), lineWidth: 0.5))
+                .tip(here ? "Saved view of \(v.libraryName)" : "Saved view: no matching library on this server")
+            Spacer()
+            Toggle("", isOn: sidebar).labelsHidden().disabled(!here).frame(width: 70)
+            Toggle("", isOn: home).labelsHidden().disabled(!here).frame(width: 60)
+        }
+        .opacity(here ? 1 : 0.5)
+        .padding(.horizontal, Glass3DTokens.Space.s).frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.thumb).fill(on ? blue.opacity(0.85) : Color.clear))
+        .contentShape(Rectangle())
+        .onTapGesture { selectedLib = SavedViewNav.id(v) }.handCursor()
+    }
+
+    /// Options for a saved view picked in the table: what it is, and the view's own Edit… / Delete….
+    func viewOptions(_ v: SavedView) -> some View {
+        PrefSection(title: v.name) {
+            PrefRow(label: "Library") { Text(v.libraryName).foregroundColor(Glass3DTokens.Grey.secondary) }
+            PrefRow(label: "Server") {
+                Text(v.onlyServer.map { URL(string: $0)?.host ?? $0 } ?? "Every server").foregroundColor(Glass3DTokens.Grey.secondary)
+            }
+            PrefRow(label: "View") {
+                HStack(spacing: Glass3DTokens.Space.m) {
+                    Button("Edit\u{2026}") { SavedViewWindows.edit(v, server: emby.server) }.buttonStyle(GlassButtonStyle(.secondary))
+                    Button("Delete\u{2026}") { SavedViewWindows.delete(v) }.buttonStyle(GlassButtonStyle(.secondary))
+                }
+            }
+            PrefNote("Edit changes its name, icon, filters and Only on this server. Home shows a row with the view's items; \u{203A} on the row opens the view.")
+        }
+    }
 
     func libraryLine(_ i: Int, on: Bool) -> some View {
         let lib = emby.libs[i]
@@ -661,12 +734,14 @@ struct LibrariesSettings: View {
     /// Favorites or Now Playing: not server libraries, so the Sidebar box is the section's show switch
     /// and there is no Home row.
     func sectionLine(_ id: String, on: Bool) -> some View {
-        let fav = id == NavOrder.favorites
-        let shown = fav ? $showFavorites : $showNowPlaying
+        let fav = id == NavOrder.favorites, disc = id == NavOrder.discover
+        let shown = disc ? discoverShown : fav ? $showFavorites : $showNowPlaying
+        let icon = disc ? DiscoverSection.icon : fav ? "heart" : ActivitySection.icon
+        let title = disc ? discoverSection.title(server: emby.server) : fav ? "Favorites" : ActivitySection.title
         return HStack {
             dragHandle(id, on: on)
-            Image(systemName: fav ? "heart" : ActivitySection.icon).foregroundColor(on ? .white : blue).frame(width: 20)
-            Text(fav ? "Favorites" : ActivitySection.title).foregroundColor(shown.wrappedValue ? .primary : .secondary).lineLimit(1)
+            Image(systemName: icon).foregroundColor(on ? .white : blue).frame(width: 20)
+            Text(title).foregroundColor(shown.wrappedValue ? .primary : .secondary).lineLimit(1)
             Spacer()
             Toggle("", isOn: shown).labelsHidden().frame(width: 70)
             Color.clear.frame(width: 60, height: 1)
@@ -675,6 +750,24 @@ struct LibrariesSettings: View {
         .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.thumb).fill(on ? blue.opacity(0.85) : Color.clear))
         .contentShape(Rectangle())
         .onTapGesture { selectedLib = id }.handCursor()
+    }
+
+    @ObservedObject private var discoverSection = DiscoverSectionStore.shared   // Discover's name / shown, per server
+    /// Discover's Sidebar box: shows or hides the section on this server.
+    var discoverShown: Binding<Bool> {
+        Binding(get: { discoverSection.shown(server: emby.server) }, set: { discoverSection.setShown($0, server: emby.server) })
+    }
+
+    /// Options for Discover picked in the table: its name (blank = Discover).
+    func discoverOptions() -> some View {
+        PrefSection(title: discoverSection.title(server: emby.server)) {
+            PrefRow(label: "Name") {
+                TextField(DiscoverSection.defaultTitle, text: Binding(get: { discoverSection.rawTitle(server: emby.server) },
+                                                                      set: { discoverSection.setTitle($0, server: emby.server) }))
+                    .textFieldStyle(.roundedBorder).frame(width: 220)
+            }
+            PrefNote("Discover suggests titles from what you watch on this server. Untick Sidebar to hide it; drag its ≡ handle to move it. The name and the place are kept for each server.")
+        }
     }
 
     @State private var dragId: String?
@@ -708,7 +801,8 @@ struct LibrariesSettings: View {
 
     /// Splits a table order back into the library order and the sections' places.
     func applyOrder(_ rows: [String]) {
-        navOrder = rows.joined(separator: ",")
+        // hidden views keep their stored places around the reordered visible rows
+        navStore.save(SavedViewOrder.merge(rows, into: allRows).joined(separator: ","), server: emby.server)
         let byId = Dictionary(emby.libs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         emby.libs = rows.compactMap { byId[$0] }
     }
@@ -787,9 +881,14 @@ struct SubtitleSettings: View {
     @AppStorage("subBottom") private var subBottom = 10.0
     @AppStorage("subAlways") private var subAlways = false
     @AppStorage("subLang") private var subLang = "english"
+    @AppStorage("audioLang") private var audioLang = ""
 
     var body: some View {
         PrefSection(title: "Language") {
+            PrefRow(label: "Audio language") {
+                menuPicker($audioLang, [("", "File's default")] + SeriesSettings.languages.map { ($0.lowercased(), $0) })
+            }
+            PrefNote("Movies and episodes with several audio tracks start in this language when they have it. A track you pick in the player always wins.")
             PrefRow { Toggle("Always load my subtitle language", isOn: $subAlways) }
             PrefRow(label: "Language") {
                 menuPicker($subLang, SeriesSettings.languages.map { ($0.lowercased(), $0) })
@@ -855,6 +954,7 @@ struct PlaybackSettings: View {
     @AppStorage("mkvAsStream") private var mkvAsStream = true
     @AppStorage("skipSeconds") private var skip = 10
     @AppStorage("clickToPause") private var clickToPause = true
+    @AppStorage(InsightPlan.warnKey) private var insightSubWarn = true
     @AppStorage("debugLog") private var debugLog = false
     @AppStorage(SyncPlayService.liveSocketKey) private var liveSocket = true
     @AppStorage(TvTarget.key) private var tvTarget = TvTarget.cast
@@ -867,6 +967,8 @@ struct PlaybackSettings: View {
             PrefNote("With this off, clicking the video shows or hides the controls.")
             TvTargetRow(tvTarget: $tvTarget, casting: castSession.isCasting, airPlayActive: tvRoute.airPlayActive)
             PrefNote("Google Cast: Chromecast, Google TV and Cast TVs — the TV streams from the server. AirPlay: Apple TV and AirPlay TVs — the Mac plays and sends the picture.")
+            PrefRow(label: "Picture subtitles") { Toggle("Warn before subtitles that force a conversion", isOn: $insightSubWarn) }
+            PrefNote("Emby with Cove Helper (Playback Insight on): before a picture subtitle (PGS, VobSub) makes the server convert the video, Cove offers a text subtitle or playing without subtitles.")
         }
         PrefSection(title: "Start with") {
             PrefRow(label: "Quality") {
@@ -902,7 +1004,7 @@ struct PlaybackSettings: View {
         }
         PrefSection(title: "Connection") {
             PrefRow { Toggle("Live connection to the server", isOn: $liveSocket) }
-            PrefNote("Jellyfin servers only. Keeps a small live connection open so remote control from the Jellyfin dashboard works and updates arrive instantly. When off, Cove connects only while you use SyncPlay.")
+            PrefNote("Keeps a small live connection open to the server. On Jellyfin: remote control from the dashboard and instant updates. On Emby with Cove Helper: instant notifications about new films and episodes. When off, Cove checks for new items every 10 minutes and connects only while you use SyncPlay.")
         }
         PrefSection(title: "Troubleshooting", last: true) {
             PrefRow(label: "Debug log") { Toggle("Write a player debug log", isOn: $debugLog) }

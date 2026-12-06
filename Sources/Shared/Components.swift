@@ -454,6 +454,8 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
     let itemWidth: CGFloat
     var spacing: CGFloat = 18
     var inset: CGFloat = 40
+    /// Scrolled to (leading edge) on appear and when it changes, e.g. the episode in progress
+    var startAt: ID? = nil
     @ViewBuilder let content: (ID) -> Content
     @StateObject private var finder = ScrollFinder()
     @State private var dragStart: CGFloat?
@@ -464,6 +466,7 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
 
     var body: some View {
         // No scrollbar: the arrows page the row; trackpad / wheel scrolling still works.
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: spacing) {
                 ForEach(ids, id: \.self) { id in content(id).id(id) }
@@ -488,6 +491,9 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
             )
         }
         .scrollIndicators(.never)
+        .onAppear { if let s = startAt { DispatchQueue.main.async { proxy.scrollTo(s, anchor: .leading) } } }
+        .onChange(of: startAt) { _, s in if let s { proxy.scrollTo(s, anchor: .leading) } }
+        }
         .contentMargins(.horizontal, inset, for: .scrollContent)
         .padding(.vertical, -12)
         .overlay(alignment: .leading) {
@@ -614,6 +620,8 @@ struct ScrollFinderView: NSViewRepresentable {
 struct Spinner: View {
     var inPlayer = false
     @ObservedObject private var playback = PlaybackFlag.shared
+    /// The clock stops while no window can be seen (like Ken Burns); it shows the same frame when visible
+    @ObservedObject private var visibility = WindowOcclusion.shared
     @Environment(\.controlSize) private var size
     var d: CGFloat { size == .small || size == .mini ? 16 : size == .large ? 40 : 26 }
     var body: some View {
@@ -627,7 +635,7 @@ struct Spinner: View {
     /// Rotation comes from the clock, not a repeatForever animation: such an animation also drives the
     /// view's removal, so the spinner never finished disappearing and stayed over the playing video.
     var wheel: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(minimumInterval: nil, paused: !visibility.visible)) { ctx in
             let angle = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9 * 360
             Circle()
                 .trim(from: 0.08, to: 0.8)

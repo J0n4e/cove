@@ -69,6 +69,8 @@ enum CastTracks {
         var audio = (auds.first { $0.IsDefault == true } ?? auds.first)?.Index
         if let l = memory?["audio"], let st = auds.first(where: { ($0.Language ?? "").lowercased() == l.lowercased() }) {
             audio = st.Index
+        } else if let p = AudioLanguage.pick(streams: auds, preferred: AudioLanguage.preferred) {
+            audio = p   // Settings → Audio language when nothing was remembered
         }
         var sub: Int?
         if let w = wantedSub, !w.isEmpty {

@@ -47,7 +47,9 @@ struct Item: Identifiable, Decodable, Hashable {
     let PremiereDate: String?            // a person's birth date
     let ProductionLocations: [String]?   // a person's birthplace
     let ProviderIds: [String: String]?   // IMDb / TMDB / TVDB ids, for Trakt (ratings on posters, watched sync)
-    struct UD: Decodable, Hashable { let Played: Bool?; let IsFavorite: Bool?; let PlayedPercentage: Double?; let UnplayedItemCount: Int?; let PlaybackPositionTicks: Int64? }
+    struct UD: Decodable, Hashable { let Played: Bool?; let IsFavorite: Bool?; let PlayedPercentage: Double?; let UnplayedItemCount: Int?; let PlaybackPositionTicks: Int64?
+        /// When this user last played it (series Play picks the most recent episode in progress)
+        var LastPlayedDate: String? = nil }
     var id: String { Id }
     var backdropId: String? { (BackdropImageTags ?? []).isEmpty ? ParentBackdropItemId : Id }
     var posterId: String { `Type` == "Episode" ? (SeriesId ?? Id) : Id }
@@ -107,6 +109,8 @@ struct MStream: Decodable, Identifiable {
     var Title: String? = nil
     /// Audio: "5.1", "stereo"… (decoded when present)
     var ChannelLayout: String? = nil
+    /// Audio: channel count (decoded when present; the preferred audio language picks the most channels)
+    var Channels: Int? = nil
     /// A separate subtitle file next to the video (decoded when present)
     var IsExternal: Bool? = nil
     /// Video facts for Cast's copy/transcode choice (decoded when present): "High", 40/4.0, 8/10, interlaced
@@ -235,7 +239,7 @@ struct Row: Identifiable {
     /// rebuilding it, which reset its scroll position every time Home refreshed.
     var id: String { libId ?? feed?.rawValue ?? title }
     let title: String; var items: [Item]
-    /// What the row's "›" title opens: a feed page or a library.
+    /// What the row's "›" title opens: a feed page, a library or a saved view (`view:<id>`, a navigation id).
     var feed: Feed? = nil
     var libId: String? = nil
 }
@@ -266,7 +270,9 @@ enum ActivitySection {
 enum NavOrder {
     static let key = "navOrder"
     static let favorites = "__favorites", nowPlaying = "__nowplaying"
-    static let sections = [favorites, nowPlaying]
+    /// Discover (watch suggestions, Sources/Shared/Discover): a section like Favorites; never saved yet = right after Home.
+    static let discover = "__discover"
+    static let sections = [favorites, nowPlaying, discover]
 
     /// The full order for these libraries (in their own order): sections keep the slot they were saved in.
     static func rows(_ saved: String, libIds: [String]) -> [String] {
@@ -278,7 +284,9 @@ enum NavOrder {
             } else if libIds.contains(id) { lastLib = id }
         }
         // Sections never saved (first run) go to their usual place: Favorites first, Activity LAST (owner)
-        for s in sections where !list.contains(s) && s != nowPlaying { top.append(s) }
+        for s in sections where !list.contains(s) && s != nowPlaying && s != discover { top.append(s) }
+        // Discover never placed (first run, or an order saved before it existed): first, right after Home (owner)
+        if !list.contains(discover) { top.insert(discover, at: 0) }
         var r = top
         for l in libIds { r.append(l); r += after[l] ?? [] }
         if !list.contains(nowPlaying) { r.append(nowPlaying) }
@@ -384,6 +392,20 @@ enum LoginError: LocalizedError {
     var errorDescription: String? { "Wrong username or password." }
 }
 
+/// The toast shown at the bottom of the main window (see Emby.toast). Only the toast overlay observes it.
+@MainActor
+final class ToastCenter: ObservableObject {
+    @Published var toast: Emby.Toast?
+}
+
+/// Requests for the main window to open an item's page (see Emby.openRequest / openSeason). Only the root
+/// navigation observes it.
+@MainActor
+final class NavRequests: ObservableObject {
+    @Published var openRequest: Item?
+    @Published var openSeason: Int?
+}
+
 @MainActor
 final class Emby: ObservableObject {
     private let d = UserDefaults.standard
@@ -401,10 +423,20 @@ final class Emby: ObservableObject {
     }
     /// Set when playback starts from Home (Continue Watching, the banner): the page to open when it ends
     var returnAfterPlay: Item?
+    /// Open-page requests and toasts live in their own small objects (NavRequests, ToastCenter), so setting
+    /// them doesn't redraw every view that observes this object (every poster card on a page).
+    let nav = NavRequests()
+    let toasts = ToastCenter()
     /// Set by anything that wants the main window to open an item's page (e.g. clicking a hover preview card).
-    @Published var openRequest: Item?
+    var openRequest: Item? {
+        get { nav.openRequest }
+        set { nav.openRequest = newValue }
+    }
     /// Season to pre-select when the opened item is a series (Continue Watching card click).
-    @Published var openSeason: Int?
+    var openSeason: Int? {
+        get { nav.openSeason }
+        set { nav.openSeason = newValue }
+    }
     @Published var played: [String: Bool] = [:] {
         // A collection's ✓ follows its films: any change recomputes the collections whose films are known
         didSet { if !boxFilms.isEmpty { syncCollections() } }
@@ -421,7 +453,10 @@ final class Emby: ObservableObject {
     @Published var favRevision = 0
     /// Short confirmation shown at the bottom of the window ("Added … to Favorites")
     struct Toast: Equatable { let id = UUID(); let text: String; let icon: String }
-    @Published var toast: Toast?
+    var toast: Toast? {
+        get { toasts.toast }
+        set { toasts.toast = newValue }
+    }
     func isPersonFav(_ id: String) -> Bool { faved[id] ?? favPeopleIds.contains(id) }
     @Published var servers: [SavedServer] = []
     /// The saved entry for the server we're signed in to.
@@ -432,6 +467,8 @@ final class Emby: ObservableObject {
     }
     /// Resume positions (seconds) saved during this session; overrides what the server sent with the item.
     @Published var positions: [String: Double] = [:]
+    /// Subtitle track identities (see cueFile)
+    var subtitleFingerprints: [String: String] = [:]
     var loggedIn: Bool { !token.isEmpty }
 
     /// Why the last server request failed, shown on Home with Retry (nil again after one succeeds).
@@ -490,6 +527,9 @@ final class Emby: ObservableObject {
     /// The signed-in server is Jellyfin (not Emby). Jellyfin speaks the same API, but takes the token in the
     /// `Authorization` header and as `ApiKey=` in links, where Emby uses `X-Emby-Token` and `api_key=`.
     @Published var isJellyfin = false
+    /// The optional Cove Helper plugin on this server (nil = absent or not checked yet). See CoveHelper.swift.
+    @Published var coveHelper: CoveHelperInfo?
+    var coveHelperCache: [String: CoveHelperInfo?] = [:]
     /// SyncPlay phase 1 (Jellyfin only): socket, time sync, capabilities. Follows this object's sign-in state itself.
     let syncPlay = SyncPlayService()
     /// Query name for the token in image / stream / subtitle links.
@@ -510,11 +550,18 @@ final class Emby: ObservableObject {
     }
 
     /// Asks the server what it is ("Jellyfin Server" in ProductName) and remembers the answer per server.
-    static func detectJellyfin(_ s: String) async -> Bool? {
+    static func detectJellyfin(_ s: String) async -> Bool? { await publicInfo(s)?.jellyfin }
+
+    /// One /System/Info/Public read: whether it is Jellyfin, and its version.
+    static func publicInfo(_ s: String) async -> (jellyfin: Bool, version: String?)? {
         guard let u = URL(string: s + "/System/Info/Public"),
               let (data, _) = try? await Net.session.data(for: URLRequest(url: u, timeoutInterval: 10)),
               let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return ((j["ProductName"] as? String) ?? "").localizedCaseInsensitiveContains("jellyfin")
+        return Self.parseInfo(j)
+    }
+
+    nonisolated static func parseInfo(_ j: [String: Any]) -> (jellyfin: Bool, version: String?) {
+        (((j["ProductName"] as? String) ?? "").localizedCaseInsensitiveContains("jellyfin"), j["Version"] as? String)
     }
 
     func refreshServerKind() async {
@@ -522,17 +569,26 @@ final class Emby: ObservableObject {
         let key = "jellyfin-" + s.lowercased()
         isJellyfin = d.bool(forKey: key)
         ReportIssue.note(server: s, jellyfin: isJellyfin, version: d.string(forKey: "serverVersion-" + s.lowercased()))
-        guard let j = await Self.detectJellyfin(s) else { return }
+        guard let info = await Self.publicInfo(s) else { return }
+        let j = info.jellyfin
         d.set(j, forKey: key)
         if server == s { isJellyfin = j }       // the user may have switched server meanwhile
-        // Server version for the bug report (Report an issue…), cached per server
-        if let u = URL(string: s + "/System/Info/Public"),
-           let (data, _) = try? await Net.session.data(for: URLRequest(url: u, timeoutInterval: 10)),
-           let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let v = o["Version"] as? String {
-            d.set(v, forKey: "serverVersion-" + s.lowercased())
-        }
+        if server == s { Task { await probeCoveHelper() } }   // optional plugin; never awaited by callers
+        // Server version for the bug report (Report an issue…), cached per server (same answer, no second request)
+        if let v = info.version { d.set(v, forKey: "serverVersion-" + s.lowercased()) }
         if server == s {
             ReportIssue.note(server: s, jellyfin: j, version: d.string(forKey: "serverVersion-" + s.lowercased()))
+        }
+    }
+
+    /// At launch: a server whose kind is already known gets checked in the background (Home doesn't wait);
+    /// an unknown one is still asked first, so the first requests use the right flavour.
+    func refreshServerKindForLaunch() async {
+        if d.object(forKey: "jellyfin-" + server.lowercased()) != nil {
+            isJellyfin = d.bool(forKey: "jellyfin-" + server.lowercased())
+            Task { await refreshServerKind() }
+        } else {
+            await refreshServerKind()
         }
     }
 
@@ -577,6 +633,8 @@ final class Emby: ObservableObject {
         saveServers()
         ImageCache.shared.clear()
         SubtitleCache.shared.removeServer(e.url)
+        PlaybackReportingStore.shared.removeServer(e.url)
+        NotInterestedStore.shared.removeServer(e.url)   // Discover's ✕ list for this server
     }
 
     /// Ends the session on the server too, so the token stops working there (and leaves its Devices list).
@@ -627,7 +685,7 @@ final class Emby: ObservableObject {
         resetSession()
         server = e.url; token = t; userId = u
         d.set(server, forKey: "server"); d.set(u, forKey: "uid")
-        await refreshServerKind()
+        await refreshServerKindForLaunch()
         await ensureLibs()      // the top bar lists every library whatever page shows first
         return .ok
     }
@@ -653,7 +711,7 @@ final class Emby: ObservableObject {
     /// Back to the server list, staying signed in on this server.
     func switchServer() {
         resetSession()
-        token = ""; userId = ""
+        token = ""; userId = ""; coveHelper = nil
         d.removeObject(forKey: "token"); d.removeObject(forKey: "uid")
     }
 
@@ -730,6 +788,8 @@ final class Emby: ObservableObject {
         revoke(server: server, token: token)
         ImageCache.shared.clear()
         SubtitleCache.shared.removeServer(server)
+        PlaybackReportingStore.shared.removeServer(server)
+        NotInterestedStore.shared.removeServer(server)   // Discover's ✕ list for this server
         if let i = servers.firstIndex(where: { $0.id == server.lowercased() }) {
             servers[i].token = nil; servers[i].userId = nil; saveServers()
         }
@@ -917,9 +977,10 @@ final class Emby: ObservableObject {
 
     func libraryItems(_ lib: LibPref, limit: Int, start: Int = 0, sort: String? = nil, desc: Bool? = nil,
                       watch: String = "all", genre: String = "", letter: String = "", favorites: Bool = false,
-                      types: String = "Movie,Series,BoxSet,Video,MusicVideo", groupCollections: Bool = false) async -> ItemList? {
-        var q = ["ParentId": lib.id, "Fields": "Overview,Genres,EndDate,Status", "Limit": String(limit), "StartIndex": String(start),
-                 "Recursive": "true", "IncludeItemTypes": types]
+                      types: String = "Movie,Series,BoxSet,Video,MusicVideo", groupCollections: Bool = false,
+                      addedDays: Int = 0) async -> ItemList? {
+        var q = ["ParentId": lib.id, "Fields": "Overview,Genres,EndDate,Status" + (addedDays > 0 ? ",DateCreated" : ""),
+                 "Limit": String(limit), "StartIndex": String(start), "Recursive": "true", "IncludeItemTypes": types]
         var by = "DateCreated", down = true
         switch sort ?? lib.style {
         case "name", "az": by = "SortName"; down = false
@@ -937,13 +998,48 @@ final class Emby: ObservableObject {
         if !f.isEmpty { q["Filters"] = f.joined(separator: ",") }
         if !genre.isEmpty { q["Genres"] = genre }
         if letter == "#" { q["NameLessThan"] = "A" } else if !letter.isEmpty { q["NameStartsWith"] = letter }
-        // Movies that belong to a collection are replaced by that collection (Emby does the grouping)
-        if groupCollections {
-            q["GroupItemsIntoCollections"] = "true"
-            if !types.contains("BoxSet") { q["IncludeItemTypes"] = types + ",BoxSet" }
+        // Movies that belong to a collection are replaced by that collection (the server does the grouping)
+        q.merge(Emby.groupParams(groupCollections, types: types, jellyfin: isJellyfin)) { $1 }
+        // Added in the last N days (AddedWithin): Emby filters on the server (MinDateCreated)…
+        q.merge(AddedWithin.serverParams(days: addedDays, jellyfin: isJellyfin)) { $1 }
+        // …Jellyfin has no such parameter: read the library newest-first up to the cutoff and sort that here
+        if AddedWithin.needsClientFilter(days: addedDays, jellyfin: isJellyfin) {
+            return await recentlyAdded(q, days: addedDays, sort: sort ?? lib.style, desc: desc, start: start)
         }
         // nil when the request failed: the caller keeps what it has (an empty list would end paging for good)
         return try? await get("/Users/\(userId)/Items", q)
+    }
+
+    /// "Group by Collection" query parameters. Emby reads GroupItemsIntoCollections; Jellyfin ignores it and
+    /// uses CollapseBoxSetItems instead. Never both. BoxSet is always among the types so collections show up.
+    /// (Also applies to the Jellyfin "Added within" fallback, which reuses this query: a collection is then
+    /// kept or dropped by its own DateCreated, not its newest film's.)
+    nonisolated static func groupParams(_ on: Bool, types: String, jellyfin: Bool) -> [String: String] {
+        guard on else { return [:] }
+        var q = [jellyfin ? "CollapseBoxSetItems" : "GroupItemsIntoCollections": "true"]
+        if !types.split(separator: ",").contains("BoxSet") { q["IncludeItemTypes"] = types + ",BoxSet" }
+        return q
+    }
+
+    /// Jellyfin fallback of the "Added in the last N days" filter: the whole (recent) result in one answer, so the
+    /// library page's paging ends after it. Next-page calls (start > 0) get nothing more.
+    private func recentlyAdded(_ base: [String: String], days: Int, sort: String, desc: Bool?, start: Int) async -> ItemList? {
+        if start > 0 { return ItemList(Items: [], TotalRecordCount: nil) }
+        let now = Date()
+        var q = base
+        q["SortBy"] = "DateCreated"; q["SortOrder"] = "Descending"; q["Limit"] = String(AddedWithin.clientPage)
+        var all: [Item] = []
+        var at = 0
+        while at < AddedWithin.clientCap {
+            q["StartIndex"] = String(at)
+            guard let page: ItemList = try? await get("/Users/\(userId)/Items", q) else { return nil }
+            let step = AddedWithin.clientStep(page: page.Items, days: days, now: now)
+            all += step.kept
+            if !step.more { break }
+            at += AddedWithin.clientPage
+        }
+        let out = sort == "random" ? all.shuffled() : AddedWithin.sortLocal(all, sort: sort, desc: desc)
+        return ItemList(Items: out, TotalRecordCount: out.count)
     }
 
     /// Emby's "Latest" list for a library (what the Emby apps show in their Latest rows).
@@ -965,24 +1061,75 @@ final class Emby: ObservableObject {
     func loadHome() async -> [Row] {
         lastFailure = nil
         await ensureLibs()
-        var rows: [Row] = []
-        let fromServer: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
-            ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"])
-        let resume = Array(await withLocalResume(fromServer?.Items ?? []).prefix(20))
-        if !resume.isEmpty { rows.append(Row(title: "Continue Watching", items: resume, feed: .resume)) }
-        // Up Next (Apple TV): the next episode of each show you're watching, minus ones already in Continue Watching
-        let started = Set(rows.first?.items.map { $0.id } ?? [])
         // Settings → Libraries → Sections → Up Next row (on by default)
         let showUp = UserDefaults.standard.object(forKey: "showUpNextRow") as? Bool ?? true
-        let up = showUp ? await feed(.nextUp, limit: 20).filter { !started.contains($0.id) } : []
+        // Libraries and saved views in Settings → Libraries' order (a view's Home box adds its row)
+        let order = NavOrder.stored(server: server, libIds: libs.map(\.id))   // this server's order
+        let views = SavedViewStore.load(from: SavedViewStore.defaultURL)
+        let entries = SavedViewOrder.entries(order, libs: libs, views: views, server: server, home: true)
+        // Every row is asked for at once; the rows are put back in their usual order afterwards
+        async let resumeItems = homeResume()
+        async let upItems = homeUpNext(showUp)
+        let libItems: [[Item]] = await withTaskGroup(of: (Int, [Item]).self) { g in
+            for (i, e) in entries.enumerated() { g.addTask { (i, await self.homeRowItems(e)) } }
+            var got: [(Int, [Item])] = []
+            for await r in g { got.append(r) }
+            return Self.inOrder(got, count: entries.count, empty: [])
+        }
+        var rows: [Row] = []
+        let resume = await resumeItems
+        if !resume.isEmpty { rows.append(Row(title: "Continue Watching", items: resume, feed: .resume)) }
+        // Up Next (Apple TV): the next episode of each show you're watching, minus ones already in Continue Watching
+        let started = Set(resume.map { $0.id })
+        let up = (await upItems).filter { !started.contains($0.id) }
         if !up.isEmpty { rows.append(Row(title: "Up Next", items: up, feed: .nextUp)) }
-        for lib in libs where lib.visible && lib.onHome {
-            // "Latest" rows use Emby's own Latest list, like the Emby apps (newest titles, no collections,
-            // new episodes grouped under their show)
-            let items = lib.style == "latest" ? await latest(lib, limit: 20) : (await libraryItems(lib, limit: 20))?.Items ?? []
-            if !items.isEmpty { rows.append(Row(title: lib.title, items: items, libId: lib.id)) }
+        for (i, e) in entries.enumerated() {
+            let items = libItems[i]
+            guard !items.isEmpty else { continue }
+            switch e {
+            case .library(let lib) where lib.visible && lib.onHome:
+                rows.append(Row(title: lib.title, items: items, libId: lib.id))
+            case .view(let v, _):
+                rows.append(Row(title: v.name, items: items, libId: SavedViewNav.id(v)))
+            default: break
+            }
         }
         return rows
+    }
+
+    /// Results gathered in finishing order, put back in their starting order (a missing one gives `empty`).
+    nonisolated static func inOrder<T>(_ got: [(Int, T)], count: Int, empty: T) -> [T] {
+        var out = Array(repeating: empty, count: count)
+        for (i, v) in got where out.indices.contains(i) { out[i] = v }
+        return out
+    }
+
+    private func homeResume() async -> [Item] {
+        let fromServer: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
+            ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"])
+        return Array(await withLocalResume(fromServer?.Items ?? []).prefix(20))
+    }
+
+    private func homeUpNext(_ show: Bool) async -> [Item] {
+        guard show else { return [] }
+        return await feed(.nextUp, limit: 20)
+    }
+
+    /// One Home library or saved-view row's titles (empty for an entry that has no Home row).
+    private func homeRowItems(_ e: NavEntry) async -> [Item] {
+        switch e {
+        case .library(let lib) where lib.visible && lib.onHome:
+            // "Latest" rows use Emby's own Latest list, like the Emby apps (newest titles, no collections,
+            // new episodes grouped under their show)
+            return lib.style == "latest" ? await latest(lib, limit: 20) : (await libraryItems(lib, limit: 20))?.Items ?? []
+        case .view(let v, let lib):
+            // The view's own filters and sort; "›" opens the view
+            let q = SavedViewQuery(v.filters, lib: lib)
+            return (await libraryItems(lib, limit: 20, sort: q.sort, desc: q.desc, watch: q.watch, genre: q.genre,
+                                       favorites: q.favorites, types: q.types, groupCollections: q.groupCollections,
+                                       addedDays: q.addedDays))?.Items ?? []
+        default: return []
+        }
     }
 
     /// Continue Watching = the server's list + what Cove has a saved position for that the server leaves out
@@ -1026,7 +1173,7 @@ final class Emby: ObservableObject {
     }
 
     func episodes(_ seriesId: String) async -> [Item] {
-        let r: ItemList? = try? await get("/Shows/\(seriesId)/Episodes", ["UserId": userId, "Fields": "Overview"])
+        let r: ItemList? = try? await get("/Shows/\(seriesId)/Episodes", ["UserId": userId, "Fields": "Overview,UserDataLastPlayedDate"])
         return r?.Items ?? []
     }
 
@@ -1043,6 +1190,15 @@ final class Emby: ObservableObject {
     }
 
     // MARK: Watched / favorites / play
+
+    /// The server took a watched / unwatched mark on a whole show or season: its episodes follow it here too, and
+    /// their saved positions go (the server clears them), so old ticks or a Resume ring can't outlive the mark.
+    func notePlayed(_ ids: [String], _ v: Bool) {
+        guard !ids.isEmpty else { return }
+        var p = played
+        for i in ids { p[i] = v; positions[i] = 0 }
+        played = p
+    }
 
     func isPlayed(_ it: Item) -> Bool {
         if let p = played[it.id] { return p }
@@ -1268,6 +1424,8 @@ final class Emby: ObservableObject {
             toast = BadgeRollback.failureToast
             return false
         }
+        // Pages showing this item (or its show/season) read their episodes, counts and Play target again
+        if ok { NotificationCenter.default.post(name: .covePlayedChanged, object: nil, userInfo: ["id": id, "played": v]) }
         if name != nil { await Trakt.shared.setWatched(itemId: id, v, emby: self) }   // a click, not the player or a sync
         return ok
     }
@@ -1330,8 +1488,9 @@ final class Emby: ObservableObject {
         if it.isSeries {
             let eps = await episodes(it.id)
             let next = await nextUp(it.id)
-            if let e = next ?? eps.first(where: { !isPlayed($0) }) ?? eps.first {
-                playing = PlayRequest(item: e, start: resumeAt(e))
+            if let p = SeriesPlayTarget.pick(episodes: eps, nextUp: next, resumeAt: { resumeAt($0) }, isPlayed: { isPlayed($0) }) {
+                DebugLog.write(SeriesPlayTarget.logLine(p))
+                playing = PlayRequest(item: p.item, start: resumeAt(p.item))
             }
         } else if it.isBox {
             if let f = await children(it.id).first { playing = PlayRequest(item: f) }
@@ -1563,7 +1722,26 @@ final class Emby: ObservableObject {
     }
 
     private func cueFile(_ itemId: String, _ sourceId: String, _ index: Int) -> URL? {
-        SubtitleCache.shared.file("\(server)|\(itemId)|\(sourceId)|\(index)")
+        // The track's identity is part of the key: adding a subtitle file renumbers the tracks, and the old
+        // cue file of another track at the same number was used (owner: an added subtitle out of sync)
+        let fp = subtitleFingerprints[Self.subKey(itemId, sourceId, index)] ?? ""
+        return SubtitleCache.shared.file("\(server)|\(itemId)|\(sourceId)|\(index)" + (fp.isEmpty ? "" : "|" + fp))
+    }
+
+    nonisolated static func subKey(_ itemId: String, _ sourceId: String, _ index: Int) -> String { "\(itemId)|\(sourceId)|\(index)" }
+
+    /// What a subtitle track is (external file or embedded, format, language, title): remembered from the item's
+    /// streams so the cached cues of one track are never served for another.
+    nonisolated static func subtitleFingerprint(_ s: MStream) -> String {
+        [s.IsExternal == true ? "ext" : "emb", s.Codec ?? "", s.Language ?? "", s.DisplayTitle ?? "", s.Title ?? ""]
+            .joined(separator: "~")
+    }
+
+    func noteSubtitleStreams(_ itemId: String, _ sourceId: String?, _ streams: [MStream]) {
+        guard let sourceId else { return }
+        for s in streams where s.`Type` == "Subtitle" {
+            subtitleFingerprints[Self.subKey(itemId, sourceId, s.Index)] = Self.subtitleFingerprint(s)
+        }
     }
 
     /// A whole track downloaded before.

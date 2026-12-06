@@ -439,10 +439,28 @@ final class CleanupStore: ObservableObject {
     @Published private(set) var error: String?
     /// Nexview couldn't be read (the list still shows, without requests)
     @Published private(set) var nexviewError: String?
+    /// Cove Helper Library Stats: the list came from the server (nil = read on the Mac).
+    @Published private(set) var serverSource: LibraryStatsSource?
     private var loadedAt: Date?
     private var key = ""
 
     func remove(_ ids: Set<String>) { items.removeAll { ids.contains($0.id) } }
+
+    /// The Mac-side part of every load (server or not): Nexview requests, Cove's deleted items, publish.
+    private func finish(_ map: inout [String: CleanupItem], libs: [LibPref], nexview: NexviewConnection, key k: String) async {
+        nexviewError = nil
+        if nexview.configured {
+            switch await nexview.requests() {
+            case .success(let reqs): NexviewMatch.attach(reqs, to: &map)
+            case .failure(let e): nexviewError = e.message
+            }
+        }
+        guard key == k else { return }
+        let gone = Set(DeletedItems.shared.records.map(\.itemId))
+        items = map.values.filter { !gone.contains($0.id) }
+        libraries = libs.map { ($0.id, $0.title) }
+        loadedAt = Date()
+    }
 
     func load(_ emby: Emby, force: Bool = false) async {
         let nexview = NexviewConnection.shared
@@ -455,6 +473,19 @@ final class CleanupStore: ObservableObject {
         await emby.ensureLibs()
         let libs = emby.libs.filter { [nil, "movies", "tvshows", "mixed", "homevideos"].contains($0.kind) }
         let server = emby.server, me = emby.userId
+        // Cove Helper Library Stats: the whole list pre-computed on the server (one call); Cove's own ★ ratings,
+        // Nexview requests and deleted items are still added here. Anything else: read every user as before.
+        let pick = await emby.serverCleanup(libraryOrder: libs.map(\.id), isAdmin: ProfileModel.shared.admin == true)
+        DebugLog.write(pick.log("cleanup"))
+        if let list = pick.value {
+            var map = Dictionary(list.map { ($0.id, $0) }) { a, _ in a }
+            guard key == k else { return }
+            await finish(&map, libs: libs, nexview: nexview, key: k)
+            serverSource = pick.source
+            DebugLog.write("cleanup: \(items.count) titles from the server")
+            return
+        }
+        serverSource = nil
         func get(_ path: String) async -> Data? {
             guard let u = URL(string: server + path) else { return nil }
             var r = URLRequest(url: u, timeoutInterval: 60); emby.authorize(&r)
@@ -498,18 +529,7 @@ final class CleanupStore: ObservableObject {
             }
         }
         guard key == k else { return }
-        nexviewError = nil
-        if nexview.configured {
-            switch await nexview.requests() {
-            case .success(let reqs): NexviewMatch.attach(reqs, to: &map)
-            case .failure(let e): nexviewError = e.message
-            }
-        }
-        guard key == k else { return }
-        let gone = Set(DeletedItems.shared.records.map(\.itemId))
-        items = map.values.filter { !gone.contains($0.id) }
-        libraries = libs.map { ($0.id, $0.title) }
-        loadedAt = Date()
+        await finish(&map, libs: libs, nexview: nexview, key: k)
         DebugLog.write("cleanup: \(items.count) titles, \(users.count) users, \(libs.count) libraries")
     }
 }

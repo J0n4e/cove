@@ -8,11 +8,24 @@ import SwiftUI
 /// brighter edge, accent glow); the badges are baked in and hit-tested; nothing is swapped.
 /// How the posters look: size, corners, label fonts.
 struct PosterLook: Equatable {
-    var size: CGSize { CGSize(width: 150, height: 225) }
-    var radius: CGFloat { 8 }
+    var size: CGSize { PosterGridMetrics.posterSize(width: PosterGridMetrics.posterWidth) }
+    var radius: CGFloat { Glass3DTokens.Radius.poster }
     var titleFont: NSFont { ClassicFont.nsFont(12, .regular) }
     var yearFont: NSFont { ClassicFont.nsFont(10, .regular) }
     static let titleH: CGFloat = 16, yearH: CGFloat = 13
+}
+
+/// Grid geometry (pure, tested): posters are always 2:3, the columns follow the width (at least one).
+enum PosterGridMetrics {
+    /// Poster width in the grid; the height follows from the 2:3 ratio
+    static let posterWidth: CGFloat = 150
+    static let aspect: CGFloat = 3.0 / 2.0
+    static func posterSize(width: CGFloat) -> CGSize { CGSize(width: width, height: (width * aspect).rounded()) }
+    /// How many columns of `item` wide posters fit `width` with `gutter` between them (never fewer than one)
+    static func columns(width: CGFloat, item: CGFloat, gutter: CGFloat) -> Int {
+        guard width.isFinite, item > 0 else { return 1 }
+        return max(1, Int(floor((width + gutter) / (item + gutter))))
+    }
 }
 
 struct PosterGrid: NSViewRepresentable {
@@ -26,8 +39,9 @@ struct PosterGrid: NSViewRepresentable {
     var footer: AnyView? = nil
     /// Height of the see-through top bar the grid runs under: the content starts below it and scrolls up under it
     var topInset: CGFloat = 0
-    var spacing: CGFloat = 14
-    var lineSpacing: CGFloat = 18
+    /// Gutters between posters, across and down (one token for every library grid)
+    var spacing: CGFloat = Glass3DTokens.Space.posterGutter
+    var lineSpacing: CGFloat = Glass3DTokens.Space.posterGutter
     /// Opens any page (a person from the header): links in the header can't reach the NavigationStack themselves
     var push: ((any Hashable) -> Void)? = nil
     /// Called when the item at this index is about to show (for paging).
@@ -39,7 +53,7 @@ struct PosterGrid: NSViewRepresentable {
     /// Extra room on each side of the grid so each poster sits centered in its column, as LazyVGrid's adaptive
     /// columns do: as many columns as fit, the spare width shared out between them.
     static func centering(width: CGFloat, item: CGFloat, spacing: CGFloat) -> CGFloat {
-        let n = max(1, floor((width + spacing) / (item + spacing)))
+        let n = CGFloat(PosterGridMetrics.columns(width: width, item: item, gutter: spacing))
         let column = (width - spacing * (n - 1)) / n
         return max(0, (column - item) / 2)
     }
@@ -205,7 +219,8 @@ struct PosterGrid: NSViewRepresentable {
 
         private static var currentLooks: String {
             let d = UserDefaults.standard
-            return ["posterShowTitle", "posterShowYear", "posterLabelAlign", "classicFont", "accent", WatchedDim.key]
+            return ["posterShowTitle", "posterShowYear", "posterLabelAlign", "classicFont", "accent", WatchedDim.key,
+                    PosterHoverStyle.key]
                 .map { "\(d.object(forKey: $0) ?? "")" }.joined(separator: "|")
         }
 
@@ -252,6 +267,7 @@ struct PosterGrid: NSViewRepresentable {
             }
             if let emby { cell.show(items[ip.item], emby: emby, look: look, noHeart: inFavorites, scale: scale) }
             cell.setHover(ip.item == hoverIndex, animated: false)   // a reused cell may come zoomed
+            cell.setDimmed(dims(ip.item), animated: false)
             return cell
         }
 
@@ -315,6 +331,23 @@ struct PosterGrid: NSViewRepresentable {
             hoverIndex = i
             shine.removeFromSuperlayer()   // off while scrolling too: a scroll ends the hover
             if let i, let c = cell(i) { c.setHover(true); c.attachShine(shine) }
+            applyDim()
+        }
+
+        /// Living card (Settings → Appearance → Poster hover): the poster `i` steps back while another one of this
+        /// grid is hovered. The grid's ONE hovered index decides it; never with Standard.
+        func dims(_ i: Int) -> Bool {
+            guard let h = hoverIndex, h != i else { return false }
+            return PosterHoverStyle.current == .living
+        }
+        /// Whether any poster on screen may be dimmed now (nothing to undo while none is)
+        private var dimmedAny = false
+        private func applyDim() {
+            guard let cv else { return }
+            let living = hoverIndex != nil && PosterHoverStyle.current == .living
+            guard living || dimmedAny else { return }
+            dimmedAny = living
+            for ip in cv.indexPathsForVisibleItems() { (cv.item(at: ip) as? PosterGridCell)?.setDimmed(dims(ip.item)) }
         }
 
         /// Moves the shine with the pointer (`p` in the grid's coordinates): only its points change.
@@ -441,6 +474,9 @@ final class PosterGridCell: NSCollectionViewItem {
     private let edgeLit = CALayer()     // the brighter hover edge, faded in over `edge`
     /// Glass3D: the accent glow behind the hovered poster, a blurred shadow faded in with the zoom
     private let glow = CALayer()
+    /// The two resting shadows under the poster (Glass3DTokens.PosterShadow): tight contact + wide ambient
+    private let contactShadow = CALayer()
+    private let ambientShadow = CALayer()
     /// Glass3D: the sizes of the badge groups baked into `decor` (♡ + ★ left, ✓ right), for clicks and tooltips.
     /// The badges are never swapped for live views (v1.19.x, owner): they stay in `decor` and zoom with the poster.
     private var leftSize = CGSize.zero
@@ -452,6 +488,12 @@ final class PosterGridCell: NSCollectionViewItem {
     private var item: Item?
     private weak var emby: Emby?
     private(set) var hovered = false
+    /// Settings → Appearance → Poster hover is Living card (read in `show`)
+    private var living = false
+    /// Living card: stepped back while another poster of the grid is hovered
+    private var dimmed = false
+    /// Living card: a slight desaturation over the poster while dimmed (a grey layer in saturation blend mode)
+    private let veil = CALayer()
     private let nameLabel = CALayer()
     private let year = CALayer()
     /// Which labels the cell shows now, so a label drawn late for an earlier poster is dropped
@@ -470,8 +512,19 @@ final class PosterGridCell: NSCollectionViewItem {
         glow.shadowOffset = .zero
         glow.shadowRadius = 14
         glow.shadowOpacity = 0.45
-        card.addSublayer(glow)   // first: behind the poster
-        for l in [poster, decor, edge, edgeLit] { card.addSublayer(l) }
+        for (l, s) in [(ambientShadow, Glass3DTokens.PosterShadow.ambient), (contactShadow, Glass3DTokens.PosterShadow.contact)] {
+            l.shadowColor = NSColor.black.cgColor
+            l.shadowRadius = s.radius
+            l.shadowOpacity = Float(s.opacity)
+            l.shadowOffset = CGSize(width: 0, height: -s.y)   // layers aren't flipped: down is negative
+            card.addSublayer(l)   // behind the poster
+        }
+        card.addSublayer(glow)   // behind the poster, over the resting shadows
+        for l in [poster, veil, decor, edge, edgeLit] { card.addSublayer(l) }
+        veil.backgroundColor = NSColor(white: 0.5, alpha: 1).cgColor
+        veil.compositingFilter = "saturationBlendMode"
+        veil.masksToBounds = true
+        veil.opacity = 0
         edgeLit.opacity = 0; glow.opacity = 0
         litMask.fillRule = .evenOdd
         litMask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -492,14 +545,16 @@ final class PosterGridCell: NSCollectionViewItem {
         // bounds and position, not frame: the card may be zoomed
         card.bounds = CGRect(origin: .zero, size: ps)
         card.position = CGPoint(x: ps.width / 2, y: h - ps.height / 2)
-        for l in [poster, decor, edge, edgeLit, glow] { l.frame = card.bounds }
+        for l in [poster, veil, decor, edge, edgeLit, glow, contactShadow, ambientShadow] { l.frame = card.bounds }
         let outline = CGPath(roundedRect: card.bounds, cornerWidth: look.radius, cornerHeight: look.radius, transform: nil)
-        glow.shadowPath = outline
-        // Only outside the card: a watched poster is see-through, and the shadow under it tinted it
-        let hole = CAShapeLayer()
-        let p = CGMutablePath(); p.addRect(card.bounds.insetBy(dx: -60, dy: -60)); p.addPath(outline)
-        hole.path = p; hole.fillRule = .evenOdd
-        glow.mask = hole
+        // Only outside the card: a watched poster is see-through, and a shadow under it tinted it
+        for l in [glow, contactShadow, ambientShadow] {
+            l.shadowPath = outline   // the rounded rect: no offscreen pass to find the shape
+            let hole = CAShapeLayer()
+            let p = CGMutablePath(); p.addRect(card.bounds.insetBy(dx: -60, dy: -60)); p.addPath(outline)
+            hole.path = p; hole.fillRule = .evenOdd
+            l.mask = hole
+        }
         var y = h - ps.height - 6
         if !nameLabel.isHidden { y -= PosterLook.titleH; nameLabel.frame = CGRect(x: 0, y: y, width: ps.width, height: PosterLook.titleH) }
         if !year.isHidden { y -= PosterLook.yearH; year.frame = CGRect(x: 0, y: y, width: ps.width, height: PosterLook.yearH) }
@@ -513,7 +568,7 @@ final class PosterGridCell: NSCollectionViewItem {
     func badge(at p: CGPoint) -> PosterBadgeHit? {
         guard item != nil else { return nil }
         return PosterBadgeHit.hit(p, poster: look.size, viewHeight: view.bounds.height, left: leftSize, right: rightSize,
-                                  zoom: hovered ? PosterBadgeHit.zoom : 1)
+                                  zoom: zoomNow)
     }
 
     /// The same calls as PosterFavBadge / PosterWatchBadge (grid posters have no children); the decor picture is
@@ -573,7 +628,7 @@ final class PosterGridCell: NSCollectionViewItem {
         edgeLit.mask = litMask
         CATransaction.commit()
         view.removeAllToolTips()
-        let z = hovered ? PosterBadgeHit.zoom : 1, h = view.bounds.height
+        let z = zoomNow, h = view.bounds.height
         for b in [l, r] where b.width > 0 {
             view.addToolTip(PosterBadgeHit.toView(b, poster: ps, viewHeight: h, zoom: z), owner: self, userData: nil)
         }
@@ -596,20 +651,44 @@ final class PosterGridCell: NSCollectionViewItem {
         poster.cornerRadius = look.radius
         // The badges are always in this picture, at rest and on hover (no swap: the same pixels, zoomed)
         let key = PosterGridCell.decorKey(played: played, unwatched: unwatched, fav: fav,
-                                          rating: rating, progress: progress, accent: accent)
+                                          rating: rating, progress: progress, accent: accent,
+                                          discs: CollectionDiscs.count(item, emby: emby))
         decor.contents = Raster.image(key, scale: scale, pad: 0) {
             PosterDecor(item: item, played: played, fav: fav, progress: progress, accent: Theme.accent(accent), look: look,
                         badges: true)
                 .environmentObject(emby).environment(\.classicGlass, true)
         }
+        let wasLiving = living
+        living = PosterHoverStyle.current == .living
         for (l, lit) in [(edge, false), (edgeLit, true)] {
-            l.contents = Raster.image("gridEdge|true|\(lit)", scale: scale, pad: 0) {
-                Color.clear.frame(width: look.size.width, height: look.size.height).modifier(PosterDecor.Edge(look: look, lit: lit))
+            if living {
+                // Living card: the 1 pt specular rim, at rest and lit
+                l.contents = Raster.image("gridLivingRim|\(look.radius)|\(lit)", scale: scale, pad: 0) {
+                    LivingRim(radius: look.radius, lit: lit).frame(width: look.size.width, height: look.size.height)
+                }
+            } else {
+                l.contents = Raster.image("gridEdge|true|\(lit)", scale: scale, pad: 0) {
+                    Color.clear.frame(width: look.size.width, height: look.size.height).modifier(PosterDecor.Edge(look: look, lit: lit))
+                }
             }
         }
         for l in [poster, decor, edge, edgeLit] { l.contentsScale = scale }
-        // Follows the Settings accent
-        glow.shadowColor = NSColor(Theme.accent(accent)).cgColor
+        veil.cornerRadius = look.radius
+        if living {
+            glow.shadowRadius = Glass3DTokens.LivingCard.glowRadius
+            glow.shadowOpacity = Float(Glass3DTokens.LivingCard.glowOpacity)
+            // The poster's own colour once sampled, the accent until then
+            let known = LivingCardAccent.shared.cached(item.id).flatMap { $0 }
+            glow.shadowColor = LivingCardMath.glow(sampled: known,
+                                                   fallback: LivingCardMath.RGB(NSColor(Theme.accent(accent))) ?? LivingCardMath.RGB(r: 1, g: 1, b: 1)).nsColor.cgColor
+        } else {
+            glow.shadowRadius = 14
+            glow.shadowOpacity = 0.45
+            // Follows the Settings accent
+            glow.shadowColor = NSColor(Theme.accent(accent)).cgColor
+        }
+        if wasLiving != living && !living { setDimmed(false, animated: false) }
+        ambientShadow.opacity = PosterGridCell.ambientOpacity(living: living, hovered: hovered)
         CATransaction.commit()
         measureBadges(item, emby: emby)
 
@@ -669,10 +748,13 @@ final class PosterGridCell: NSCollectionViewItem {
         let ps = look.size
         let q = CGPoint(x: p.x - (card.position.x - ps.width / 2), y: p.y - (card.position.y - ps.height / 2))
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        s.place(PosterShineMath.unit(cardPoint: q, size: ps, zoom: hovered ? PosterBadgeHit.zoom : 1,
+        s.place(PosterShineMath.unit(cardPoint: q, size: ps, zoom: zoomNow,
                                      reduceMotion: PosterShineLayer.reduceMotion))
         CATransaction.commit()
     }
+
+    /// The ambient shadow: always on in Standard; in Living card the hovered poster's colour glow replaces it.
+    static func ambientOpacity(living: Bool, hovered: Bool) -> Float { living && hovered ? 0 : 1 }
 
     /// Zooms the poster in or out over 0.2 s; going the other way mid-way continues from where it is.
     func setHover(_ on: Bool, animated: Bool = true) {
@@ -680,6 +762,7 @@ final class PosterGridCell: NSCollectionViewItem {
         if on == hovered && animated { return }
         hovered = on
         view.layer?.zPosition = on ? 1 : 0   // over its neighbours while zoomed
+        if living { setLivingHover(on, animated: animated); return }
         let zoom = on ? CATransform3DMakeScale(1.06, 1.06, 1) : CATransform3DIdentity
         let lit: Float = on ? 1 : 0
         if animated {
@@ -703,10 +786,91 @@ final class PosterGridCell: NSCollectionViewItem {
         placeBadges()
     }
 
+    /// The hovered poster's zoom now (badge clicks, tooltips, the shine): Standard 1.06, Living card 1.08
+    private var zoomNow: CGFloat {
+        PosterHoverStyle.zoom(living ? .living : .standard, hover: hovered, reduceMotion: PosterShineLayer.reduceMotion)
+    }
+
+    /// Living card: rises to 1.08× on a spring (none with Reduce Motion), the rim brightens and the glow in the
+    /// poster's own colour fades in. The badges stay in `decor` and zoom with it (no swap, nothing jumps).
+    private func setLivingHover(_ on: Bool, animated: Bool) {
+        let s = PosterHoverStyle.zoom(.living, hover: on, reduceMotion: PosterShineLayer.reduceMotion)
+        let zoom = CATransform3DMakeScale(s, s, 1)
+        let lit: Float = on ? 1 : 0
+        if animated {
+            let z = CASpringAnimation(keyPath: "transform")
+            let k = LivingCardMath.spring(response: Glass3DTokens.Motion.livingCardResponse,
+                                          damping: Glass3DTokens.Motion.livingCardDamping)
+            z.mass = 1; z.stiffness = CGFloat(k.stiffness); z.damping = CGFloat(k.damping)
+            z.fromValue = NSValue(caTransform3D: card.presentation()?.transform ?? card.transform)
+            z.toValue = NSValue(caTransform3D: zoom)
+            z.duration = z.settlingDuration
+            let o = CABasicAnimation(keyPath: "opacity")
+            o.fromValue = NSNumber(value: edgeLit.presentation()?.opacity ?? edgeLit.opacity); o.toValue = NSNumber(value: lit)
+            o.duration = Glass3DTokens.Motion.duration(.standard)   // a fade, also with Reduce Motion
+            o.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let g = o.copy() as! CABasicAnimation
+            g.fromValue = NSNumber(value: glow.presentation()?.opacity ?? glow.opacity)
+            let a = o.copy() as! CABasicAnimation
+            a.fromValue = NSNumber(value: ambientShadow.presentation()?.opacity ?? ambientShadow.opacity)
+            a.toValue = NSNumber(value: PosterGridCell.ambientOpacity(living: true, hovered: on))
+            card.add(z, forKey: "zoom"); edgeLit.add(o, forKey: "lit"); glow.add(g, forKey: "lit")
+            ambientShadow.add(a, forKey: "lit")
+        } else {
+            card.removeAnimation(forKey: "zoom"); edgeLit.removeAnimation(forKey: "lit"); glow.removeAnimation(forKey: "lit")
+            ambientShadow.removeAnimation(forKey: "lit")
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        card.transform = zoom; edgeLit.opacity = lit; glow.opacity = lit
+        ambientShadow.opacity = PosterGridCell.ambientOpacity(living: true, hovered: on)
+        CATransaction.commit()
+        placeBadges()
+        guard on, let item else { return }
+        // The glow's colour: sampled once per item off the main thread, then kept
+        let id = item.id
+        if LivingCardAccent.shared.cached(id) != nil { return }
+        let u = url
+        Task { @MainActor [weak self] in
+            guard let rgb = await LivingCardAccent.shared.accent(id: id, url: u),
+                  let self, self.living, self.item?.id == id else { return }
+            let c = LivingCardMath.saturated(rgb).nsColor.cgColor
+            let a = CABasicAnimation(keyPath: "shadowColor")
+            a.fromValue = self.glow.shadowColor; a.toValue = c
+            a.duration = Glass3DTokens.Motion.duration(.standard)
+            self.glow.add(a, forKey: "colour")
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            self.glow.shadowColor = c
+            CATransaction.commit()
+        }
+    }
+
+    /// Living card: steps back (a little dimmer and greyer) while another poster of the grid is hovered.
+    func setDimmed(_ on: Bool, animated: Bool = true) {
+        guard on != dimmed || !animated else { return }
+        dimmed = on
+        guard let layer = view.layer else { return }
+        let lc = Glass3DTokens.LivingCard.self
+        let alpha = Float(on ? lc.dim : 1), grey = Float(on ? 1 - lc.dimSaturation : 0)
+        if animated {
+            for (l, to) in [(layer, alpha), (veil, grey)] {
+                let a = CABasicAnimation(keyPath: "opacity")
+                a.fromValue = NSNumber(value: l.presentation()?.opacity ?? l.opacity); a.toValue = NSNumber(value: to)
+                a.duration = Glass3DTokens.Motion.duration(.standard)
+                a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                l.add(a, forKey: "dim")
+            }
+        } else {
+            layer.removeAnimation(forKey: "dim"); veil.removeAnimation(forKey: "dim")
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.opacity = alpha; veil.opacity = grey
+        CATransaction.commit()
+    }
+
     /// The decor picture's cache key: nothing about the hover in it (the badges never change on hover)
     static func decorKey(played: Bool, unwatched: Int, fav: Bool, rating: Int?, progress: Int,
-                         accent: String) -> String {
-        "gridDecor|true|\(played)|\(unwatched)|\(fav)|\(rating ?? 0)|\(progress)|\(accent)|true"
+                         accent: String, discs: Int = 0) -> String {
+        "gridDecor|true|\(played)|\(unwatched)|\(fav)|\(rating ?? 0)|\(progress)|\(accent)|true" + (discs > 0 ? "|d\(discs)" : "")
     }
 
     /// A picture arriving later fades in (the layer's own implicit animation) and goes to the screen with the
