@@ -109,6 +109,8 @@ struct MStream: Decodable, Identifiable {
     var Title: String? = nil
     /// Audio: "5.1", "stereo"… (decoded when present)
     var ChannelLayout: String? = nil
+    /// Audio: channel count (decoded when present; the preferred audio language picks the most channels)
+    var Channels: Int? = nil
     /// A separate subtitle file next to the video (decoded when present)
     var IsExternal: Bool? = nil
     /// Video facts for Cast's copy/transcode choice (decoded when present): "High", 40/4.0, 8/10, interlaced

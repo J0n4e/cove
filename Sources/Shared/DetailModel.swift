@@ -197,6 +197,8 @@ final class DetailModel: ObservableObject {
     func streams(_ t: String) -> [MStream] { (src?.MediaStreams ?? []).filter { $0.`Type` == t } }
     var defaultAudio: Int {
         let a = streams("Audio")
+        // Settings → Audio language first (nil when not set or not in the file), else the file's default
+        if let p = AudioLanguage.pick(streams: a, preferred: AudioLanguage.preferred) { return p }
         return (a.first(where: { $0.IsDefault == true }) ?? a.first)?.Index ?? -1
     }
     /// Series and collections: no pickers, Play hands the whole item over

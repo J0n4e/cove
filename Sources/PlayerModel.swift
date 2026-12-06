@@ -219,6 +219,19 @@ final class PlayerModel: ObservableObject {
                 req.audio = st.Index; audio = st.Index; self.req?.audio = st.Index
             }
         }
+        // Settings → Audio language: only when nothing was chosen (player menu, detail page, series memory)
+        if req.audio == nil {
+            let pref = AudioLanguage.preferred
+            if !pref.isEmpty {
+                if let i = AudioLanguage.pick(streams: auds, preferred: pref) {
+                    let name = auds.first { $0.Index == i }?.DisplayTitle ?? ""
+                    dlog("audio: preferred \(pref) → track \(i) (\(name))")
+                    req.audio = i; audio = i; self.req?.audio = i
+                } else {
+                    dlog("audio: preferred \(pref) not in file, using default")
+                }
+            }
+        }
         // "Always load preferred subtitle language"
         let d = UserDefaults.standard
         if req.sub == nil, !req.noSub, d.bool(forKey: "subAlways"), let lang = d.string(forKey: "subLang"), !lang.isEmpty,
