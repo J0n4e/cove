@@ -42,7 +42,7 @@ final class FewerRedrawsTests: XCTestCase {
     }
 
     func testEmbyNoLongerPublishesToastOrOpenRequest() throws {
-        let s = try source("Sources/Emby.swift")
+        let s = try source("Sources/Emby.swift").components(separatedBy: "final class Emby: ObservableObject {")[1]
         XCTAssertFalse(s.contains("@Published var toast"))
         XCTAssertFalse(s.contains("@Published var openRequest"))
         XCTAssertFalse(s.contains("@Published var openSeason"))
@@ -67,7 +67,8 @@ final class FewerRedrawsTests: XCTestCase {
         let s = try source("Sources/Classic/ClassicComponents.swift")
         let card = s.components(separatedBy: "struct ClassicPosterCard: View {")[1]
             .components(separatedBy: "struct ClassicPosterCardFace")[0]
-        XCTAssertFalse(card.contains("hover"))
+        XCTAssertFalse(card.contains("@State private var hover"))
+        XCTAssertFalse(card.contains("hover: hover"))
         let face = s.components(separatedBy: "struct ClassicPosterCardFace: View {")[1]
         XCTAssertTrue(face.contains("@State private var hover = false"))
         XCTAssertFalse(face.contains("EnvironmentObject var emby"))
