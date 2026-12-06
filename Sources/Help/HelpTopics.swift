@@ -158,7 +158,8 @@ enum HelpTopics {
                     HelpSection(heading: "Top bar and the More menu", blocks: [
                         .text("Settings → Appearance → Toolbar style switches between two looks. Classic (the default) is the original bar: glossy labels, and on a narrow window icons only, then sideways scrolling. Clean is described below."),
                         .place("Settings → Appearance → Toolbar style"),
-                        .text("Clean style: the top bar shows Home, Favorites, your libraries and Activity in one row. The selected section has a soft glass capsule around it."),
+                        .text("Clean style: the top bar shows Home, Discover, Favorites, your libraries and Activity in one row. The selected section has a soft glass capsule around it."),
+                        .text("Move, hide or rename sections in Settings → Libraries: libraries, saved views, Discover, Favorites and Activity share one list. Drag the ≡ handle to move one; untick Sidebar to hide it. The order, Discover's name and what is hidden are kept for each server."),
                         .text("When the window is too narrow for every section, the ones near the end of the bar move into the More menu (⋯) at the end of the bar. Home, Activity and the section you are on always stay visible. If the section you are on is inside More, the ⋯ button shows the selected capsule."),
                         .text("Each library has its own icon: Movies a film strip, TV Shows a TV, Collections stacked squares, Music a note, Home videos and Documentary libraries a video camera."),
                         .place("Top bar → ⋯ (More), on a narrow window"),
@@ -181,6 +182,33 @@ enum HelpTopics {
                         .bullets(["Dim watched posters makes things you have seen a bit darker.",
                                   "You can show the title and the year under each poster."]),
                         .place("Settings → General → Posters"),
+                    ]),
+                  ]),
+        HelpTopic(id: "discover", group: .watching, title: "Discover", symbol: "sparkles",
+                  intro: "Discover suggests what to watch next, from what you watch on this server: your watched titles, your favourites, their genres and the people in them, the server's similar titles and its ratings. Each person on the server gets their own suggestions. Nothing leaves your Mac and Trakt is not needed.",
+                  sections: [
+                    HelpSection(heading: "Rows", blocks: [
+                        .bullets(["Tonight's pick: one title in a banner, with why it was picked. Shuffle shows the next best pick.",
+                                  "Continue the story: a collection you started (its next film) and shows you left for a while (the next episode).",
+                                  "Because you watched …: titles the server finds similar to something you finished or marked as a favourite (one or two rows).",
+                                  "More from people you like: titles with the actors and directors you watch most.",
+                                  "Unwatched gems: well-rated titles you haven't started, in the genres you watch most. With little history, well-rated recent additions.",
+                                  "Each card says in grey under its title why it is suggested. A row with nothing to show is left out. Titles you have watched are never suggested."]),
+                    ]),
+                    HelpSection(heading: "Length", blocks: [
+                        .text("The pills at the top filter every row: Any length, Under 1h30 (films and shows whose running time is known and at most 1 h 30 min), or An episode or two (TV shows only)."),
+                    ]),
+                    HelpSection(heading: "Not interested", blocks: [
+                        .bullets(["Point at a card and click the small ✕ in its bottom-right corner (or Not interested under Tonight's pick). The title disappears from Discover; for a next episode, the whole show does.",
+                                  "Undo in the message at the bottom brings it back.",
+                                  "The list is kept on this Mac, for each server and user, and is cleared when you sign out or remove the server."]),
+                    ]),
+                    HelpSection(heading: "Updates", blocks: [
+                        .text("Suggestions load once when you open Discover and are read again after you play something, mark it watched or change a favourite."),
+                    ]),
+                    HelpSection(heading: "Move, hide or rename it", blocks: [
+                        .text("Discover sits right after Home until you move it. In Settings → Libraries it is a row like the libraries: drag its ≡ handle, untick Sidebar to hide it, click it to change its name. This is kept for each server."),
+                        .place("Settings → Libraries → Your libraries → Discover"),
                     ]),
                   ]),
         HelpTopic(id: "saved-views", group: .watching, title: "Saved views", symbol: "bookmark",
@@ -363,7 +391,7 @@ enum HelpTopics {
                     HelpSection(heading: "Tabs", blocks: [
                         .bullets(["General: font, hover effect, pill hover, Glass, text size, accent color, background, navigation style and the top bar, poster labels and Dim watched posters.",
                                   "Home: the banner, the layout of rows, which rows show, and notifications.",
-                                  "Libraries: order and visibility of your libraries, each library's view and sort, Favorites, and the movie and show pages.",
+                                  "Libraries: order and visibility of your libraries, saved views, Discover, Favorites and Activity (drag the ≡ handle; Discover can be renamed there too), each library's view and sort, and the movie and show pages.",
                                   "Subtitles: your subtitle language and how subtitles look.",
                                   "Playback: clicking the video, the picture subtitle warning, starting quality and speed, skip length, autoplay, skip intros, Are you still watching?, Cinema mode (intros before a movie), MKV files, Play on a TV with, the live connection and the debug log.",
                                   "Connect: your current and saved servers, Trakt, and for admins nexcrate and Nexview.",

@@ -1,0 +1,147 @@
+import XCTest
+@testable import Cove
+
+final class DiscoverRowsTests: XCTestCase {
+    typealias F = DiscoverFixture
+    let actor = ("p1", "Al Pacino", "Actor")
+
+    /// A user who watched three crime dramas with the same actor, and a library around them.
+    private func input() -> DiscoverInput {
+        var i = DiscoverInput()
+        i.history = [F.facts("heat", genres: ["Crime", "Drama"], people: [actor], played: true),
+                     F.facts("h2", genres: ["Crime"], people: [actor], played: true),
+                     F.facts("h3", genres: ["Drama"], played: true)]
+        i.similar = ["heat": [F.facts("s1", genres: ["Crime"], rating: 7.8), F.facts("s2", genres: ["Crime"]),
+                              F.facts("s3", genres: ["Drama"]), F.facts("h2", genres: ["Crime"], played: true)]]
+        i.people = ["p1": [F.facts("p1a", genres: ["Crime"], people: [actor]), F.facts("p1b", people: [actor]),
+                           F.facts("p1c", people: [actor]), F.facts("s1", people: [actor])]]
+        i.gems = [F.facts("g1", genres: ["Drama"], rating: 8.4, minutes: 80), F.facts("g2", genres: ["Comedy"], rating: 8.9, minutes: 130),
+                  F.facts("g3", genres: ["Crime"], rating: 7.2, played: true), F.facts("s2", rating: 7.5)]
+        i.continueStory = [DiscoverContinue(facts: F.facts("ep5", "Episode", minutes: 45, series: "show1"), reason: "S1·E5 · left 2 weeks ago",
+                                            hideId: "show1", activity: F.now.addingTimeInterval(-14 * 86_400))]
+        return i
+    }
+
+    private func build(_ i: DiscoverInput, hidden: Set<String> = [], length: DiscoverLength = .any) -> DiscoverPage {
+        let p = TasteProfile.build(history: i.history, favourites: i.favourites, watchedSeriesIds: i.watchedSeriesIds, now: F.now)
+        return DiscoverRows.build(i, profile: p, hidden: hidden, length: length, now: F.now)
+    }
+
+    func testRowOrderAndReasons() {
+        let page = build(input())
+        XCTAssertEqual(page.rows.map(\.kind), [.continueStory, .because, .people, .gems])
+        let because = page.rows[1]
+        XCTAssertTrue(because.title.hasPrefix("Because you watched "))
+        XCTAssertEqual(because.cards.first?.id, "s1")                    // best match + rating
+        XCTAssertTrue(because.cards.allSatisfy { $0.reason.hasPrefix("Similar to ") })
+        XCTAssertEqual(page.rows[2].cards.first?.reason, "With Al Pacino")
+        XCTAssertEqual(page.rows[0].cards.first?.reason, "S1·E5 · left 2 weeks ago")
+        XCTAssertEqual(page.rows[0].cards.first?.hideId, "show1")       // ✕ on a next episode hides the show
+        XCTAssertTrue(page.rows[3].cards.first!.reason.hasPrefix("Rated "))
+        XCTAssertFalse(page.picks.isEmpty)
+        XCTAssertLessThanOrEqual(page.picks.count, DiscoverRows.pickLimit)
+        XCTAssertEqual(Set(page.picks.map(\.id)).count, page.picks.count)
+    }
+
+    func testWatchedNeverSuggestedAndEachTitleOnce() {
+        let page = build(input())
+        let ids = page.rows.flatMap { $0.cards.map(\.id) }
+        for watched in ["heat", "h2", "h3", "g3"] { XCTAssertFalse(page.allIds.contains(watched), watched) }
+        XCTAssertEqual(ids.count, Set(ids).count, "a title shows in one row only")
+        XCTAssertFalse(page.rows.first { $0.kind == .people }!.cards.contains { $0.id == "s1" })   // taken by Because
+    }
+
+    func testNotInterestedExcluded() {
+        let page = build(input(), hidden: ["s1", "show1", "g1"])
+        XCTAssertFalse(page.allIds.contains("s1"))
+        XCTAssertFalse(page.allIds.contains("ep5"), "hiding the show hides its next episode")
+        XCTAssertFalse(page.allIds.contains("g1"))
+        XCTAssertNil(page.rows.first { $0.kind == .continueStory })
+    }
+
+    func testTimeFilterAppliesToEveryRow() {
+        let short = build(input(), length: .short)
+        XCTAssertTrue(short.allIds.contains("g1"))
+        XCTAssertFalse(short.allIds.contains("g2"))                      // 2h10
+        XCTAssertFalse(short.allIds.contains("s1"))                      // unknown runtime
+        XCTAssertTrue(short.allIds.contains("ep5"))
+        let eps = build(input(), length: .episodes)
+        XCTAssertEqual(Set(eps.allIds), ["ep5"])
+    }
+
+    func testEmptyHistoryFallsBackToRecentWellRated() {
+        var i = DiscoverInput()
+        i.recent = [F.facts("n1", rating: 7.9), F.facts("n2", rating: 5.0), F.facts("n3"), F.facts("n4", rating: 6.8, played: true)]
+        i.similar = ["x": [F.facts("s1"), F.facts("s2"), F.facts("s3")]]
+        i.gems = [F.facts("g1", rating: 9)]
+        let page = build(i)
+        XCTAssertEqual(page.rows.map(\.kind), [.gems])                   // no Because / people rows
+        XCTAssertEqual(page.rows[0].cards.map(\.id), ["n1"])
+        XCTAssertEqual(page.rows[0].cards[0].reason, "New · rated 7.9")
+        XCTAssertEqual(page.picks.map(\.id), ["n1"])
+        XCTAssertTrue(build(DiscoverInput()).isEmpty)
+    }
+
+    func testShortRowsAreHidden() {
+        var i = input()
+        i.similar = ["heat": [F.facts("s1"), F.facts("s2")]]           // only two: below minRow
+        XCTAssertNil(build(i).rows.first { $0.kind == .because })
+    }
+
+    func testDeterministic() {
+        XCTAssertEqual(build(input()), build(input()))
+    }
+
+    func testContinueHelpers() {
+        let films = [F.facts("a", played: true), F.facts("b"), F.facts("c")]
+        XCTAssertEqual(DiscoverRows.nextInCollection(films)?.Id, "b")
+        XCTAssertNil(DiscoverRows.nextInCollection([F.facts("a"), F.facts("b")]))            // not started
+        XCTAssertNil(DiscoverRows.nextInCollection([F.facts("a", played: true)]))             // all watched
+        XCTAssertEqual(DiscoverRows.collectionReason("The Dark Knight Trilogy"), "Next in The Dark Knight Trilogy")
+        XCTAssertTrue(DiscoverRows.stalled(lastPlayed: nil, now: F.now))
+        XCTAssertFalse(DiscoverRows.stalled(lastPlayed: F.now.addingTimeInterval(-2 * 86_400), now: F.now))
+        XCTAssertTrue(DiscoverRows.stalled(lastPlayed: F.now.addingTimeInterval(-8 * 86_400), now: F.now))
+        XCTAssertEqual(DiscoverRows.ago(F.now.addingTimeInterval(-3 * 86_400), now: F.now), "3 days ago")
+        XCTAssertEqual(DiscoverRows.ago(F.now.addingTimeInterval(-21 * 86_400), now: F.now), "3 weeks ago")
+        XCTAssertEqual(DiscoverRows.ago(F.now.addingTimeInterval(-95 * 86_400), now: F.now), "3 months ago")
+        XCTAssertEqual(DiscoverRows.episodeReason(season: 2, episode: 3, lastPlayed: nil, now: F.now), "S2·E3 · next episode")
+        let old = DiscoverContinue(facts: F.facts("o"), reason: "", hideId: "o", activity: F.now.addingTimeInterval(-90 * 86_400))
+        let new = DiscoverContinue(facts: F.facts("n"), reason: "", hideId: "n", activity: F.now.addingTimeInterval(-9 * 86_400))
+        let none = DiscoverContinue(facts: F.facts("u"), reason: "", hideId: "u", activity: nil)
+        XCTAssertEqual(DiscoverRows.sortedByActivity([none, old, new]).map(\.hideId), ["n", "o", "u"])
+    }
+
+    func testNotInterestedStore() throws {
+        let d = NotInterestedData()
+            .adding("a", server: "https://Emby.example.com/", user: "u1")
+            .adding("b", server: "https://emby.example.com", user: "u1")
+            .adding("c", server: "https://emby.example.com", user: "u2")
+            .adding("j", server: "https://jf.example.com", user: "u1")
+        XCTAssertEqual(d.ids(server: "https://emby.example.com", user: "u1"), ["a", "b"])   // per server AND user
+        XCTAssertEqual(d.ids(server: "https://emby.example.com", user: "u2"), ["c"])
+        XCTAssertEqual(d.removing("a", server: "https://emby.example.com", user: "u1").ids(server: "https://emby.example.com", user: "u1"), ["b"])
+        let gone = d.removingServer("https://EMBY.example.com/")
+        XCTAssertTrue(gone.ids(server: "https://emby.example.com", user: "u1").isEmpty)
+        XCTAssertEqual(gone.ids(server: "https://jf.example.com", user: "u1"), ["j"])
+        // Saved and read back
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ni-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try JSONEncoder().encode(d).write(to: url)
+        XCTAssertEqual(NotInterestedStore.load(from: url), d)
+        XCTAssertEqual(NotInterestedStore.load(from: url.appendingPathExtension("missing")), NotInterestedData())
+    }
+
+    @MainActor func testStoreClearedOnSignOutAndServerRemoval() throws {
+        let emby = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Emby.swift"), encoding: .utf8)
+        XCTAssertEqual(emby.components(separatedBy: "NotInterestedStore.shared.removeServer(").count - 1, 2,
+                       "logout() and removeServer(_:) both clear the server's Not interested list")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ni-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let s = NotInterestedStore(url: url)
+        s.hide("x", server: "https://s", user: "u")
+        XCTAssertEqual(NotInterestedStore(url: url).ids(server: "https://s", user: "u"), ["x"])
+        s.removeServer("https://s")
+        XCTAssertTrue(NotInterestedStore(url: url).ids(server: "https://s", user: "u").isEmpty)
+    }
+}

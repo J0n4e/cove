@@ -40,16 +40,16 @@ final class CoveTests: XCTestCase {
     }
 
     func testNavOrder() {
-        let f = NavOrder.favorites, n = NavOrder.nowPlaying
+        let f = NavOrder.favorites, n = NavOrder.nowPlaying, d = NavOrder.discover
         // Nothing saved: Favorites first, Activity last (owner, v1.19.6)
-        XCTAssertEqual(NavOrder.rows("", libIds: ["a", "b"]), [f, "a", "b", n])
+        XCTAssertEqual(NavOrder.rows("", libIds: ["a", "b"]), [d, f, "a", "b", n])
         // Saved after a library, kept there even when the libraries are reordered
         let r = NavOrder.rows("a,\(f),b,\(n)", libIds: ["b", "a"])
-        XCTAssertEqual(r, ["b", n, "a", f])
-        XCTAssertEqual(NavOrder.top(r), [])
+        XCTAssertEqual(r, [d, "b", n, "a", f])
+        XCTAssertEqual(NavOrder.top(r), [d])   // Discover, never placed: right after Home
         XCTAssertEqual(NavOrder.after("a", r), [f])
         // The library it followed is gone: back to the usual place
-        XCTAssertEqual(NavOrder.rows("x,\(f),\(n)", libIds: ["a"]), [f, n, "a"])
+        XCTAssertEqual(NavOrder.rows("x,\(f),\(n)", libIds: ["a"]), [d, f, n, "a"])
     }
 
     func testIsPrivate() {

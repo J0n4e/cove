@@ -66,6 +66,7 @@ struct ClassicHomeView: View {
     @ObservedObject private var navStore = NavOrderStore.shared   // per-server order (NavOrderStore)
     private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @ObservedObject private var savedViews = SavedViewStore.shared
+    @ObservedObject private var discoverSection = DiscoverSectionStore.shared   // Discover's name / shown, per server
 
     @AppStorage(ToolbarStyle.key) private var toolbarStyleRaw = ToolbarStyle.defaultValue.rawValue
     var toolbarStyle: ToolbarStyle { ToolbarStyle(raw: toolbarStyleRaw) }
@@ -89,6 +90,11 @@ struct ClassicHomeView: View {
     /// Favorites or Activity in the sidebar, wherever Settings → Libraries placed it.
     @ViewBuilder func sideSection(_ id: String) -> some View {
         if id == NavOrder.favorites { sideRow("Favorites", "heart.fill", "favorites") }
+        else if id == NavOrder.discover {
+            if discoverSection.shown(server: emby.server) {
+                sideRow(discoverSection.title(server: emby.server), DiscoverSection.icon, DiscoverSection.navId)
+            }
+        }
         else if id == NavOrder.nowPlaying {
             // Clean: markers on the icon. Classic: the count at the row end and the unread dot in the row.
             if toolbarStyle.markersOnIcon { sideRow(ActivitySection.title, ActivitySection.icon, "nowplaying", badge: activeCount, activity: true) }
@@ -202,6 +208,7 @@ struct ClassicHomeView: View {
                     if !query.isEmpty { ClassicSearchView(query: query) }
                     else if sel == "home" { ClassicHomeContent(reloadToken: reloadToken).id(HomeModel.sessionKey(server: emby.server, userId: emby.userId)) }
                     else if sel == "favorites" { ClassicFavoritesView() }
+                    else if sel == DiscoverSection.navId { ClassicDiscoverView() }   // Glass3DDiscover.swift
                     else if sel == "nowplaying" { ClassicNowPlayingView() }
                     else if let lib = emby.libs.first(where: { $0.id == sel }) { ClassicLibraryView(lib: lib, refresh: nav.reselect).id(lib.id) }
                     else if let r = savedViews.resolve(sel, libs: emby.libs, server: emby.server) {
@@ -425,6 +432,7 @@ struct ClassicTopNavButtons: View {
     private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @ObservedObject private var nav = ClassicNavState.shared
     @ObservedObject private var savedViews = SavedViewStore.shared
+    @ObservedObject private var discoverSection = DiscoverSectionStore.shared   // Discover's name / shown, per server
     @AppStorage("topBarLabels") private var labels = "both"   // Settings → General: "both", "names" or "icons"
     /// Width the sections may use (0 = not measured yet: show all)
     var available: CGFloat = 0
@@ -441,6 +449,11 @@ struct ClassicTopNavButtons: View {
             switch e {
             case .section(let id):
                 if id == NavOrder.favorites { out.append(Entry(id: "favorites", title: "Favorites", icon: "heart.fill")) }
+                else if id == NavOrder.discover {
+                    if discoverSection.shown(server: emby.server) {
+                        out.append(Entry(id: DiscoverSection.navId, title: discoverSection.title(server: emby.server), icon: DiscoverSection.icon))
+                    }
+                }
                 else if id == NavOrder.nowPlaying { out.append(Entry(id: "nowplaying", title: ActivitySection.title, icon: ActivitySection.icon)) }
             case .library(let lib):
                 if lib.visible { out.append(Entry(id: lib.id, title: lib.title, icon: LibraryIcon.symbol(kind: lib.kind, name: lib.name))) }

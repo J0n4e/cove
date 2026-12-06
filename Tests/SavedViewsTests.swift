@@ -88,7 +88,7 @@ final class SavedViewsTests: XCTestCase {
     func testNewViewsGoRightAfterTheirLibraryInTheTable() {
         let a = view("A", order: 0, id: "a"), c = view("C", order: 1, id: "c"), b = view("B", lib: "TV Shows", type: "tvshows", order: 2, id: "b")
         let r = SavedViewOrder.rows("", libIds: ["m1", "t1"], views: [b, c, a], libs: [movies, shows], server: "s")
-        XCTAssertEqual(r, ["__favorites", "m1", "view:a", "view:c", "t1", "view:b", "__nowplaying"])
+        XCTAssertEqual(r, ["__discover", "__favorites", "m1", "view:a", "view:c", "t1", "view:b", "__nowplaying"])
     }
 
     func testSavedOrderIsRespected() {
@@ -96,11 +96,11 @@ final class SavedViewsTests: XCTestCase {
         let saved = "__favorites,view:a,m1,t1,view:b,__nowplaying"
         let r = SavedViewOrder.rows(saved, libIds: ["m1", "t1"], views: [view("A", id: "a"), view("B", id: "b")],
                                     libs: [movies, shows], server: "s")
-        XCTAssertEqual(r, ["__favorites", "view:a", "m1", "t1", "view:b", "__nowplaying"])
+        XCTAssertEqual(r, ["__discover", "__favorites", "view:a", "m1", "t1", "view:b", "__nowplaying"])
         // A new view (not saved yet) still lands right after its library
         let r2 = SavedViewOrder.rows(saved, libIds: ["m1", "t1"], views: [view("A", id: "a"), view("B", id: "b"), view("N", order: 5, id: "n")],
                                      libs: [movies, shows], server: "s")
-        XCTAssertEqual(r2, ["__favorites", "view:a", "m1", "view:n", "t1", "view:b", "__nowplaying"])
+        XCTAssertEqual(r2, ["__discover", "__favorites", "view:a", "m1", "view:n", "t1", "view:b", "__nowplaying"])
     }
 
     func testSavedAnchorMissingHereFallsBackToAnEarlierLine() {
@@ -124,10 +124,10 @@ final class SavedViewsTests: XCTestCase {
         var on = view("On", id: "on"); on.onHome = true
         var off = view("Off", id: "off"); off.sidebar = false
         let bar = SavedViewOrder.entries("", libs: [movies], views: [on, off], server: "s").map(\.id)
-        XCTAssertEqual(bar, ["__favorites", "m1", "view:on", "__nowplaying"])
+        XCTAssertEqual(bar, ["__discover", "__favorites", "m1", "view:on", "__nowplaying"])
         let home = SavedViewOrder.entries("", libs: [movies], views: [on, off], server: "s", home: true).map(\.id)
         XCTAssertEqual(home, ["m1", "view:on"])                               // Home row only where Home is ticked
-        XCTAssertEqual(SavedViewOrder.topCount(SavedViewOrder.entries("", libs: [movies], views: [on], server: "s")), 1)
+        XCTAssertEqual(SavedViewOrder.topCount(SavedViewOrder.entries("", libs: [movies], views: [on], server: "s")), 2)   // Discover + Favorites
     }
 
     func testNewViewDefaultsSidebarOnHomeOff() throws {
