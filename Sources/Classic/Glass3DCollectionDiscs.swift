@@ -1,14 +1,16 @@
 import SwiftUI
 
-// Collection count badge (Jellyfin only): one small silver disc and the film count ("💿 5") on a dark glass capsule
-// in the poster's bottom-left corner, inset like the top badges. On Emby the CoverArt plugin already bakes discs into
+// Collection count badge (Jellyfin only): one silver disc with the film count drawn on its dark centre, in the
+// poster's bottom-left corner, inset like the top badges. No capsule, no hole. On Emby the CoverArt plugin already bakes discs into
 // the image, so Cove draws nothing there. Sized from the poster width so it scales in every layout.
 
 enum CollectionDiscs {
-    /// Disc diameter as a share of the poster width (capped by `maxDiameter`).
-    nonisolated static let diameterShare: CGFloat = 0.12
-    nonisolated static let maxDiameter: CGFloat = 16
-    nonisolated static let minDiameter: CGFloat = 10
+    /// Disc diameter: a little over the ♡/✓ badges, so a 2-digit number fits; smaller on tiny posters.
+    nonisolated static let diameterShare: CGFloat = 0.18
+    nonisolated static let maxDiameter: CGFloat = 26
+    nonisolated static let minDiameter: CGFloat = 20
+    /// Dark centre (where the hub was) that carries the number, as a share of the disc.
+    nonisolated static let labelShare: CGFloat = 0.62
     /// Centre hole diameter as a share of the disc.
     nonisolated static let holeShare: CGFloat = 0.16
     /// Light hub ring around the hole, as a share of the disc.
@@ -44,6 +46,8 @@ enum CollectionDiscs {
 /// One silver disc: metallic radial gradient with a faint rainbow sheen, light hub, small dark hole, darker rim.
 struct CollectionDisc: View {
     let diameter: CGFloat
+    /// Hub + hole (off for the count badge, whose number sits there instead).
+    var hole = true
     private static let sheen: [Color] = [0.0, 0.17, 0.33, 0.5, 0.67, 0.83, 1.0].map {
         Color(hue: $0, saturation: 0.35, brightness: 1).opacity(0.22)
     }
@@ -52,10 +56,12 @@ struct CollectionDisc: View {
             Circle().fill(RadialGradient(colors: [Color.white, Color(white: 0.86), Color(white: 0.72)],
                                          center: .center, startRadius: 0, endRadius: diameter / 2))
             Circle().fill(AngularGradient(colors: Self.sheen, center: .center)).blendMode(.overlay)
-            Circle().fill(Color(white: 0.93))
-                .frame(width: diameter * CollectionDiscs.hubShare, height: diameter * CollectionDiscs.hubShare)
-            Circle().fill(Color(white: 0.25))
-                .frame(width: diameter * CollectionDiscs.holeShare, height: diameter * CollectionDiscs.holeShare)
+            if hole {
+                Circle().fill(Color(white: 0.93))
+                    .frame(width: diameter * CollectionDiscs.hubShare, height: diameter * CollectionDiscs.hubShare)
+                Circle().fill(Color(white: 0.25))
+                    .frame(width: diameter * CollectionDiscs.holeShare, height: diameter * CollectionDiscs.holeShare)
+            }
             Circle().strokeBorder(Color.black.opacity(Glass3DTokens.Stroke.strong * 2), lineWidth: max(0.5, diameter / 40))
         }
         .frame(width: diameter, height: diameter)
@@ -64,20 +70,21 @@ struct CollectionDisc: View {
     }
 }
 
-/// The count badge: one disc + the number, white semibold with a soft shadow, on dark glass.
+/// The count badge: one silver disc (no hole), the number centred on a dark hub, white semibold with a soft shadow.
 struct CollectionCountBadge: View {
     let count: Int
     let diameter: CGFloat
     var body: some View {
-        HStack(spacing: 4) {
-            CollectionDisc(diameter: diameter)
-            Text("\(count)").cvFont(11, weight: .semibold).foregroundColor(.white)
-                .shadow(color: .black.opacity(0.5), radius: 1.5, x: 0, y: 0.5)
-                .fixedSize()
+        let hub = diameter * CollectionDiscs.labelShare
+        ZStack {
+            CollectionDisc(diameter: diameter, hole: false)
+            Circle().fill(Color.black.opacity(0.55)).frame(width: hub, height: hub)
+            Text("\(count)").cvFont(diameter * 0.4, weight: .semibold).foregroundColor(.white)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .shadow(color: .black.opacity(0.6), radius: 1.2, x: 0, y: 0.5)
+                .frame(width: hub * 0.95)
         }
-        .padding(.leading, 4).padding(.trailing, 7)
-        .frame(minHeight: PosterBadges.size)
-        .background(PosterBadgeGlass(shape: Capsule()))
+        .frame(width: diameter, height: diameter)
         .accessibilityLabel("\(count) film\(count == 1 ? "" : "s")")
     }
 }

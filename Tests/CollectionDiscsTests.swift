@@ -1,7 +1,7 @@
 import XCTest
 @testable import Cove
 
-/// Jellyfin collection posters get one disc + the film count, bottom-left; Emby draws none (CoverArt bakes them).
+/// Jellyfin collection posters get one silver disc with the film count inside, bottom-left; Emby draws none (CoverArt bakes them).
 final class CollectionDiscsTests: XCTestCase {
     private func source(_ f: String) throws -> String {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -68,11 +68,13 @@ final class CollectionDiscsTests: XCTestCase {
         XCTAssertEqual(CollectionDiscs.alignment, .bottomLeading)
         for w in [CGFloat(90), 150, 300] {
             let d = CollectionDiscs.diameter(posterWidth: w)
-            XCTAssertLessThanOrEqual(d, w * 0.18)
-            XCTAssertLessThanOrEqual(d, PosterBadges.size)
+            XCTAssertGreaterThanOrEqual(d, 20)   // room for "12"
+            XCTAssertLessThanOrEqual(d, PosterBadges.size + 4)
         }
         let s = try source("Sources/Classic/Glass3DCollectionDiscs.swift")
         XCTAssertTrue(s.contains(".padding(PosterBadges.inset)"))
         XCTAssertFalse(s.contains("ForEach"), "one disc, not a row")
+        XCTAssertTrue(s.contains("hole: false"), "number sits where the hole was")
+        XCTAssertFalse(s.contains("Capsule"), "no pill behind the disc")
     }
 }
