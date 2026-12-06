@@ -203,6 +203,32 @@ struct ClassicEmptyState: View {   // thin alias for the shared EmptyState, with
 
 // MARK: - A–Z bar
 
+/// The A–Z index's choices (pure, tested).
+enum AlphaIndex {
+    /// The letter the glass indicator marks: the hovered / scrubbed letter, else the chosen one (nil: none, or
+    /// the chosen letter isn't shown because the bar is thinned).
+    static func highlighted(active: String, hover: String?, letters: [String]) -> String? {
+        if let hover, letters.contains(hover) { return hover }
+        return letters.contains(active) ? active : nil
+    }
+    /// The letter at a height inside the letter column (clamped to the first / last while scrubbing past the ends).
+    static func letter(atY y: CGFloat, letters: [String], rowHeight: CGFloat) -> String? {
+        guard !letters.isEmpty, rowHeight > 0, y.isFinite else { return nil }
+        let i = Int(floor(y / rowHeight))
+        return letters[min(letters.count - 1, max(0, i))]
+    }
+    /// Top of the indicator pill (`size` tall) centred on the letter's row.
+    static func indicatorY(_ l: String, letters: [String], rowHeight: CGFloat, size: CGFloat) -> CGFloat? {
+        guard let i = letters.firstIndex(of: l) else { return nil }
+        return CGFloat(i) * rowHeight + (rowHeight - size) / 2
+    }
+    /// The library's letter filter after a pick: a click on the chosen letter shows all again (as before); a drag
+    /// always lands on the letter where it ends.
+    static func commit(current: String, picked: String, dragged: Bool) -> String {
+        !dragged && current == picked ? "" : picked
+    }
+}
+
 enum AlphaBar {
     /// Height of one letter row (letter + spacing).
     static let rowHeight: CGFloat = 21
