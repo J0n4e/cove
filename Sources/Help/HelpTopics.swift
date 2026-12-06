@@ -270,7 +270,7 @@ enum HelpTopics {
                     ]),
                     HelpSection(heading: "Audio and subtitles", blocks: [
                         .text("Open the Subtitles panel to pick a track. If subtitles come too early or too late, use − and + to move them by 100 ms. The ↺ button resets the offset."),
-                        .text("Your subtitle language and the look of subtitles (size, color, shadow, background) are in Settings."),
+                        .text("Your audio language (File's default, or a language a film with several audio tracks should start in), your subtitle language and the look of subtitles (size, color, shadow, background) are in Settings."),
                         .place("Settings → Subtitles"),
                     ]),
                     HelpSection(heading: "Up next and intros", blocks: [
@@ -392,7 +392,7 @@ enum HelpTopics {
                         .bullets(["General: font, hover effect, pill hover, Glass, text size, accent color, background, navigation style and the top bar, poster labels and Dim watched posters.",
                                   "Home: the banner, the layout of rows, which rows show, and notifications.",
                                   "Libraries: order and visibility of your libraries, saved views, Discover, Favorites and Activity (drag the ≡ handle; Discover can be renamed there too), each library's view and sort, and the movie and show pages.",
-                                  "Subtitles: your subtitle language and how subtitles look.",
+                                  "Subtitles: your audio language, your subtitle language and how subtitles look.",
                                   "Playback: clicking the video, the picture subtitle warning, starting quality and speed, skip length, autoplay, skip intros, Are you still watching?, Cinema mode (intros before a movie), MKV files, Play on a TV with, the live connection and the debug log.",
                                   "Connect: your current and saved servers, Trakt, and for admins nexcrate and Nexview.",
                                   "Trakt: your Trakt numbers (only while Trakt is connected).",

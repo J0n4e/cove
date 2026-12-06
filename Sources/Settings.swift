@@ -878,9 +878,14 @@ struct SubtitleSettings: View {
     @AppStorage("subBottom") private var subBottom = 10.0
     @AppStorage("subAlways") private var subAlways = false
     @AppStorage("subLang") private var subLang = "english"
+    @AppStorage("audioLang") private var audioLang = ""
 
     var body: some View {
         PrefSection(title: "Language") {
+            PrefRow(label: "Audio language") {
+                menuPicker($audioLang, [("", "File's default")] + SeriesSettings.languages.map { ($0.lowercased(), $0) })
+            }
+            PrefNote("Movies and episodes with several audio tracks start in this language when they have it. A track you pick in the player always wins.")
             PrefRow { Toggle("Always load my subtitle language", isOn: $subAlways) }
             PrefRow(label: "Language") {
                 menuPicker($subLang, SeriesSettings.languages.map { ($0.lowercased(), $0) })
