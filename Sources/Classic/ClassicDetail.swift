@@ -176,30 +176,38 @@ struct ClassicBackdrop: View {
 
 // MARK: - Detail / movie info
 
+/// A Cast & Crew card (owner): a portrait photo with 10 pt corners and a faint 1 pt specular edge (brighter top-left),
+/// the name centred in bold white, the role in muted grey under it, and a gentle 1.03× grow on hover.
 struct ClassicCastTile: View {
     @EnvironmentObject var emby: Emby
     let p: Full.Person
     @AppStorage("castSize") private var castSize = "normal"   // Settings → Libraries → Movie and show pages
-    @AppStorage("accent") private var accentName = "red"
     @State private var hover = false
+    /// Portrait (2:3) photo size per Settings cast size.
+    static func photoSize(_ size: String) -> CGSize { size == "large" ? CGSize(width: 132, height: 198) : CGSize(width: 96, height: 144) }
     var body: some View {
         let big = castSize == "large"
+        let photo = Self.photoSize(castSize)
+        let shape = RoundedRectangle(cornerRadius: Glass3DTokens.Radius.castCard, style: .continuous)
         VStack(spacing: Glass3DTokens.Space.s) {
-            CachedImage(url: emby.image(p.Id, width: big ? 360 : 240)) { img in
+            CachedImage(url: emby.image(p.Id, width: big ? 360 : 280)) { img in
                 img.resizable().aspectRatio(contentMode: .fill)
             } placeholder: {
-                ZStack { Color(white: 0.18); Image(systemName: "person.fill").cvFont(big ? 44 : 30).foregroundColor(.secondary) }
+                ZStack { Color(white: 0.18); Image(systemName: "person.fill").cvFont(big ? 44 : 34).foregroundColor(.secondary) }
             }
-            // Large: a portrait photo card (2:3); Normal: the round photo
-            .frame(width: big ? 132 : 88, height: big ? 198 : 88)
-            .clipShape(RoundedRectangle(cornerRadius: big ? 10 : 44))
-            .modifier(ClassicLightCard(radius: big ? 10 : 44, hover: hover, accent: Theme.accent(accentName),
-                                       size: big ? CGSize(width: 132, height: 198) : CGSize(width: 88, height: 88)))   // the posters' light glass edge
-            .shadow(color: .black.opacity(big ? 0.45 : 0), radius: 6, y: 3)
+            .frame(width: photo.width, height: photo.height)
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(Glass3DTokens.DetailRim.castTop),
+                                                           .white.opacity(Glass3DTokens.DetailRim.castBottom)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing),
+                                   lineWidth: Glass3DTokens.DetailRim.width)
+                    .allowsHitTesting(false)
+            }
             // Favorites show a small heart top left, as posters do
             .overlay(alignment: .topLeading) {
                 if emby.isPersonFav(p.Id) {
-                    FavHeart(size: 16).padding(big ? 8 : 2)
+                    FavHeart(size: 16).padding(Glass3DTokens.Space.s)
                 }
             }
             // Favorite heart, bottom right on hover, as on posters
@@ -209,14 +217,18 @@ struct ClassicCastTile: View {
                     ItemActionsButton.circle(fav ? "heart.fill" : "heart", on: fav,
                                              help: fav ? "Remove from Favorites" : "Add to Favorites") {
                         Task { await emby.setFav(p.Id, !fav, name: p.Name) }
-                    }.padding(big ? 8 : 0)
+                    }.padding(Glass3DTokens.Space.s)
                 }
             }
             .scrollHover($hover)
-            .classicHoverLift()   // grows a little under the pointer, like posters
-            Text(p.Name).cvFont(big ? 12 : 10, weight: .semibold).lineLimit(1)
-            Text(p.Role ?? p.`Type` ?? "").cvFont(10).foregroundColor(.secondary).lineLimit(1)
-        }.frame(width: CastTile.width(castSize)).multilineTextAlignment(.center)
+            Text(p.Name).cvFont(big ? 13 : 12, weight: .bold).foregroundColor(.white).lineLimit(1)
+            Text(p.Role ?? p.`Type` ?? "").cvFont(Glass3DTokens.Text.meta - 1).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+        }
+        .frame(width: CastTile.width(castSize)).multilineTextAlignment(.center)
+        // A gentle grow under the pointer, with the posters' zoom motion (owner)
+        .scaleEffect(hover ? Glass3DTokens.Motion.castHoverScale : 1)
+        .animation(Glass3DTokens.Motion.castHover, value: hover)
+        .zIndex(hover ? 1 : 0)
     }
 }
 
@@ -875,13 +887,13 @@ struct ClassicDetailView: View {
                 // and could otherwise cover the view buttons and swallow their clicks
                 .padding(.bottom, Glass3DTokens.Space.l).zIndex(1)
                 if similarLayout == "grid" {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.l)], alignment: .leading, spacing: 18) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.moreLikeThis)], alignment: .leading, spacing: Glass3DTokens.Space.moreLikeThis) {
                         ForEach(model.similar) { ClassicPosterCard(item: $0) }
                     }.padding(.horizontal, Glass3DTokens.Space.pageWide)
                 } else if similarLayout == "list" {
-                    LazyVStack(spacing: Glass3DTokens.Space.s) { ForEach(model.similar) { Glass3DListRow(item: $0) } }.padding(.horizontal, Glass3DTokens.Space.pageWide)
+                    LazyVStack(spacing: Glass3DTokens.Space.moreLikeThis) { ForEach(model.similar) { Glass3DListRow(item: $0) } }.padding(.horizontal, Glass3DTokens.Space.pageWide)
                 } else {
-                    ArrowScrollRow(ids: Array(model.similar.indices), itemWidth: 150, spacing: Glass3DTokens.Space.l) { ClassicPosterCard(item: model.similar[$0]) }
+                    ArrowScrollRow(ids: Array(model.similar.indices), itemWidth: 150, spacing: Glass3DTokens.Space.moreLikeThis) { ClassicPosterCard(item: model.similar[$0]) }
                 }
             }
         }
