@@ -91,13 +91,13 @@ struct ClassicFavoritesView: View {
             if layout == "grid" {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.l)], alignment: .leading, spacing: Glass3DTokens.Space.xl) {
                     ForEach(list) { ClassicPosterCard(item: $0) }
-                }
+                }.livingCardGroup()
             } else if layout == "list" {
                 LazyVStack(spacing: Glass3DTokens.Space.s) { ForEach(list) { Glass3DListRow(item: $0) } }
             } else {
                 ArrowScrollRow(ids: list.map(\.Id), itemWidth: 150, spacing: Glass3DTokens.Space.l, inset: 0) { id in
                     if let it = byId[id] { ClassicPosterCard(item: it) }
-                }
+                }.livingCardGroup()
             }
         }
     }

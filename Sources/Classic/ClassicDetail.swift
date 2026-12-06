@@ -806,7 +806,7 @@ struct ClassicDetailView: View {
     var boxGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.l)], spacing: 18) {
             ForEach(model.kids) { ClassicPosterCard(item: $0) }
-        }.padding(.horizontal, Glass3DTokens.Space.pageWide)
+        }.padding(.horizontal, Glass3DTokens.Space.pageWide).livingCardGroup()
     }
 
     @AppStorage("castSize") private var castSize = "normal"
@@ -870,7 +870,7 @@ struct ClassicDetailView: View {
         if !model.includedIn.isEmpty {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                 SectionHeader(title: "Included In", style: .page).padding(.horizontal, Glass3DTokens.Space.pageWide)
-                ArrowScrollRow(ids: Array(model.includedIn.indices), itemWidth: 150, spacing: Glass3DTokens.Space.l) { ClassicPosterCard(item: model.includedIn[$0]) }
+                ArrowScrollRow(ids: Array(model.includedIn.indices), itemWidth: 150, spacing: Glass3DTokens.Space.l) { ClassicPosterCard(item: model.includedIn[$0]) }.livingCardGroup()
             }
         }
     }
@@ -889,11 +889,11 @@ struct ClassicDetailView: View {
                 if similarLayout == "grid" {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.moreLikeThis)], alignment: .leading, spacing: Glass3DTokens.Space.moreLikeThis) {
                         ForEach(model.similar) { ClassicPosterCard(item: $0) }
-                    }.padding(.horizontal, Glass3DTokens.Space.pageWide)
+                    }.padding(.horizontal, Glass3DTokens.Space.pageWide).livingCardGroup()
                 } else if similarLayout == "list" {
                     LazyVStack(spacing: Glass3DTokens.Space.moreLikeThis) { ForEach(model.similar) { Glass3DListRow(item: $0) } }.padding(.horizontal, Glass3DTokens.Space.pageWide)
                 } else {
-                    ArrowScrollRow(ids: Array(model.similar.indices), itemWidth: 150, spacing: Glass3DTokens.Space.moreLikeThis) { ClassicPosterCard(item: model.similar[$0]) }
+                    ArrowScrollRow(ids: Array(model.similar.indices), itemWidth: 150, spacing: Glass3DTokens.Space.moreLikeThis) { ClassicPosterCard(item: model.similar[$0]) }.livingCardGroup()
                 }
             }
         }

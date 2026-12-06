@@ -265,6 +265,7 @@ struct GeneralSettings: View {
 
     @AppStorage(PillHoverStyle.key) private var pillHover = PillHoverStyle.defaultValue.rawValue
     @AppStorage(PillHoverStyle.softPressKey) private var pillSoftPress = PillHoverStyle.defaultSoftPress
+    @AppStorage(PosterHoverStyle.key) private var posterHover = PosterHoverStyle.defaultValue.rawValue
     @AppStorage("showRecent") private var showRecent = true
     @AppStorage("posterShowTitle") private var showTitle = true
     @AppStorage("posterShowYear") private var showYear = true
@@ -285,6 +286,8 @@ struct GeneralSettings: View {
                 }
             }
             PrefNote("Hover effect on every pill and button: a lit accent edge, a light sweep, a glow, a lift, or none. Soft press makes a pill dip when clicked.")
+            PrefRow(label: "Poster hover") { menuPicker($posterHover, PosterHoverStyle.options) }
+            PrefNote("How a poster reacts under the mouse. Standard zooms it a little with a lit glass edge. Living card lifts it higher, brightens a thin light rim, spreads a soft glow in the poster's own colour and dims the other posters of the row a little.")
             PrefRow(label: "Glass") {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                     if GlassFrost.hasLiquidGlass { Toggle("Follow macOS", isOn: $glassFollow) }
