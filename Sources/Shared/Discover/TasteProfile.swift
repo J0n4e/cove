@@ -36,6 +36,10 @@ struct DiscoverFacts: Decodable, Hashable, Sendable {
         var LastPlayedDate: String? = nil
         var IsFavorite: Bool? = nil
         var PlaybackPositionTicks: Int64? = nil
+        /// How much of a series is watched (0…100; both servers send it in a series' UserData).
+        var PlayedPercentage: Double? = nil
+        /// Episodes of a series still unwatched (0 = fully watched).
+        var UnplayedItemCount: Int? = nil
     }
 
     var played: Bool { UserData?.Played ?? false }

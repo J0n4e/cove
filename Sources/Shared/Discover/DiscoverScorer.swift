@@ -81,37 +81,114 @@ enum DiscoverScorer {
     nonisolated static func clamp(_ v: Double) -> Double { min(1, max(0, v)) }
 }
 
-/// The time chips at the top of Discover: Any length · Under 1h30 · An episode or two. Applied on the Mac: both
+/// The chips at the top of Discover: Any length · Rewatch · An episode or two. Length is applied on the Mac: both
 /// servers ignore MaxRunTimeTicks on /Items (measured read-only: same TotalRecordCount with and without it).
+/// Rewatch is a mode, not a length: the page shows titles the user finished and liked instead of unwatched ones.
 enum DiscoverLength: String, CaseIterable, Sendable {
-    case any, short, episodes
+    case any, rewatch, episodes
 
     static let key = "discoverLength"
-    /// Longest running time for "Under 1h30" (and per episode for "An episode or two").
+    /// The old "Under 1h30" chip's stored value: read as Any length (and rewritten once, `migrated(_:)`).
+    static let legacyShort = "short"
+    /// Longest running time per episode for "An episode or two".
     static let maxMinutes = 90
 
     var title: String {
         switch self {
         case .any: return "Any length"
-        case .short: return "Under 1h30"
+        case .rewatch: return "Rewatch"
         case .episodes: return "An episode or two"
         }
     }
 
     init(raw: String) { self = DiscoverLength(rawValue: raw) ?? .any }
 
-    /// Under 1h30: films / shows whose (episode) running time is known and at most 90 min (unknown = left out).
-    /// An episode or two: TV shows and episodes only, with episodes up to 90 min (unknown kept).
+    /// The stored value to keep: the retired "short" (and anything unknown) becomes "any".
+    nonisolated static func migrated(_ raw: String) -> String { DiscoverLength(raw: raw).rawValue }
+
+    /// An episode or two: TV shows and episodes only, with episodes up to 90 min (unknown kept). Any length and
+    /// Rewatch keep every length.
     func allows(_ f: DiscoverFacts) -> Bool {
         switch self {
-        case .any:
+        case .any, .rewatch:
             return true
-        case .short:
-            guard f.`Type` != "BoxSet", let m = f.minutes else { return false }
-            return m <= Self.maxMinutes
         case .episodes:
             guard f.`Type` == "Series" || f.`Type` == "Episode" else { return false }
             return (f.minutes ?? 0) <= Self.maxMinutes
         }
+    }
+}
+
+/// Rewatch: titles the user fully watched and liked, not played for a long time.
+///   liked = ♡ favourite, or played at least twice, or a high server rating (community ≥ 8 / critics ≥ 80)
+///   finished = Played; a series only when fully watched (Played, or UnplayedItemCount == 0): a show still being
+///              watched (Next Up, a resume point, an episode played in the last 182 days) is never a rewatch
+///   old enough = last played ≥ 182 days ago, or unknown (Emby often leaves LastPlayedDate out)
+///   never: anything with a resume point, episodes, collections, ✕ hidden titles
+///   score = favourite × 3 + played twice × 2 + rating × 1.5 + years since played (max 3) × 0.5 + genre match
+enum DiscoverRewatch {
+    static let minDays = 182.0
+    static let minPlays = 2
+    static let highCommunity = 8.0
+    static let highCritic = 80.0
+
+    nonisolated static func finished(_ f: DiscoverFacts) -> Bool {
+        if f.played { return true }
+        return f.`Type` == "Series" && f.UserData?.UnplayedItemCount == 0
+    }
+    nonisolated static func playedOften(_ f: DiscoverFacts) -> Bool { (f.UserData?.PlayCount ?? 0) >= minPlays }
+    nonisolated static func highlyRated(_ f: DiscoverFacts) -> Bool {
+        (f.CommunityRating ?? 0) >= highCommunity || (f.CriticRating ?? 0) >= highCritic
+    }
+    nonisolated static func liked(_ f: DiscoverFacts) -> Bool { f.favourite || playedOften(f) || highlyRated(f) }
+    nonisolated static func lastPlayed(_ f: DiscoverFacts) -> Date? { DiscoverDate.parse(f.UserData?.LastPlayedDate) }
+    nonisolated static func oldEnough(_ f: DiscoverFacts, now: Date) -> Bool {
+        guard let d = lastPlayed(f) else { return true }
+        return DiscoverDate.days(since: d, now: now) >= minDays
+    }
+
+    nonisolated static func isCandidate(_ f: DiscoverFacts, now: Date) -> Bool {
+        (f.`Type` == "Movie" || f.`Type` == "Series") && !f.started && finished(f) && liked(f) && oldEnough(f, now: now)
+    }
+
+    nonisolated static func score(_ f: DiscoverFacts, profile p: TasteProfile, now: Date) -> Double {
+        let years = lastPlayed(f).map { min(3, DiscoverDate.days(since: $0, now: now) / 365) } ?? 1
+        return (f.favourite ? 3 : 0) + (playedOften(f) ? 2 : 0) + 1.5 * DiscoverScorer.rating(f) + 0.5 * years
+            + DiscoverScorer.genreMatch(f, p)
+    }
+
+    /// Candidates, best first (ties: name, then id), each title once.
+    nonisolated static func rank(_ all: [DiscoverFacts], profile p: TasteProfile, excluded: Set<String>,
+                                 now: Date, activeSeries: Set<String> = []) -> [(DiscoverFacts, Double)] {
+        var seen = Set<String>()
+        var out: [(DiscoverFacts, Double)] = []
+        for f in all where seen.insert(f.Id).inserted {
+            guard !excluded.contains(f.Id), !activeSeries.contains(f.Id), isCandidate(f, now: now) else { continue }
+            out.append((f, score(f, profile: p, now: now)))
+        }
+        return out.sorted { a, b in
+            if a.1 != b.1 { return a.1 > b.1 }
+            if a.0.title != b.0.title { return a.0.title < b.0.title }
+            return a.0.Id < b.0.Id
+        }
+    }
+
+    /// "You loved it · last watched 2 years ago", "Watched 3 times", "Rated 8.4 · last watched 8 months ago".
+    nonisolated static func reason(_ f: DiscoverFacts, now: Date) -> String {
+        var parts: [String] = []
+        if f.favourite { parts.append("You loved it") }
+        else if let n = f.UserData?.PlayCount, n >= minPlays { parts.append("Watched \(n) times") }
+        else if let r = f.CommunityRating, r > 0 { parts.append("Rated " + String(format: "%.1f", r)) }
+        else { parts.append("You watched it") }
+        if let d = lastPlayed(f) { parts.append("last watched " + longAgo(d, now: now)) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "8 months ago", "1 year ago", "3 years ago".
+    nonisolated static func longAgo(_ d: Date, now: Date) -> String {
+        let days = Int(DiscoverDate.days(since: d, now: now))
+        if days < 365 { return DiscoverRows.ago(d, now: now) }
+        let y = days / 365
+        return y == 1 ? "1 year ago" : "\(y) years ago"
     }
 }
