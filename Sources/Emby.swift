@@ -268,7 +268,9 @@ enum ActivitySection {
 enum NavOrder {
     static let key = "navOrder"
     static let favorites = "__favorites", nowPlaying = "__nowplaying"
-    static let sections = [favorites, nowPlaying]
+    /// Discover (watch suggestions, Sources/Shared/Discover): a section like Favorites; never saved yet = right after Home.
+    static let discover = "__discover"
+    static let sections = [favorites, nowPlaying, discover]
 
     /// The full order for these libraries (in their own order): sections keep the slot they were saved in.
     static func rows(_ saved: String, libIds: [String]) -> [String] {
@@ -280,7 +282,9 @@ enum NavOrder {
             } else if libIds.contains(id) { lastLib = id }
         }
         // Sections never saved (first run) go to their usual place: Favorites first, Activity LAST (owner)
-        for s in sections where !list.contains(s) && s != nowPlaying { top.append(s) }
+        for s in sections where !list.contains(s) && s != nowPlaying && s != discover { top.append(s) }
+        // Discover never placed (first run, or an order saved before it existed): first, right after Home (owner)
+        if !list.contains(discover) { top.insert(discover, at: 0) }
         var r = top
         for l in libIds { r.append(l); r += after[l] ?? [] }
         if !list.contains(nowPlaying) { r.append(nowPlaying) }
@@ -628,6 +632,7 @@ final class Emby: ObservableObject {
         ImageCache.shared.clear()
         SubtitleCache.shared.removeServer(e.url)
         PlaybackReportingStore.shared.removeServer(e.url)
+        NotInterestedStore.shared.removeServer(e.url)   // Discover's ✕ list for this server
     }
 
     /// Ends the session on the server too, so the token stops working there (and leaves its Devices list).
@@ -782,6 +787,7 @@ final class Emby: ObservableObject {
         ImageCache.shared.clear()
         SubtitleCache.shared.removeServer(server)
         PlaybackReportingStore.shared.removeServer(server)
+        NotInterestedStore.shared.removeServer(server)   // Discover's ✕ list for this server
         if let i = servers.firstIndex(where: { $0.id == server.lowercased() }) {
             servers[i].token = nil; servers[i].userId = nil; saveServers()
         }

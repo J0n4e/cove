@@ -2,7 +2,7 @@ import XCTest
 @testable import Cove
 
 final class NavOrderPerServerTests: XCTestCase {
-    private let fav = NavOrder.favorites, act = NavOrder.nowPlaying
+    private let fav = NavOrder.favorites, act = NavOrder.nowPlaying, dis = NavOrder.discover
     private let emby = "https://Emby.example.com/", jelly = "https://jf.example.com"
 
     private func fresh() -> UserDefaults {
@@ -30,7 +30,7 @@ final class NavOrderPerServerTests: XCTestCase {
         NavOrder.save([act, "e2", "e1", fav].joined(separator: ","), server: emby, defaults: d)
         XCTAssertEqual(NavOrder.stored(server: jelly, libIds: ["j1", "j2"], defaults: d), [fav, "j1", act, "j2"].joined(separator: ","))
         XCTAssertEqual(NavOrder.rows(NavOrder.stored(server: jelly, libIds: ["j1", "j2"], defaults: d), libIds: ["j1", "j2"]),
-                       [fav, "j1", act, "j2"])
+                       [dis, fav, "j1", act, "j2"])
         XCTAssertNil(d.string(forKey: NavOrder.key), "legacy key is never written by a per-server save")
     }
 
@@ -41,11 +41,11 @@ final class NavOrderPerServerTests: XCTestCase {
         setServers(d, active: jelly)
         NavOrder.recordLegacyOnce(d)
         let j = NavOrder.stored(server: jelly, libIds: ["j1", "j2"], defaults: d)
-        XCTAssertEqual(NavOrder.rows(j, libIds: ["j1", "j2"]), [fav, "j1", act, "j2"], "active server keeps what it showed")
+        XCTAssertEqual(NavOrder.rows(j, libIds: ["j1", "j2"]), [dis, fav, "j1", act, "j2"], "active server keeps what it showed")
         XCTAssertFalse(j.contains("e1"))
         XCTAssertTrue(j.contains("view:v1"))
         let e = NavOrder.stored(server: emby, libIds: ["e1", "e2"], defaults: d)
-        XCTAssertEqual(NavOrder.rows(e, libIds: ["e1", "e2"]), [fav, "e1", "e2", act])
+        XCTAssertEqual(NavOrder.rows(e, libIds: ["e1", "e2"]), [dis, fav, "e1", "e2", act])
         XCTAssertNotNil(d.string(forKey: NavOrder.key), "legacy kept for rollback")
     }
 
@@ -53,10 +53,10 @@ final class NavOrderPerServerTests: XCTestCase {
         // Emby has no library before Activity/Favorites: anchors are Jellyfin's, so on Emby they go to their usual place.
         let legacy = ["j1", fav, "j2", act, "e1", "e2"].joined(separator: ",")
         let e = NavOrder.seed(legacy: legacy, libIds: ["e1", "e2"], visible: false)
-        XCTAssertEqual(NavOrder.rows(e, libIds: ["e1", "e2"]), [fav, "e1", "e2", act])
+        XCTAssertEqual(NavOrder.rows(e, libIds: ["e1", "e2"]), [dis, fav, "e1", "e2", act])
         // A section that was genuinely on top (no library before it at all) stays on top.
         let top = NavOrder.seed(legacy: [act, "j1", "e1"].joined(separator: ","), libIds: ["e1"], visible: false)
-        XCTAssertEqual(NavOrder.rows(top, libIds: ["e1"]), [act, fav, "e1"])
+        XCTAssertEqual(NavOrder.rows(top, libIds: ["e1"]), [dis, act, fav, "e1"])
     }
 
     func testNewServerSeededFromActiveSections() {
@@ -64,11 +64,11 @@ final class NavOrderPerServerTests: XCTestCase {
         NavOrder.recordLegacyOnce(d)   // nothing legacy
         NavOrder.save([act, "e1", fav].joined(separator: ","), server: emby, defaults: d)
         let j = NavOrder.stored(server: jelly, libIds: ["j1"], defaults: d)
-        XCTAssertEqual(NavOrder.rows(j, libIds: ["j1"]), [act, fav, "j1"])
+        XCTAssertEqual(NavOrder.rows(j, libIds: ["j1"]), [dis, act, fav, "j1"])
         XCTAssertNotNil(d.string(forKey: NavOrder.serverKey(jelly)))
         // An unseen server with no active order: Favorites first, Activity last.
         let d2 = fresh()
-        XCTAssertEqual(NavOrder.rows(NavOrder.stored(server: jelly, libIds: ["j1"], defaults: d2), libIds: ["j1"]), [fav, "j1", act])
+        XCTAssertEqual(NavOrder.rows(NavOrder.stored(server: jelly, libIds: ["j1"], defaults: d2), libIds: ["j1"]), [dis, fav, "j1", act])
     }
 
     func testNotPersistedBeforeLibrariesLoad() {

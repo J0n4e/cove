@@ -575,6 +575,8 @@ struct LibrariesSettings: View {
             }
         } else if let id = selectedLib.flatMap(SavedViewNav.viewId), let v = savedViews.view(id) {
             viewOptions(v)
+        } else if selectedLib == NavOrder.discover {
+            discoverOptions()
         } else if selectedLib == NavOrder.nowPlaying {
             PrefSection(title: ActivitySection.title) { PrefNote("Activity shows what is playing on your server right now, plus your stats and history. Move it with its ≡ handle.") }
         } else if let i = emby.libs.firstIndex(where: { $0.id == selectedLib }) ?? (emby.libs.isEmpty ? nil : 0) {
@@ -729,12 +731,14 @@ struct LibrariesSettings: View {
     /// Favorites or Now Playing: not server libraries, so the Sidebar box is the section's show switch
     /// and there is no Home row.
     func sectionLine(_ id: String, on: Bool) -> some View {
-        let fav = id == NavOrder.favorites
-        let shown = fav ? $showFavorites : $showNowPlaying
+        let fav = id == NavOrder.favorites, disc = id == NavOrder.discover
+        let shown = disc ? discoverShown : fav ? $showFavorites : $showNowPlaying
+        let icon = disc ? DiscoverSection.icon : fav ? "heart" : ActivitySection.icon
+        let title = disc ? discoverSection.title(server: emby.server) : fav ? "Favorites" : ActivitySection.title
         return HStack {
             dragHandle(id, on: on)
-            Image(systemName: fav ? "heart" : ActivitySection.icon).foregroundColor(on ? .white : blue).frame(width: 20)
-            Text(fav ? "Favorites" : ActivitySection.title).foregroundColor(shown.wrappedValue ? .primary : .secondary).lineLimit(1)
+            Image(systemName: icon).foregroundColor(on ? .white : blue).frame(width: 20)
+            Text(title).foregroundColor(shown.wrappedValue ? .primary : .secondary).lineLimit(1)
             Spacer()
             Toggle("", isOn: shown).labelsHidden().frame(width: 70)
             Color.clear.frame(width: 60, height: 1)
@@ -743,6 +747,24 @@ struct LibrariesSettings: View {
         .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.thumb).fill(on ? blue.opacity(0.85) : Color.clear))
         .contentShape(Rectangle())
         .onTapGesture { selectedLib = id }.handCursor()
+    }
+
+    @ObservedObject private var discoverSection = DiscoverSectionStore.shared   // Discover's name / shown, per server
+    /// Discover's Sidebar box: shows or hides the section on this server.
+    var discoverShown: Binding<Bool> {
+        Binding(get: { discoverSection.shown(server: emby.server) }, set: { discoverSection.setShown($0, server: emby.server) })
+    }
+
+    /// Options for Discover picked in the table: its name (blank = Discover).
+    func discoverOptions() -> some View {
+        PrefSection(title: discoverSection.title(server: emby.server)) {
+            PrefRow(label: "Name") {
+                TextField(DiscoverSection.defaultTitle, text: Binding(get: { discoverSection.rawTitle(server: emby.server) },
+                                                                      set: { discoverSection.setTitle($0, server: emby.server) }))
+                    .textFieldStyle(.roundedBorder).frame(width: 220)
+            }
+            PrefNote("Discover suggests titles from what you watch on this server. Untick Sidebar to hide it; drag its ≡ handle to move it. The name and the place are kept for each server.")
+        }
     }
 
     @State private var dragId: String?

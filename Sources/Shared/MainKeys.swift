@@ -82,7 +82,7 @@ final class NavState: ObservableObject {
     }
 
     /// Pages that exist on every server; any other selection is a library id.
-    static let fixedPages: Set<String> = ["home", "favorites", "nowplaying", "recent"]
+    static let fixedPages: Set<String> = ["home", "favorites", "nowplaying", "recent", "discover"]
 
     /// The selection to keep once the library list is known: a library that isn't in it goes back to Home.
     /// An empty list (still loading) keeps the selection.
