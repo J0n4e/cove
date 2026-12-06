@@ -111,6 +111,8 @@ enum HelpTopics {
                     ]),
                     HelpSection(heading: "Switch server or user", blocks: [
                         .text("The profile circle at the far right of the top bar shows your picture or initials. Click it to open your menu."),
+                        .text("A small badge on the circle's lower right shows the server you are on: purple for Jellyfin, green for Emby. When you have two servers of the same kind, it shows the first letter of the server's name. It turns grey when the server can't be reached. Point at the circle to see the server type, its name and your user name."),
+                        .text("After you switch to another server, a short message \u{201C}Now on\u{201D} with the server's name appears at the bottom of the window."),
                         .bullets(["Your servers are listed with a dot: green is online. A ✓ marks the one you use now. Click another one to switch.",
                                   "Switch user… signs in a different user on the same server. Cove keeps both sign-ins, so the next switch is one click.",
                                   "Change picture… sets your user picture on the server."]),
@@ -310,7 +312,7 @@ enum HelpTopics {
                         .bullets(["Play collection starts the first film and plays the others one after another.",
                                   "Resume goes on with the film you stopped in.",
                                   "A collection counts as watched when all its films are watched. ✓ on the collection marks all of them.",
-                                  "On Jellyfin, a collection poster shows a small silver disc with its number of films on it, in the bottom-left corner. On Emby the server's own poster artwork shows them instead.",
+                                  "On Jellyfin, a collection poster shows a small silver disc in the bottom-left corner with its number of films beside it (for example ×5). On Emby the server's own poster artwork shows them instead.",
                                   "⋯ → Rewatch “name”… marks all films unwatched and plays the collection from the first film. Mark all films unwatched / watched is in the same menu."]),
                         .place("Library → Collections"),
                     ]),
