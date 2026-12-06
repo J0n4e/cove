@@ -198,6 +198,24 @@ struct ToolbarSelectedCapsule: View {
     }
 }
 
+/// The selected capsule + hover fill behind a section. With a namespace the selected capsule is the bar's gliding
+/// background (matched, no fade); without one it is drawn in place as before.
+struct ToolbarCapsuleLayer: ViewModifier {
+    let on: Bool
+    let hover: Bool
+    let ns: Namespace.ID?
+    let pillOn: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if let ns {
+            content
+                .modifier(TabPillBackground(shown: pillOn, ns: ns) { ToolbarSelectedCapsule(on: true) })
+                .background { ToolbarSelectedCapsule(on: false, hover: hover && !on) }
+        } else {
+            content.background { ToolbarSelectedCapsule(on: on, hover: hover) }
+        }
+    }
+}
+
 /// One section's label: fixed-frame icon (accent when selected), crisp name, a very faint shadow token only.
 struct ToolbarItemLabel: View {
     let title: String
@@ -207,6 +225,9 @@ struct ToolbarItemLabel: View {
     let on: Bool
     var activity = false
     var streams = 0
+    /// Set: the selected capsule is drawn by the bar as a gliding background (TabPillGlide), shown while `pillOn`
+    var pillNS: Namespace.ID? = nil
+    var pillOn = false
     @AppStorage("accent") private var accentName = "red"
     @State private var hover = false
     var body: some View {
@@ -226,7 +247,7 @@ struct ToolbarItemLabel: View {
         .g3Shadow(t.labelShadow)
         .fixedSize()
         .padding(.horizontal, Glass3DTokens.Space.l).frame(height: t.itemHeight)
-        .background { ToolbarSelectedCapsule(on: on, hover: hover) }
+        .modifier(ToolbarCapsuleLayer(on: on, hover: hover, ns: pillNS, pillOn: pillOn))
         .pillHoverEffect(hover: hover, in: Capsule())   // on top of the hover fill (Settings → Appearance → Pill hover)
         .contentShape(Capsule())
         .onHover { h in withAnimation(Glass3DTokens.Motion.fast) { hover = h } }

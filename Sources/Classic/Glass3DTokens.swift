@@ -129,6 +129,10 @@ enum Glass3DTokens {
         static let springResponse: Double = 0.32
         static let springDamping: Double = 0.86
         static let spring = Animation.spring(response: springResponse, dampingFraction: springDamping)
+        /// The selected top-bar tab's capsule gliding to the newly picked tab (both toolbar styles; `TabPillGlide`).
+        static let tabPillResponse: Double = 0.32
+        static let tabPillDamping: Double = 0.78
+        static let tabPill = Animation.spring(response: tabPillResponse, dampingFraction: tabPillDamping)
         /// The ⋮ → ⋯ turn of every More button while its menu is open (`MoreGlyph`).
         static let turnResponse: Double = 0.25
         static let turn = Animation.spring(response: turnResponse, dampingFraction: springDamping)
