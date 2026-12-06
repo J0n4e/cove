@@ -15,6 +15,11 @@ enum AboutCard {
         CGFloat(cards) * castCardWidth + CGFloat(max(cards - 1, 0)) * spacing
     }
 
+    /// The grey label column's one fixed width (Video, Audio, Subtitles, File, Genres, Studios).
+    static let labelWidth: CGFloat = 72
+    /// The two-column labels, in order.
+    static let labels = ["Video", "Audio", "Subtitles", "File", "Genres", "Studios"]
+
     /// The file path stays hidden until "Show file path" is clicked.
     static let pathShownByDefault = false
 
@@ -281,11 +286,13 @@ struct AboutCardContent: View {
 struct AboutRowsList: View {
     let rows: [AboutCard.Row]
     var body: some View {
-        Grid(alignment: .topLeading, horizontalSpacing: Glass3DTokens.Space.l, verticalSpacing: Glass3DTokens.Space.s) {
+        // One fixed-width grey label column, white values, generous line spacing (owner)
+        Grid(alignment: .topLeading, horizontalSpacing: Glass3DTokens.Space.l, verticalSpacing: Glass3DTokens.Space.m) {
             ForEach(rows) { r in
                 GridRow {
                     Text(r.label).cvFont(Glass3DTokens.Text.meta, weight: .semibold)
                         .foregroundColor(Glass3DTokens.Grey.secondary)
+                        .frame(width: AboutCard.labelWidth, alignment: .leading)
                         .gridColumnAlignment(.leading)
                     AboutRowLines(lines: r.lines, collapsible: r.label == "Subtitles")
                 }
@@ -340,7 +347,7 @@ struct AboutLinkPill: View {
                 Text(AboutCard.linkLabel(name)).cvFont(Glass3DTokens.Text.meta, weight: .semibold)
             }
             .foregroundColor(Glass3DTokens.Grey.primary)
-            .padding(.horizontal, Glass3DTokens.Space.m).frame(height: 26)
+            .padding(.horizontal, Glass3DTokens.Space.m).frame(height: 24)   // compact glass badge
             .modifier(SectionHoverGlow(on: true))
             .clipShape(Capsule())
             .modifier(ClassicClearGlass(shape: Capsule()))
@@ -407,12 +414,15 @@ struct AboutPathLine: View {
 
 
 /// The About card as a frosted glass panel: the film's backdrop, heavily blurred, shows faintly through a dark tint
-/// (so text stays readable over bright films), with the level-2 edge, highlight and shadow around it (owner).
+/// (so text stays readable over bright films), a faint warm tint taken from the film's own artwork, a double
+/// specular rim (thin outer light edge + a fainter one 1 pt inside), and the level-2 shadow around it (owner).
 struct FrostedAboutCard: ViewModifier {
     let backdropId: String
     static let blur: CGFloat = 27   // owner (#329): ~10 % less blurry
     static let imageOpacity = 0.55
     static let tint = 0.5
+    @EnvironmentObject private var emby: Emby
+    @State private var warm: AboutTint.RGB = AboutTint.cached(AboutTint.fallbackKey) ?? AboutTint.neutralWarm
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Glass3DTokens.Radius.window, style: .continuous)
         content
@@ -427,11 +437,81 @@ struct FrostedAboutCard: ViewModifier {
                             .opacity(Self.imageOpacity)
                     }
                     .overlay { Color.black.opacity(Self.tint) }
+                    .overlay { Color(red: warm.r, green: warm.g, blue: warm.b).opacity(AboutTint.opacity) }
                     .clipShape(shape)
                     .allowsHitTesting(false)
             }
+            .overlay { AboutSpecularRim(radius: Glass3DTokens.Radius.window) }
             .elevation(2, radius: Glass3DTokens.Radius.window)
+            .task(id: backdropId) {
+                if let c = AboutTint.cached(backdropId) { warm = c; return }
+                guard let url = emby.image(backdropId, "Backdrop", width: 800),
+                      let img = await ImageCache.shared.image(url),
+                      let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+                // Averaged off the main thread, then kept per item
+                let rgb = await Task.detached(priority: .utility) { AboutTint.average(cg) }.value
+                let w = AboutTint.warmed(rgb ?? AboutTint.neutralWarm)
+                AboutTint.store(backdropId, w)
+                if !Task.isCancelled { withAnimation(Glass3DTokens.Motion.standard) { warm = w } }
+            }
     }
+}
+
+/// The About card's double specular rim: an outer thin light edge (brighter top-left) and a fainter inner one 1 pt in.
+struct AboutSpecularRim: View {
+    let radius: CGFloat
+    var body: some View {
+        let S = Glass3DTokens.DetailRim.self
+        ZStack {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [.white.opacity(S.outerTop), .white.opacity(S.outerBottom)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: S.width)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)   // inset(by:) shrinks the corners too
+                .inset(by: S.innerInset)
+                .strokeBorder(LinearGradient(colors: [.white.opacity(S.innerTop), .white.opacity(S.innerBottom)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: S.width)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The About card's warm ambient tint: the artwork's average colour, warmed, laid at low opacity over the frosted
+/// backdrop. Pure helpers (tested in DetailBelowFoldTests); the per-item cache is shared and thread-safe.
+enum AboutTint {
+    struct RGB: Equatable, Sendable { var r: Double; var g: Double; var b: Double }
+    /// Used when the artwork can't be read: a soft amber.
+    static let neutralWarm = RGB(r: 0.62, g: 0.46, b: 0.32)
+    static let fallbackKey = ""
+    /// How strongly the tint shows (kept low, clamped to this range)
+    static let opacity = clampOpacity(0.14)
+    static let minOpacity = 0.0
+    static let maxOpacity = 0.2
+    static func clampOpacity(_ o: Double) -> Double { min(max(o, minOpacity), maxOpacity) }
+
+    /// Moves a colour towards warm: red up, blue down, a touch towards amber; channels stay in 0…1.
+    static func warmed(_ c: RGB, amount: Double = 0.35) -> RGB {
+        let a = min(max(amount, 0), 1)
+        func clamp(_ v: Double) -> Double { min(max(v, 0), 1) }
+        return RGB(r: clamp(c.r + (1 - c.r) * a * 0.5 + (neutralWarm.r - c.r) * a * 0.3),
+                   g: clamp(c.g + (neutralWarm.g - c.g) * a * 0.5),
+                   b: clamp(c.b * (1 - a * 0.6)))
+    }
+
+    /// The image's average colour (drawn into one pixel); nil when it can't be read.
+    static func average(_ image: CGImage) -> RGB? {
+        var px = [UInt8](repeating: 0, count: 4)
+        guard let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return RGB(r: Double(px[0]) / 255, g: Double(px[1]) / 255, b: Double(px[2]) / 255)
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: RGB] = [:]
+    static func cached(_ id: String) -> RGB? { lock.withLock { cache[id] } }
+    static func store(_ id: String, _ c: RGB) { lock.withLock { if cache.count > 200 { cache.removeAll() }; cache[id] = c } }
 }
 
 extension View {
@@ -446,7 +526,7 @@ struct AboutRowLines: View {
 
     var body: some View {
         let shown = AboutCard.visibleLines(lines, collapsible: collapsible, expanded: expanded)
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
             ForEach(Array(shown.enumerated()), id: \.offset) { l in
                 Text(l.element).cvFont(13)
                     .foregroundColor(.white)
