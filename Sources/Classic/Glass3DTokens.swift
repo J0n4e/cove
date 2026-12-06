@@ -8,6 +8,8 @@ enum Glass3DTokens {
     // MARK: Corner radius
     enum Radius {
         static let card: CGFloat = 12
+        /// Cast & Crew portrait cards on detail pages (owner)
+        static let castCard: CGFloat = 10
         static let panel: CGFloat = 14
         static let row: CGFloat = 10
         static let field: CGFloat = 8
@@ -98,6 +100,8 @@ enum Glass3DTokens {
     // MARK: Spacing (padding / stack spacing scale)
     enum Space {
         static let xs: CGFloat = 4
+        /// Gap between the More Like This poster cards on detail pages (owner)
+        static let moreLikeThis: CGFloat = 12
         /// Room around a card so its lit edge is never clipped
         static let edgeRoom: CGFloat = 2
         static let s: CGFloat = 6
@@ -141,6 +145,9 @@ enum Glass3DTokens {
         static let deck = Animation.easeInOut(duration: deckSeconds)
         /// Shimmer sweep of skeleton placeholders (one pass).
         static let shimmerPeriod: Double = 1.4
+        /// Cast & Crew cards' hover scale: the posters' zoom motion, a gentler 1.03× size (owner)
+        static let castHover = fast
+        static let castHoverScale: CGFloat = 1.03
 
         static func animation(_ s: Speed) -> Animation {
             switch s { case .fast: return fast; case .standard: return standard; case .slow: return slow }
@@ -149,6 +156,21 @@ enum Glass3DTokens {
         static func resolved(_ a: Animation, reduceMotion: Bool) -> Animation? { reduceMotion ? nil : a }
         /// Whether a looping effect (shimmer, Ken Burns) may run.
         static func allowsLoop(reduceMotion: Bool) -> Bool { !reduceMotion }
+    }
+
+    // MARK: Detail page, below the fold (Cast & Crew, About)
+    /// The light specular edges of the cast cards and the About card (brighter top-left, low opacity).
+    enum Specular {
+        /// Cast cards: one 1 pt gradient stroke
+        static let castTop = 0.32
+        static let castBottom = 0.06
+        static let width: CGFloat = 1
+        /// About card: an outer thin rim plus a fainter inner rim inset by 1 pt
+        static let outerTop = 0.30
+        static let outerBottom = 0.06
+        static let innerTop = 0.12
+        static let innerBottom = 0.02
+        static let innerInset: CGFloat = 1
     }
 
     // MARK: Pill hover (Settings → Appearance → Pill hover)
