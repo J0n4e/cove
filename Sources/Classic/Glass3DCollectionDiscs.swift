@@ -1,7 +1,8 @@
 import SwiftUI
 
 // Collection count badge (Jellyfin only): one whole silver disc (hub ring + centre hole, nothing on it) in the
-// poster's bottom-left corner, inset like the top badges, with a small white "×N" beside it. No capsule. On Emby the CoverArt plugin already bakes discs into
+// poster's bottom-left corner, inset like the top badges, with a small white "×N" beside it, both on ONE dark glass
+// pill (the same PosterBadgeGlass as the ♡/✓ badges, same height) so the count reads on white posters too. On Emby the CoverArt plugin already bakes discs into
 // the image, so Cove draws nothing there. Sized from the poster width so it scales in every layout.
 
 enum CollectionDiscs {
@@ -34,9 +35,16 @@ enum CollectionDiscs {
               isJellyfin: emby.isJellyfin)
     }
 
-    /// Disc diameter for a poster of width `w`.
+    /// Pill height: the top badges' circle diameter, so it reads as the same family.
+    nonisolated static var pillHeight: CGFloat { PosterBadges.size }
+    /// Gap between the disc and the pill edge (top, bottom).
+    nonisolated static let discInset: CGFloat = Glass3DTokens.Space.edgeRoom
+    /// Pill's horizontal padding (both sides).
+    nonisolated static let pillPadding: CGFloat = Glass3DTokens.Space.xs
+
+    /// Disc diameter for a poster of width `w`: scales with the poster but always fits inside the pill.
     nonisolated static func diameter(posterWidth w: CGFloat) -> CGFloat {
-        min(maxDiameter, max(minDiameter, w * diameterShare))
+        min(pillHeight - 2 * discInset, min(maxDiameter, max(minDiameter, w * diameterShare)))
     }
 
     /// The text beside the disc, e.g. "×5".
@@ -69,7 +77,8 @@ struct CollectionDisc: View {
     }
 }
 
-/// The count badge: the whole disc (with its hole), then "×N" beside it, white semibold, vertically centred.
+/// The count badge: the whole disc (with its hole), then "×N" beside it, white semibold, vertically centred, on one
+/// dark glass capsule shared with the ♡/✓ badges (PosterBadgeGlass), as tall as those badges.
 struct CollectionCountBadge: View {
     let count: Int
     let diameter: CGFloat
@@ -80,6 +89,9 @@ struct CollectionCountBadge: View {
                 .foregroundColor(.white).lineLimit(1).fixedSize()
                 .g3Shadow(Glass3DTokens.shadowSmall)
         }
+        .padding(.horizontal, CollectionDiscs.pillPadding)
+        .frame(height: CollectionDiscs.pillHeight)
+        .background(PosterBadgeGlass(shape: Capsule()))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(count) film\(count == 1 ? "" : "s")")
     }
