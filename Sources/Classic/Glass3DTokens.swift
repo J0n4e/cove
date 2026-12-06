@@ -213,6 +213,17 @@ enum Glass3DTokens {
         static let info = Color(red: 0.35, green: 0.65, blue: 1)
     }
 
+    // MARK: Brand colours (server badge logos on the profile circle, Glass3DServerBadge.swift)
+    enum Brand {
+        /// Jellyfin logo gradient #AA5CC3 → #00A4DC
+        static let jellyfinStart = Color(red: 0xAA / 255.0, green: 0x5C / 255.0, blue: 0xC3 / 255.0)
+        static let jellyfinEnd = Color(red: 0x00 / 255.0, green: 0xA4 / 255.0, blue: 0xDC / 255.0)
+        /// Dark disc behind the Jellyfin logo
+        static let jellyfinBackdrop = Color(red: 0.07, green: 0.07, blue: 0.11)
+        /// Emby green #52B54B
+        static let emby = Color(red: 0x52 / 255.0, green: 0xB5 / 255.0, blue: 0x4B / 255.0)
+    }
+
     // MARK: Icons
     enum Icon {
         /// Default SF Symbol weight next to text.

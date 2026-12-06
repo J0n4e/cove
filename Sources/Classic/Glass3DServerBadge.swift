@@ -4,29 +4,18 @@ import SwiftUI
 // switch. Pure logic first (ServerBadge), then the view. The circle is shared by both toolbar styles (Classic and
 // Clean), so the badge looks the same in both.
 
-/// What the badge shows inside.
+/// What the badge shows inside: always the server type's logo (drawn as vector paths, no bitmaps).
 enum ServerKindBadgeMark: Equatable {
-    /// The server type's own mark: a small triangle (Jellyfin) or a play mark (Emby).
-    case typeMark(jellyfin: Bool)
-    /// The server name's first letter, used when another saved server is of the same type.
-    case letter(String)
+    case jellyfin
+    case emby
 }
 
 enum ServerKindBadge {
-    /// Jellyfin purple and Emby green: the same tints as the server badge on Activity → Users (StatsUsers).
-    static let jellyfinTint = Color(red: 0.68, green: 0.50, blue: 0.92)
-    static var embyTint: Color { StatsUsersStyle.directPlay }
-    /// About a third of the 44-pt circle.
-    static let size: CGFloat = 15
+    /// About a third of the 44-pt circle; 16 pt so the logos stay legible.
+    static let size: CGFloat = 16
 
-    /// The type mark, unless another saved server has the same type: then the server name's first letter
-    /// (so two Jellyfin servers can be told apart). `otherKinds`: isJellyfin of the other saved servers whose
-    /// type is known on this Mac.
-    nonisolated static func mark(name: String, jellyfin: Bool, otherKinds: [Bool]) -> ServerKindBadgeMark {
-        guard otherKinds.contains(jellyfin),
-              let c = name.first(where: { $0.isLetter || $0.isNumber }) else { return .typeMark(jellyfin: jellyfin) }
-        return .letter(String(c).uppercased())
-    }
+    /// The type's logo, always (two servers of the same type are told apart by the tooltip).
+    nonisolated static func mark(jellyfin: Bool) -> ServerKindBadgeMark { jellyfin ? .jellyfin : .emby }
 
     /// Greyed only when the server is known to be unreachable (nil = not checked yet: keep the colour).
     nonisolated static func greyed(online: Bool?) -> Bool { online == false }
@@ -63,50 +52,87 @@ enum ServerSwitchWatch {
     }
 }
 
-/// The badge: a small round tinted disc with the server mark in white, separated from the avatar by a thin
-/// dark ring. Grey when the server can't be reached.
+/// The badge: the server type's logo in a small disc, separated from the avatar by a thin dark ring.
+/// Desaturated (grey) when the server can't be reached.
 struct ServerKindBadgeView: View {
     let mark: ServerKindBadgeMark
-    let jellyfin: Bool
     let greyed: Bool
     var size: CGFloat = ServerKindBadge.size
 
     var body: some View {
         ZStack {
-            Circle().fill(greyed ? Color.gray : (jellyfin ? ServerKindBadge.jellyfinTint : ServerKindBadge.embyTint))
             switch mark {
-            case .typeMark(let j):
-                ServerKindBadgeTriangle(pointsRight: !j)
-                    .fill(Color.white)
-                    .overlay(ServerKindBadgeTriangle(pointsRight: !j)
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: 1, lineJoin: .round)))
-                    .frame(width: size * 0.42, height: size * 0.42)
-                    .offset(x: j ? 0 : size * 0.04)   // a play mark looks centred a little right of the middle
-            case .letter(let l):
-                Text(l).cvFont(size * 0.62, weight: .bold).foregroundColor(.white).lineLimit(1)
+            case .jellyfin:
+                Circle().fill(Glass3DTokens.Brand.jellyfinBackdrop)
+                JellyfinLogoShape()
+                    .fill(LinearGradient(colors: [Glass3DTokens.Brand.jellyfinStart, Glass3DTokens.Brand.jellyfinEnd],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing),
+                          style: FillStyle(eoFill: true))
+                    .frame(width: size * 0.72, height: size * 0.72)
+                    .offset(y: size * 0.02)
+            case .emby:
+                EmbyLogoShape().fill(Glass3DTokens.Brand.emby)
+                EmbyPlayShape().fill(Color.white)
+                    .frame(width: size * 0.36, height: size * 0.40)
+                    .offset(x: size * 0.04)   // a play mark looks centred a little right of the middle
             }
         }
         .frame(width: size, height: size)
+        .saturation(greyed ? 0 : 1)
+        .opacity(greyed ? 0.75 : 1)
         .background(Circle().fill(Color.black.opacity(0.85)).padding(-1.5))   // thin dark ring against the avatar
         .accessibilityHidden(true)
     }
 }
 
-/// Jellyfin: a triangle pointing up. Emby: a play triangle pointing right.
-struct ServerKindBadgeTriangle: Shape {
-    var pointsRight: Bool
+/// A polygon with rounded corners (radius r, as a fraction-free point value), for the logo shapes.
+private func roundedPolygon(_ pts: [CGPoint], radius r: CGFloat, into p: inout Path) {
+    guard pts.count > 2 else { return }
+    let n = pts.count
+    let start = CGPoint(x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2)
+    p.move(to: start)
+    for i in 1...n {
+        p.addArc(tangent1End: pts[i % n], tangent2End: pts[(i + 1) % n], radius: r)
+    }
+    p.closeSubpath()
+}
+
+/// Jellyfin: a rounded triangle outline with a smaller solid rounded triangle inside (fill with eoFill).
+struct JellyfinLogoShape: Shape {
+    func path(in r: CGRect) -> Path {
+        func tri(_ inset: CGFloat) -> [CGPoint] {
+            let w = r.width, h = r.height
+            return [CGPoint(x: r.midX, y: r.minY + h * inset * 1.15),
+                    CGPoint(x: r.maxX - w * inset, y: r.maxY - h * inset * 0.6),
+                    CGPoint(x: r.minX + w * inset, y: r.maxY - h * inset * 0.6)]
+        }
+        var p = Path()
+        roundedPolygon(tri(0), radius: r.width * 0.14, into: &p)      // outer edge
+        roundedPolygon(tri(0.17), radius: r.width * 0.08, into: &p)   // hole
+        roundedPolygon(tri(0.33), radius: r.width * 0.05, into: &p)   // inner solid triangle
+        return p
+    }
+}
+
+/// Emby: a rounded hexagon-like shape (flat sides left and right), filling the badge.
+struct EmbyLogoShape: Shape {
+    func path(in r: CGRect) -> Path {
+        let w = r.width, h = r.height
+        let pts = [CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.maxX - w * 0.04, y: r.minY + h * 0.25),
+                   CGPoint(x: r.maxX - w * 0.04, y: r.maxY - h * 0.25), CGPoint(x: r.midX, y: r.maxY),
+                   CGPoint(x: r.minX + w * 0.04, y: r.maxY - h * 0.25), CGPoint(x: r.minX + w * 0.04, y: r.minY + h * 0.25)]
+        var p = Path()
+        roundedPolygon(pts, radius: w * 0.16, into: &p)
+        return p
+    }
+}
+
+/// The white play triangle on the Emby logo.
+struct EmbyPlayShape: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
-        if pointsRight {
-            p.move(to: CGPoint(x: r.minX, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
-            p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
-        } else {
-            p.move(to: CGPoint(x: r.midX, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-            p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
-        }
-        p.closeSubpath()
+        roundedPolygon([CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.midY), CGPoint(x: r.minX, y: r.maxY)],
+                       radius: r.width * 0.15, into: &p)
         return p
     }
 }
