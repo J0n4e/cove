@@ -26,6 +26,16 @@ enum TraktLink {
         var seriesId: String?            // episode: the show's server id, to look up the show's ids
     }
 
+    /// The About card's links plus a Trakt pill when the server sent none (Jellyfin has no Trakt link; Emby's
+    /// comes from its Trakt plugin). Built from the item's own ids; a click resolves the real page (`resolve`).
+    static func withTrakt(_ links: [(String, URL)], ids: [String: String], kind: String) -> [(String, URL)] {
+        if links.contains(where: { isTrakt(name: $0.0, url: $0.1) }) { return links }
+        guard let best = preferredId(ids) else { return links }
+        let type = kind == "movie" ? "movie" : kind == "episode" ? "episode" : "show"
+        guard let u = URL(string: "https://trakt.tv/search/\(best.provider)/\(best.id)?id_type=\(type)") else { return links }
+        return links + [("Trakt", u)]
+    }
+
     /// True for a link to Trakt (by name or host).
     static func isTrakt(name: String, url: URL) -> Bool {
         if name.lowercased() == "trakt" { return true }
