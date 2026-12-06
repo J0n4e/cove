@@ -217,7 +217,7 @@ struct DiscoverRowView: View {
                     if let it = items[id], let c = byId[id] {
                         DiscoverPosterCard(item: it, reason: c.reason, hide: { hide(c, it) })
                     }
-                }
+                }.livingCardGroup()
             }
         }
     }

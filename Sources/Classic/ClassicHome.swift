@@ -40,7 +40,7 @@ struct ClassicHomeContent: View {
                                 ForEach(row.items) { it in
                                     if wide { ClassicResumeCard(item: it) } else { ClassicPosterCard(item: it) }
                                 }
-                            }.padding(.horizontal, Glass3DTokens.Space.page)
+                            }.padding(.horizontal, Glass3DTokens.Space.page).livingCardGroup()
                         } else if wide {
                             ArrowScrollRow(ids: Array(row.items.indices), itemWidth: 260, spacing: Glass3DTokens.Space.l, inset: 32) {
                                 ClassicResumeCard(item: row.items[$0])
@@ -48,7 +48,7 @@ struct ClassicHomeContent: View {
                         } else {
                             ArrowScrollRow(ids: Array(row.items.indices), itemWidth: 150, spacing: Glass3DTokens.Space.l, inset: 32) {
                                 ClassicPosterCard(item: row.items[$0])
-                            }
+                            }.livingCardGroup()
                         }
                     }
                 }

@@ -411,6 +411,10 @@ enum HelpTopics {
                         .text("Settings → Appearance → Pill hover picks how every pill and button reacts under the mouse: Accent edge (the default, the border lights in your accent color), Light sweep (a soft shine slides across once), Glow (a soft accent glow), Lift (the pill rises a little) or None. Soft press (on by default) makes a pill dip when you click it. With Reduce Motion on, the sweep, the lift and the press stay still."),
                         .place("Settings → Appearance → Pill hover"),
                     ]),
+                    HelpSection(heading: "Poster hover", blocks: [
+                        .text("Settings → Appearance → Poster hover picks how a poster reacts under the mouse, in library grids and in every poster row (Home, More Like This, Discover, Favorites). Standard (the default) is the usual look: the poster zooms a little, its glass edge lights up and a soft accent glow appears. Living card shows a clean poster with a thin light rim; under the mouse it lifts higher on a soft spring above its neighbours, the rim brightens, a soft glow in the poster's own main colour spreads around it, and the other posters of the same row or grid dim a little until the mouse leaves. The ♡, ✓ and ★ badges stay where they are in both. With Reduce Motion on, Living card doesn't lift; the rim and glow still fade in."),
+                        .place("Settings → Appearance → Poster hover"),
+                    ]),
                   ]),
         HelpTopic(id: "shortcuts", group: .watching, title: "Keyboard shortcuts", symbol: "keyboard",
                   intro: "Letter shortcuts work when you are not typing in a field.",

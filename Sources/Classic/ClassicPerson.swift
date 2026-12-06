@@ -52,7 +52,7 @@ struct ClassicPersonView: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Glass3DTokens.Space.l)], alignment: .leading, spacing: Glass3DTokens.Space.xl) {
                 ForEach(list) { ClassicPosterCard(item: $0) }
-            }
+            }.livingCardGroup()
         }
     }
 }

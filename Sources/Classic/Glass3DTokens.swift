@@ -148,6 +148,10 @@ enum Glass3DTokens {
         /// Cast & Crew cards' hover scale: the posters' zoom motion, a gentler 1.03× size (owner)
         static let castHover = fast
         static let castHoverScale: CGFloat = 1.03
+        /// Living card poster hover (Settings → Appearance → Poster hover): the lift to 1.08×, a soft spring.
+        static let livingCardResponse: Double = 0.36
+        static let livingCardDamping: Double = 0.78
+        static let livingCard = Animation.spring(response: livingCardResponse, dampingFraction: livingCardDamping)
 
         static func animation(_ s: Speed) -> Animation {
             switch s { case .fast: return fast; case .standard: return standard; case .slow: return slow }
@@ -171,6 +175,35 @@ enum Glass3DTokens {
         static let innerTop = 0.12
         static let innerBottom = 0.02
         static let innerInset: CGFloat = 1
+    }
+
+    // MARK: Living card (Settings → Appearance → Poster hover → Living card)
+    /// The optional poster hover: elevation, a 1 pt specular rim, an ambient glow in the poster's own colour and
+    /// the neighbours stepping back. Standard (the default) uses none of these.
+    enum LivingCard {
+        /// Hovered poster scale (Standard: 1.06)
+        static let scale: CGFloat = 1.08
+        /// Neighbours while another card of the same row / grid is hovered: opacity and saturation
+        static let dim = 0.85
+        static let dimSaturation = 0.9
+        /// The 1 pt specular rim: top-left / bottom-right opacity at rest and lit
+        static let rimWidth: CGFloat = 1
+        static let rimRestTop = 0.30
+        static let rimRestBottom = 0.05
+        static let rimLitTop = 0.70
+        static let rimLitBottom = 0.16
+        /// Ambient glow behind the hovered poster, in its dominant colour
+        static let glowRadius: CGFloat = 26
+        static let glowOpacity = 0.42
+        /// Sampled colour: saturation boost, clamp, and the darkest brightness used (so a dark poster still glows)
+        static let saturationBoost = 1.25
+        static let maxSaturation = 0.85
+        static let minBrightness = 0.55
+        /// Pixels ignored when sampling: too grey or too dark to give a colour
+        static let sampleMinSaturation = 0.18
+        static let sampleMinBrightness = 0.15
+        /// Size of the thumbnail the colour is sampled from
+        static let sampleSize = 16
     }
 
     // MARK: Pill hover (Settings → Appearance → Pill hover)
