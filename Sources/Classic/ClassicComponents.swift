@@ -132,18 +132,38 @@ struct ClassicPosterCard: View {
     @EnvironmentObject var emby: Emby
     @AppStorage("accent") private var accentName = "red"
     let item: Item
-    @State private var hover = false
     // Settings → Libraries → Poster labels
     @AppStorage("posterShowTitle") private var showTitle = true
     @AppStorage("posterShowYear") private var showYear = true
     @AppStorage("posterLabelAlign") private var labelAlign = "center"
-    var centered: Bool { labelAlign == "center" }
     var body: some View {
-        let played = emby.isPlayed(item)
         NavigationLink(value: item) {
+            // Hover lives in the child: hovering redraws only it, not this view's server lookups
+            ClassicPosterCardFace(item: item, played: emby.isPlayed(item),
+                                  imageURL: emby.image(item.posterId, width: 360),
+                                  resume: emby.showsResume(item) ? emby.progressFraction(item) : nil,
+                                  accent: Theme.accent(accentName), showTitle: showTitle, showYear: showYear,
+                                  centered: labelAlign == "center")
+        }.buttonStyle(.plainHand)
+    }
+}
+
+/// What ClassicPosterCard draws, given its values; owns the hover state (see ClassicPosterCard).
+struct ClassicPosterCardFace: View {
+    let item: Item
+    let played: Bool
+    let imageURL: URL?
+    /// The Resume ring's fraction, nil = no ring
+    let resume: Double?
+    let accent: Color
+    let showTitle: Bool
+    let showYear: Bool
+    let centered: Bool
+    @State private var hover = false
+    var body: some View {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                 ZStack(alignment: .topTrailing) {
-                    CachedImage(url: emby.image(item.posterId, width: 360)) { p in
+                    CachedImage(url: imageURL) { p in
                         p.resizable().aspectRatio(contentMode: .fill)
                     } placeholder: {
                         ZStack { Color(white: 0.15); Text(item.Name).cvFont(10, weight: .regular).padding(Glass3DTokens.Space.s) }
@@ -153,10 +173,10 @@ struct ClassicPosterCard: View {
                 }
                 .overlay {
                     // the Resume ring (owner: no bottom progress lines)
-                    if emby.showsResume(item) { ResumeRingMark(fraction: emby.progressFraction(item)) }
+                    if let resume { ResumeRingMark(fraction: resume) }
                 }
                 .cornerRadius(Glass3DTokens.Radius.field)
-                .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.field, hover: hover, accent: Theme.accent(accentName), size: CGSize(width: 150, height: 225)))
+                .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.field, hover: hover, accent: accent, size: CGSize(width: 150, height: 225)))
                 // Soft light following the pointer on the hovered poster, under the badges (owner: no tilt)
                 .posterShine(hover: hover, radius: Glass3DTokens.Radius.field)
                 // ♡ ★ ✓ as on the library grid: after the clip and the glass edge, so their soft shadow isn't cut off
@@ -176,7 +196,6 @@ struct ClassicPosterCard: View {
             .contentShape(Rectangle())
             .scrollHover($hover)   // not while scrolling past
             .zIndex(hover ? 1 : 0)
-        }.buttonStyle(.plainHand)
     }
 }
 

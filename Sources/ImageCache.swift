@@ -236,7 +236,11 @@ struct CachedImage<Content: View>: View {
                 // Shown from memory on the first frame: setting it again would redraw every poster scrolling in
                 if shownURL == url { return }
                 if let img = ImageCache.shared.cached(url) { phase = .success(Image(nsImage: img)); shownURL = url; return }
-                if let blur = BlurHash.preview(for: url) { phase = .success(Image(nsImage: blur)) }
+                // A preview not decoded yet is decoded off the main thread (it's cached for the next time)
+                let blur = BlurHash.cachedPreview(for: url) ?? (BlurHash.key(for: url) == nil ? nil
+                    : await Task.detached(priority: .userInitiated) { BlurHash.preview(for: url) }.value)
+                if Task.isCancelled { return }
+                if let blur { phase = .success(Image(nsImage: blur)) }
                 else if case .success = phase {} else { phase = .empty }
                 if let img = await ImageCache.shared.image(url) {
                     withAnimation(Glass3DTokens.Motion.standard) { phase = .success(Image(nsImage: img)) }
@@ -297,16 +301,27 @@ enum BlurHash {
 
     /// The blurred preview for an image link (…/Items/{id}/Images/{Kind}?…), if the server sent a hash.
     static func preview(for url: URL) -> NSImage? {
-        let parts = url.pathComponents
-        guard let i = parts.firstIndex(of: "Items"), parts.count > i + 3, parts[i + 2] == "Images" else { return nil }
-        // Logos are transparent title art: a blurred square would look wrong, so they just fade in
-        guard parts[i + 3] != "Logo" else { return nil }
-        let key = parts[i + 1] + "|" + parts[i + 3]
+        guard let key = key(for: url) else { return nil }
         guard let hash = lock.withLock({ hashes[key] }) else { return nil }
         if let c = cache.object(forKey: hash as NSString) { return c }
         guard let img = decode(hash, width: 32, height: 32) else { return nil }
         cache.setObject(img, forKey: hash as NSString)
         return img
+    }
+
+    /// "itemId|Kind" for an image link (…/Items/{id}/Images/{Kind}?…); nil for other links and for logos
+    /// (transparent title art: a blurred square would look wrong, so they just fade in).
+    static func key(for url: URL) -> String? {
+        let parts = url.pathComponents
+        guard let i = parts.firstIndex(of: "Items"), parts.count > i + 3, parts[i + 2] == "Images" else { return nil }
+        guard parts[i + 3] != "Logo" else { return nil }
+        return parts[i + 1] + "|" + parts[i + 3]
+    }
+
+    /// The preview only if it was already decoded (never decodes, so it's cheap on the main thread).
+    static func cachedPreview(for url: URL) -> NSImage? {
+        guard let key = key(for: url), let hash = lock.withLock({ hashes[key] }) else { return nil }
+        return cache.object(forKey: hash as NSString)
     }
 
     private static let chars = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~")

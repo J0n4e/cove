@@ -318,11 +318,7 @@ struct ClassicHomeView: View {
             let s = NavState.selection(nav.sel, libIds: ids)
             if s != nav.sel { nav.sel = s }
         }
-        .onChange(of: emby.openRequest) { _, item in
-            guard let item else { return }
-            path.append(item)
-            emby.openRequest = nil
-        }
+        .modifier(OpenRequestRoute(requests: emby.nav, path: $path))
         // Settings always use the Glass window, whichever theme is chosen
         // Settings open in their own window (traffic lights, no Done); closing it reloads the pages
         .onChange(of: nav.showSettings) { _, on in
@@ -537,3 +533,17 @@ struct ClassicTopBackButton: View {
 }
 
 
+
+/// Opens the page asked for through Emby.openRequest. Observes only NavRequests, so such a request doesn't
+/// redraw the views that observe Emby.
+struct OpenRequestRoute: ViewModifier {
+    @ObservedObject var requests: NavRequests
+    @Binding var path: NavigationPath
+    func body(content: Content) -> some View {
+        content.onChange(of: requests.openRequest) { _, item in
+            guard let item else { return }
+            path.append(item)
+            requests.openRequest = nil
+        }
+    }
+}

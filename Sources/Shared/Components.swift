@@ -620,6 +620,8 @@ struct ScrollFinderView: NSViewRepresentable {
 struct Spinner: View {
     var inPlayer = false
     @ObservedObject private var playback = PlaybackFlag.shared
+    /// The clock stops while no window can be seen (like Ken Burns); it shows the same frame when visible
+    @ObservedObject private var visibility = WindowOcclusion.shared
     @Environment(\.controlSize) private var size
     var d: CGFloat { size == .small || size == .mini ? 16 : size == .large ? 40 : 26 }
     var body: some View {
@@ -633,7 +635,7 @@ struct Spinner: View {
     /// Rotation comes from the clock, not a repeatForever animation: such an animation also drives the
     /// view's removal, so the spinner never finished disappearing and stayed over the playing video.
     var wheel: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(minimumInterval: nil, paused: !visibility.visible)) { ctx in
             let angle = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9 * 360
             Circle()
                 .trim(from: 0.08, to: 0.8)
