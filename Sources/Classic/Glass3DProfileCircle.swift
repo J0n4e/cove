@@ -29,26 +29,45 @@ struct ProfileAvatar: View {
     }
 }
 
-/// Far right of the Glass3D top bar: the profile circle. Click opens the profile menu.
+/// Far right of the Glass3D top bar (both toolbar styles): the profile circle with the server badge. Click opens
+/// the profile menu.
 struct Glass3DProfileCircle: View {
     @EnvironmentObject var emby: Emby
     @ObservedObject private var profile = ProfileModel.shared
+    /// Type mark, or the name's first letter when another saved server has the same type.
+    private var badgeMark: ServerBadgeMark {
+        let others = emby.servers.filter { $0.id != emby.server.lowercased() }
+            .compactMap { UserDefaults.standard.object(forKey: "jellyfin-" + $0.id) as? Bool }
+        return ServerBadge.mark(name: emby.currentServerName, jellyfin: emby.isJellyfin, otherKinds: others)
+    }
+
     var body: some View {
         if emby.loggedIn {
             Button { profile.menuOpen.toggle() } label: {
                 ProfileAvatar(size: 44)   // as big as the 44-pt glass pills of the top bar (owner)
+                    .overlay(alignment: .bottomTrailing) {
+                        // Which server this is (Glass3DServerBadge.swift), slightly over the circle's edge
+                        ServerBadgeView(mark: badgeMark, jellyfin: emby.isJellyfin,
+                                        greyed: ServerBadge.greyed(online: profile.online[emby.server.lowercased()]))
+                            .offset(x: 2, y: 2)
+                    }
                     .frame(width: 44, height: 44).contentShape(Circle())
             }
             .buttonStyle(HoverButton())
             .focusEffectDisabled()
-            .tip(ProfileInitials.tooltip(user: profile.name.isEmpty ? (emby.currentServer?.user ?? "") : profile.name,
-                                         server: emby.currentServerName))
+            .tip(ServerBadge.tooltip(jellyfin: emby.isJellyfin, server: emby.currentServerName,
+                                     user: profile.name.isEmpty ? (emby.currentServer?.user ?? "") : profile.name))
             .accessibilityLabel("Profile")
             .anchorPreference(key: ProfileCircleAnchor.self, value: .bounds) { $0 }
             .task(id: emby.server + "|" + emby.userId) {
                 profile.menuOpen = false
+                ServerSwitchWatch.note(emby)   // "Now on <server>" after a switch, not at launch
                 await profile.load(emby)
                 ProfileActions.rememberCurrent(emby)
+                await profile.checkOnline(emby.currentServer.map { [$0] } ?? [])   // badge grey when unreachable
+            }
+            .onChange(of: emby.lastFailure) {
+                Task { await profile.checkOnline(emby.currentServer.map { [$0] } ?? []) }
             }
         }
     }
