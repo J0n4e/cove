@@ -218,9 +218,9 @@ enum Glass3DTokens {
         /// Jellyfin logo gradient #AA5CC3 → #00A4DC
         static let jellyfinStart = Color(red: 0xAA / 255.0, green: 0x5C / 255.0, blue: 0xC3 / 255.0)
         static let jellyfinEnd = Color(red: 0x00 / 255.0, green: 0xA4 / 255.0, blue: 0xDC / 255.0)
-        /// Dark disc behind the Jellyfin logo
-        static let jellyfinBackdrop = Color(red: 0.07, green: 0.07, blue: 0.11)
-        /// Emby green #52B54B
+        /// Dark disc behind both logos
+        static let logoBackdrop = Color(red: 0.07, green: 0.07, blue: 0.11)
+        /// Emby green #52B54B (fill of the official Emby icon SVG)
         static let emby = Color(red: 0x52 / 255.0, green: 0xB5 / 255.0, blue: 0x4B / 255.0)
     }
 

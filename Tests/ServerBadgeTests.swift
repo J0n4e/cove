@@ -20,6 +20,10 @@ final class ServerBadgeTests: XCTestCase {
         XCTAssertTrue(badge.contains("Glass3DTokens.Brand.emby"))
         XCTAssertTrue(badge.contains(".saturation(greyed ? 0 : 1)"))
         XCTAssertFalse(badge.contains("case letter"))
+        // Official SVG path data, converted 1:1, with sources + licence
+        XCTAssertTrue(badge.contains("pt(256.0000, 201.6000)"))
+        XCTAssertTrue(badge.contains("pt(89.7114, 0.5453)"))
+        XCTAssertTrue(badge.contains("CC BY-SA 4.0"))
     }
 
     /// The avatar has the subtle glass ring and stays 44 pt.
