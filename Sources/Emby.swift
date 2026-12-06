@@ -386,6 +386,20 @@ enum LoginError: LocalizedError {
     var errorDescription: String? { "Wrong username or password." }
 }
 
+/// The toast shown at the bottom of the main window (see Emby.toast). Only the toast overlay observes it.
+@MainActor
+final class ToastCenter: ObservableObject {
+    @Published var toast: Emby.Toast?
+}
+
+/// Requests for the main window to open an item's page (see Emby.openRequest / openSeason). Only the root
+/// navigation observes it.
+@MainActor
+final class NavRequests: ObservableObject {
+    @Published var openRequest: Item?
+    @Published var openSeason: Int?
+}
+
 @MainActor
 final class Emby: ObservableObject {
     private let d = UserDefaults.standard
@@ -403,10 +417,20 @@ final class Emby: ObservableObject {
     }
     /// Set when playback starts from Home (Continue Watching, the banner): the page to open when it ends
     var returnAfterPlay: Item?
+    /// Open-page requests and toasts live in their own small objects (NavRequests, ToastCenter), so setting
+    /// them doesn't redraw every view that observes this object (every poster card on a page).
+    let nav = NavRequests()
+    let toasts = ToastCenter()
     /// Set by anything that wants the main window to open an item's page (e.g. clicking a hover preview card).
-    @Published var openRequest: Item?
+    var openRequest: Item? {
+        get { nav.openRequest }
+        set { nav.openRequest = newValue }
+    }
     /// Season to pre-select when the opened item is a series (Continue Watching card click).
-    @Published var openSeason: Int?
+    var openSeason: Int? {
+        get { nav.openSeason }
+        set { nav.openSeason = newValue }
+    }
     @Published var played: [String: Bool] = [:] {
         // A collection's ✓ follows its films: any change recomputes the collections whose films are known
         didSet { if !boxFilms.isEmpty { syncCollections() } }
@@ -423,7 +447,10 @@ final class Emby: ObservableObject {
     @Published var favRevision = 0
     /// Short confirmation shown at the bottom of the window ("Added … to Favorites")
     struct Toast: Equatable { let id = UUID(); let text: String; let icon: String }
-    @Published var toast: Toast?
+    var toast: Toast? {
+        get { toasts.toast }
+        set { toasts.toast = newValue }
+    }
     func isPersonFav(_ id: String) -> Bool { faved[id] ?? favPeopleIds.contains(id) }
     @Published var servers: [SavedServer] = []
     /// The saved entry for the server we're signed in to.
