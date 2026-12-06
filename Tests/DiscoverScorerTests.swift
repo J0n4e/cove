@@ -169,7 +169,7 @@ final class DiscoverScorerTests: XCTestCase {
         XCTAssertTrue(DiscoverRewatch.isCandidate(F.facts("fav", played: true, fav: true, lastPlayed: old), now: F.now))
         XCTAssertTrue(DiscoverRewatch.isCandidate(F.facts("twice", played: true, plays: 2), now: F.now))   // no date: old enough
         XCTAssertTrue(DiscoverRewatch.isCandidate(F.facts("rated", rating: 8.3, played: true), now: F.now))
-        XCTAssertTrue(DiscoverRewatch.isCandidate(F.facts("show", "Series", played: false, fav: true, percent: 80), now: F.now))
+        XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("show", "Series", played: false, fav: true, percent: 80), now: F.now))
         XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("bit", "Series", fav: true, percent: 30), now: F.now))
         XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("unseen", fav: true), now: F.now))                // not watched
         XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("meh", rating: 6, played: true, plays: 1), now: F.now))  // not liked
@@ -179,5 +179,19 @@ final class DiscoverScorerTests: XCTestCase {
         XCTAssertEqual(DiscoverRewatch.reason(F.facts("fav", played: true, fav: true, lastPlayed: old), now: F.now),
                        "You loved it · last watched 2 years ago")
         XCTAssertEqual(DiscoverRewatch.reason(F.facts("t", played: true, plays: 3), now: F.now), "Watched 3 times")
+    }
+
+    // MARK: rewatch gaps
+    private func show(_ id: String, played: Bool = false, unplayed: Int?, lastPlayed: String? = nil) -> DiscoverFacts {
+        var f = F.facts(id, "Series", played: played, fav: true, lastPlayed: lastPlayed, percent: 90)
+        f.UserData?.UnplayedItemCount = unplayed
+        return f
+    }
+
+    func testRewatchSeriesMustBeFullyWatched() {
+        XCTAssertFalse(DiscoverRewatch.isCandidate(show("part", unplayed: 3), now: F.now))       // 90% but in progress
+        XCTAssertTrue(DiscoverRewatch.isCandidate(show("done", unplayed: 0, lastPlayed: F.iso(daysAgo: 400)), now: F.now))
+        XCTAssertTrue(DiscoverRewatch.isCandidate(show("flag", played: true, unplayed: nil), now: F.now))
+        XCTAssertFalse(DiscoverRewatch.isCandidate(show("fresh", unplayed: 0, lastPlayed: F.iso(daysAgo: 30)), now: F.now))
     }
 }

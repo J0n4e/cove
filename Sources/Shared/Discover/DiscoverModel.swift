@@ -55,6 +55,10 @@ enum DiscoverQuery {
         ["Recursive": "true", "IncludeItemTypes": "Episode", "Filters": "IsPlayed", "SortBy": "DatePlayed",
          "SortOrder": "Descending", "Limit": "\(episodesLimit)", "Fields": "Overview"]
     }
+    /// Episodes with a resume point (their shows are still being watched: never a rewatch).
+    nonisolated static var resumableEpisodes: [String: String] {
+        ["Recursive": "true", "IncludeItemTypes": "Episode", "Filters": "IsResumable", "Limit": "\(episodesLimit)"]
+    }
     nonisolated static func person(_ id: String) -> [String: String] {
         items(["PersonIds": id, "Filters": "IsUnplayed", "Limit": "\(personLimit)"])
     }
@@ -95,6 +99,8 @@ enum DiscoverFetch {
         async let gemsL = entries(emby, usersItems, DiscoverQuery.gems)
         async let recentL = entries(emby, usersItems, DiscoverQuery.recent)
         async let longAgoL = entries(emby, usersItems, DiscoverQuery.playedLongAgo)
+        async let resumableL = plain(emby, usersItems, DiscoverQuery.resumableEpisodes)
+        let resumable = await resumableL
         let longAgo = await longAgoL
         let history = await historyL, favourites = await favouritesL, episodes = await episodesL
         let nextUp = await nextUpL, gems = await gemsL, recent = await recentL
@@ -116,6 +122,15 @@ enum DiscoverFetch {
         out.input.gems = gems.map(\.facts)
         out.input.recent = recent.map(\.facts)
         out.input.playedLongAgo = longAgo.map(\.facts)
+        // Rewatch never offers a show still being watched: Next Up, a resume point, or an episode played recently
+        var active: [String] = []
+        func addActive(_ id: String?) { if let id, !active.contains(id) { active.append(id) } }
+        for e in nextUp { addActive(e.item.SeriesId) }
+        for ep in resumable { addActive(ep.SeriesId) }
+        for sid in seriesOrder where DiscoverDate.days(since: seriesLast[sid] ?? .distantPast, now: now) < DiscoverRewatch.minDays {
+            addActive(sid)
+        }
+        out.input.activeSeriesIds = active
         let profile = TasteProfile.build(history: out.input.history, favourites: out.input.favourites,
                                          watchedSeriesIds: seriesOrder, now: now)
 

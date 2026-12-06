@@ -121,20 +121,20 @@ enum DiscoverLength: String, CaseIterable, Sendable {
 
 /// Rewatch: titles the user fully watched and liked, not played for a long time.
 ///   liked = ♡ favourite, or played at least twice, or a high server rating (community ≥ 8 / critics ≥ 80)
-///   finished = Played; a series also when most of it is watched (PlayedPercentage ≥ 75)
+///   finished = Played; a series only when fully watched (Played, or UnplayedItemCount == 0): a show still being
+///              watched (Next Up, a resume point, an episode played in the last 182 days) is never a rewatch
 ///   old enough = last played ≥ 182 days ago, or unknown (Emby often leaves LastPlayedDate out)
 ///   never: anything with a resume point, episodes, collections, ✕ hidden titles
 ///   score = favourite × 3 + played twice × 2 + rating × 1.5 + years since played (max 3) × 0.5 + genre match
 enum DiscoverRewatch {
     static let minDays = 182.0
     static let minPlays = 2
-    static let seriesMostPercent = 75.0
     static let highCommunity = 8.0
     static let highCritic = 80.0
 
     nonisolated static func finished(_ f: DiscoverFacts) -> Bool {
         if f.played { return true }
-        return f.`Type` == "Series" && (f.UserData?.PlayedPercentage ?? 0) >= seriesMostPercent
+        return f.`Type` == "Series" && f.UserData?.UnplayedItemCount == 0
     }
     nonisolated static func playedOften(_ f: DiscoverFacts) -> Bool { (f.UserData?.PlayCount ?? 0) >= minPlays }
     nonisolated static func highlyRated(_ f: DiscoverFacts) -> Bool {
@@ -159,11 +159,11 @@ enum DiscoverRewatch {
 
     /// Candidates, best first (ties: name, then id), each title once.
     nonisolated static func rank(_ all: [DiscoverFacts], profile p: TasteProfile, excluded: Set<String>,
-                                 now: Date) -> [(DiscoverFacts, Double)] {
+                                 now: Date, activeSeries: Set<String> = []) -> [(DiscoverFacts, Double)] {
         var seen = Set<String>()
         var out: [(DiscoverFacts, Double)] = []
         for f in all where seen.insert(f.Id).inserted {
-            guard !excluded.contains(f.Id), isCandidate(f, now: now) else { continue }
+            guard !excluded.contains(f.Id), !activeSeries.contains(f.Id), isCandidate(f, now: now) else { continue }
             out.append((f, score(f, profile: p, now: now)))
         }
         return out.sorted { a, b in

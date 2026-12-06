@@ -210,4 +210,54 @@ final class DiscoverRowsTests: XCTestCase {
         XCTAssertTrue(s.contains(".disabled(busy)"))
         XCTAssertTrue(s.contains("DiscoverLength.migrated(lengthRaw)"))
     }
+
+    // MARK: rewatch gaps
+    func testRewatchSkipsShowsInProgress() {
+        var i = rewatchInput()
+        var part = F.facts("part", "Series", fav: true, percent: 90); part.UserData?.UnplayedItemCount = 2
+        var nextUp = F.facts("nu", "Series", fav: true); nextUp.UserData?.UnplayedItemCount = 0
+        var done = F.facts("done", "Series", fav: true, lastPlayed: F.iso(daysAgo: 500)); done.UserData?.UnplayedItemCount = 0
+        i.favourites += [part, nextUp, done]
+        i.activeSeriesIds = ["nu"]
+        let page = build(i, length: .rewatch)
+        XCTAssertFalse(page.allIds.contains("part"))
+        XCTAssertFalse(page.allIds.contains("nu"))
+        XCTAssertTrue(page.allIds.contains("done"))
+    }
+
+    private func bigInput() -> DiscoverInput {
+        var i = DiscoverInput()
+        i.recent = (0..<200).map { F.facts("n\($0)", rating: 7 + Double($0 % 20) / 10) }
+        return i
+    }
+
+    func testNewSuggestionsShowDifferentTitles() {
+        let i = bigInput()
+        let p = TasteProfile.build(history: [], favourites: [], watchedSeriesIds: [], now: F.now)
+        let a = DiscoverRows.build(i, profile: p, hidden: [], length: .any, now: F.now, seed: 11)
+        let b = DiscoverRows.build(i, profile: p, hidden: [], length: .any, now: F.now, seed: 987_654_321)
+        XCTAssertEqual(a, DiscoverRows.build(i, profile: p, hidden: [], length: .any, now: F.now, seed: 11))
+        let ra = Set(a.rows[0].cards.map(\.id)), rb = Set(b.rows[0].cards.map(\.id))
+        XCTAssertEqual(ra.count, DiscoverRows.rowLimit)
+        XCTAssertGreaterThanOrEqual(ra.subtracting(rb).count * 2, ra.count, "at least half the row is new")
+    }
+
+    func testNewSuggestionsNoTitleInTwoRows() {
+        var i = DiscoverInput()
+        let shared = (0..<60).map { F.facts("x\($0)", rating: 8) }
+        i.favourites = (0..<60).map { F.facts("w\($0)", played: true, fav: true) }
+        i.history = (0..<60).map { F.facts("o\($0)", played: true, plays: 2) } + shared.map { var f = $0; f.UserData = DiscoverFacts.UD(Played: true, IsFavorite: true); return f }
+        let p = TasteProfile.build(history: i.history, favourites: i.favourites, watchedSeriesIds: [], now: F.now)
+        for seed: UInt64 in [0, 3, 77, 123_456] {
+            let page = DiscoverRows.build(i, profile: p, hidden: [], length: .rewatch, now: F.now, seed: seed)
+            let ids = page.rows.flatMap { $0.cards.map(\.id) }
+            XCTAssertEqual(ids.count, Set(ids).count, "seed \(seed)")
+        }
+        let j = bigInput()
+        let q = TasteProfile.build(history: [], favourites: [], watchedSeriesIds: [], now: F.now)
+        for seed: UInt64 in [5, 6] {
+            let ids = DiscoverRows.build(j, profile: q, hidden: [], length: .any, now: F.now, seed: seed).rows.flatMap { $0.cards.map(\.id) }
+            XCTAssertEqual(ids.count, Set(ids).count)
+        }
+    }
 }
