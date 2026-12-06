@@ -35,10 +35,10 @@ struct Glass3DProfileCircle: View {
     @EnvironmentObject var emby: Emby
     @ObservedObject private var profile = ProfileModel.shared
     /// Type mark, or the name's first letter when another saved server has the same type.
-    private var badgeMark: ServerBadgeMark {
+    private var badgeMark: ServerKindBadgeMark {
         let others = emby.servers.filter { $0.id != emby.server.lowercased() }
             .compactMap { UserDefaults.standard.object(forKey: "jellyfin-" + $0.id) as? Bool }
-        return ServerBadge.mark(name: emby.currentServerName, jellyfin: emby.isJellyfin, otherKinds: others)
+        return ServerKindBadge.mark(name: emby.currentServerName, jellyfin: emby.isJellyfin, otherKinds: others)
     }
 
     var body: some View {
@@ -47,15 +47,15 @@ struct Glass3DProfileCircle: View {
                 ProfileAvatar(size: 44)   // as big as the 44-pt glass pills of the top bar (owner)
                     .overlay(alignment: .bottomTrailing) {
                         // Which server this is (Glass3DServerBadge.swift), slightly over the circle's edge
-                        ServerBadgeView(mark: badgeMark, jellyfin: emby.isJellyfin,
-                                        greyed: ServerBadge.greyed(online: profile.online[emby.server.lowercased()]))
+                        ServerKindBadgeView(mark: badgeMark, jellyfin: emby.isJellyfin,
+                                        greyed: ServerKindBadge.greyed(online: profile.online[emby.server.lowercased()]))
                             .offset(x: 2, y: 2)
                     }
                     .frame(width: 44, height: 44).contentShape(Circle())
             }
             .buttonStyle(HoverButton())
             .focusEffectDisabled()
-            .tip(ServerBadge.tooltip(jellyfin: emby.isJellyfin, server: emby.currentServerName,
+            .tip(ServerKindBadge.tooltip(jellyfin: emby.isJellyfin, server: emby.currentServerName,
                                      user: profile.name.isEmpty ? (emby.currentServer?.user ?? "") : profile.name))
             .accessibilityLabel("Profile")
             .anchorPreference(key: ProfileCircleAnchor.self, value: .bounds) { $0 }

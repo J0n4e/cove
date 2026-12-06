@@ -5,14 +5,14 @@ import SwiftUI
 // Clean), so the badge looks the same in both.
 
 /// What the badge shows inside.
-enum ServerBadgeMark: Equatable {
+enum ServerKindBadgeMark: Equatable {
     /// The server type's own mark: a small triangle (Jellyfin) or a play mark (Emby).
     case typeMark(jellyfin: Bool)
     /// The server name's first letter, used when another saved server is of the same type.
     case letter(String)
 }
 
-enum ServerBadge {
+enum ServerKindBadge {
     /// Jellyfin purple and Emby green: the same tints as the server badge on Activity → Users (StatsUsers).
     static let jellyfinTint = Color(red: 0.68, green: 0.50, blue: 0.92)
     static var embyTint: Color { StatsUsersStyle.directPlay }
@@ -22,7 +22,7 @@ enum ServerBadge {
     /// The type mark, unless another saved server has the same type: then the server name's first letter
     /// (so two Jellyfin servers can be told apart). `otherKinds`: isJellyfin of the other saved servers whose
     /// type is known on this Mac.
-    nonisolated static func mark(name: String, jellyfin: Bool, otherKinds: [Bool]) -> ServerBadgeMark {
+    nonisolated static func mark(name: String, jellyfin: Bool, otherKinds: [Bool]) -> ServerKindBadgeMark {
         guard otherKinds.contains(jellyfin),
               let c = name.first(where: { $0.isLetter || $0.isNumber }) else { return .typeMark(jellyfin: jellyfin) }
         return .letter(String(c).uppercased())
@@ -58,27 +58,27 @@ enum ServerSwitchWatch {
     static func note(_ emby: Emby) {
         let current = emby.server
         defer { last = current }
-        guard ServerBadge.showsSwitchToast(previous: last, current: current) else { return }
-        emby.toast = Emby.Toast(text: ServerBadge.toastText(server: emby.currentServerName), icon: "server.rack")
+        guard ServerKindBadge.showsSwitchToast(previous: last, current: current) else { return }
+        emby.toast = Emby.Toast(text: ServerKindBadge.toastText(server: emby.currentServerName), icon: "server.rack")
     }
 }
 
 /// The badge: a small round tinted disc with the server mark in white, separated from the avatar by a thin
 /// dark ring. Grey when the server can't be reached.
-struct ServerBadgeView: View {
-    let mark: ServerBadgeMark
+struct ServerKindBadgeView: View {
+    let mark: ServerKindBadgeMark
     let jellyfin: Bool
     let greyed: Bool
-    var size: CGFloat = ServerBadge.size
+    var size: CGFloat = ServerKindBadge.size
 
     var body: some View {
         ZStack {
-            Circle().fill(greyed ? Color.gray : (jellyfin ? ServerBadge.jellyfinTint : ServerBadge.embyTint))
+            Circle().fill(greyed ? Color.gray : (jellyfin ? ServerKindBadge.jellyfinTint : ServerKindBadge.embyTint))
             switch mark {
             case .typeMark(let j):
-                ServerBadgeTriangle(pointsRight: !j)
+                ServerKindBadgeTriangle(pointsRight: !j)
                     .fill(Color.white)
-                    .overlay(ServerBadgeTriangle(pointsRight: !j)
+                    .overlay(ServerKindBadgeTriangle(pointsRight: !j)
                         .stroke(Color.white, style: StrokeStyle(lineWidth: 1, lineJoin: .round)))
                     .frame(width: size * 0.42, height: size * 0.42)
                     .offset(x: j ? 0 : size * 0.04)   // a play mark looks centred a little right of the middle
@@ -93,7 +93,7 @@ struct ServerBadgeView: View {
 }
 
 /// Jellyfin: a triangle pointing up. Emby: a play triangle pointing right.
-struct ServerBadgeTriangle: Shape {
+struct ServerKindBadgeTriangle: Shape {
     var pointsRight: Bool
     func path(in r: CGRect) -> Path {
         var p = Path()
