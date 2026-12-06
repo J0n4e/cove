@@ -90,7 +90,9 @@ private struct WatchTogetherInner: View {
 
     @ViewBuilder var label: some View {
         if classic {
-            Label("Watch together", systemImage: "person.2.fill").classicGlassPill(size: 44, iconOnly: false)
+            // Icon only, like the Trailer / Watched / Favourite pills next to it; the name is the tooltip (owner)
+            Label("Watch together", systemImage: "person.2.fill").classicGlassPill(size: DetailInfoPanel.buttonHeight)
+                .glass3DRoundOutline()
         } else {
             Label("Watch together", systemImage: "person.2.fill").coveFont(size: 17, weight: .semibold)
                 .padding(.horizontal, Glass3DTokens.Space.xxl).frame(height: 46)
