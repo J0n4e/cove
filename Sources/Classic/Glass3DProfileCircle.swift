@@ -29,26 +29,34 @@ struct ProfileAvatar: View {
     }
 }
 
+/// A subtle glass ring around the avatar: a thin light gradient stroke, brighter at the top left and faint at the
+/// bottom right, like the specular rim of the glass pills. Drawn inside the circle so its size never changes.
+struct ProfileGlassRing: View {
+    static let width: CGFloat = 1.75
+    var body: some View {
+        Circle()
+            .strokeBorder(LinearGradient(colors: [.white.opacity(0.42), .white.opacity(0.14), .white.opacity(0.04)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing),
+                          lineWidth: Self.width)
+            .blendMode(.plusLighter)
+            .allowsHitTesting(false)
+    }
+}
+
 /// Far right of the Glass3D top bar (both toolbar styles): the profile circle with the server badge. Click opens
 /// the profile menu.
 struct Glass3DProfileCircle: View {
     @EnvironmentObject var emby: Emby
     @ObservedObject private var profile = ProfileModel.shared
-    /// Type mark, or the name's first letter when another saved server has the same type.
-    private var badgeMark: ServerKindBadgeMark {
-        let others = emby.servers.filter { $0.id != emby.server.lowercased() }
-            .compactMap { UserDefaults.standard.object(forKey: "jellyfin-" + $0.id) as? Bool }
-        return ServerKindBadge.mark(name: emby.currentServerName, jellyfin: emby.isJellyfin, otherKinds: others)
-    }
-
     var body: some View {
         if emby.loggedIn {
             Button { profile.menuOpen.toggle() } label: {
                 ProfileAvatar(size: 44)   // as big as the 44-pt glass pills of the top bar (owner)
+                    .overlay(ProfileGlassRing())   // subtle glass rim, inside the 44 pt (size unchanged)
                     .overlay(alignment: .bottomTrailing) {
                         // Which server this is (Glass3DServerBadge.swift), slightly over the circle's edge
-                        ServerKindBadgeView(mark: badgeMark, jellyfin: emby.isJellyfin,
-                                        greyed: ServerKindBadge.greyed(online: profile.online[emby.server.lowercased()]))
+                        ServerKindBadgeView(mark: ServerKindBadge.mark(jellyfin: emby.isJellyfin),
+                                            greyed: ServerKindBadge.greyed(online: profile.online[emby.server.lowercased()]))
                             .offset(x: 2, y: 2)
                     }
                     .frame(width: 44, height: 44).contentShape(Circle())

@@ -406,8 +406,8 @@ struct ClassicTopNavBar: View {
             Group {
                 if clean { ClassicTopNavButtons(available: available) } else { ClassicTopNavCenterClassic() }
             }.layoutPriority(1)
-            ClassicTopNavTools().fixedSize()
-                .frame(minWidth: clean ? Glass3DTokens.Toolbar.sideSlot : nil, maxWidth: .infinity, alignment: .trailing)
+            ClassicTopNavTools().fixedSize()   // pinned: always keeps its slot at the window's right edge
+                .frame(minWidth: Glass3DTokens.Toolbar.sideSlot, maxWidth: .infinity, alignment: .trailing)
         }
         .frame(height: Glass3DTokens.Toolbar.barHeight)
         .background(GeometryReader { g in
