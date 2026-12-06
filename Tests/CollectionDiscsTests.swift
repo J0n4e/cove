@@ -60,6 +60,11 @@ final class CollectionDiscsTests: XCTestCase {
         XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: nil, knownFilms: 0, isJellyfin: true), 0)
     }
 
+    func testLabelIsTimesN() {
+        XCTAssertEqual(CollectionDiscs.label(5), "×5")
+        XCTAssertEqual(CollectionDiscs.label(12), "×12")
+    }
+
     func testEmbyShowsNoBadge() {
         XCTAssertEqual(CollectionDiscs.count(type: "BoxSet", childCount: 5, knownFilms: 5, isJellyfin: false), 0)
     }
@@ -68,13 +73,19 @@ final class CollectionDiscsTests: XCTestCase {
         XCTAssertEqual(CollectionDiscs.alignment, .bottomLeading)
         for w in [CGFloat(90), 150, 300] {
             let d = CollectionDiscs.diameter(posterWidth: w)
-            XCTAssertGreaterThanOrEqual(d, 20)   // room for "12"
+            XCTAssertGreaterThanOrEqual(d, 18)
             XCTAssertLessThanOrEqual(d, PosterBadges.size + 4)
         }
         let s = try source("Sources/Classic/Glass3DCollectionDiscs.swift")
         XCTAssertTrue(s.contains(".padding(PosterBadges.inset)"))
         XCTAssertFalse(s.contains("ForEach"), "one disc, not a row")
-        XCTAssertTrue(s.contains("hole: false"), "number sits where the hole was")
+        XCTAssertFalse(s.contains("hole: false"), "the disc is drawn whole, hole included")
+        XCTAssertTrue(s.contains("CollectionDisc(diameter: diameter)"), "full disc, nothing on top")
+        XCTAssertTrue(s.contains("HStack(spacing: Glass3DTokens.Space.xs)"), "count sits beside the disc")
+        XCTAssertTrue(s.contains(".g3Shadow(Glass3DTokens.shadowSmall)"))
+        XCTAssertFalse(s.contains("Color.black.opacity(0.55)"), "no dark hub carrying the number")
+        XCTAssertGreaterThanOrEqual(CollectionDiscs.textShare, 0.45)
+        XCTAssertLessThanOrEqual(CollectionDiscs.textShare, 0.55)
         XCTAssertFalse(s.contains("Capsule"), "no pill behind the disc")
     }
 }
