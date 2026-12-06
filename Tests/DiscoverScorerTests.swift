@@ -102,7 +102,7 @@ final class DiscoverScorerTests: XCTestCase {
         XCTAssertTrue(DiscoverLength.episodes.allows(F.facts("e", "Episode")))
         XCTAssertFalse(DiscoverLength.episodes.allows(F.facts("m", minutes: 80)))
         XCTAssertTrue(DiscoverLength.any.allows(F.facts("m", minutes: 300)))
-        XCTAssertEqual(DiscoverLength.allCases.map(\.title), ["Any length", "Rewatch", "An episode or two"])
+        XCTAssertEqual(DiscoverLength.allCases.map(\.title), ["New for you", "Rewatch", "Episodes"])
         XCTAssertEqual(DiscoverLength(raw: "bogus"), .any)
     }
 
