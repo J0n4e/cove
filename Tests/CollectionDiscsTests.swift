@@ -86,6 +86,18 @@ final class CollectionDiscsTests: XCTestCase {
         XCTAssertFalse(s.contains("Color.black.opacity(0.55)"), "no dark hub carrying the number")
         XCTAssertGreaterThanOrEqual(CollectionDiscs.textShare, 0.45)
         XCTAssertLessThanOrEqual(CollectionDiscs.textShare, 0.55)
-        XCTAssertFalse(s.contains("Capsule"), "no pill behind the disc")
+    }
+
+    // MARK: pill
+    func testDiscAndCountShareOneBadgeGlassPill() throws {
+        let s = try source("Sources/Classic/Glass3DCollectionDiscs.swift")
+        XCTAssertTrue(s.contains(".background(PosterBadgeGlass(shape: Capsule()))"), "same backing as the ♡/✓ badges")
+        XCTAssertEqual(s.components(separatedBy: "PosterBadgeGlass(").count - 1, 1, "one pill for disc and count")
+        XCTAssertEqual(CollectionDiscs.pillHeight, PosterBadges.size)
+        XCTAssertTrue(s.contains(".frame(height: CollectionDiscs.pillHeight)"))
+        for w in [CGFloat(60), 150, 400] {
+            XCTAssertLessThanOrEqual(CollectionDiscs.diameter(posterWidth: w),
+                                     CollectionDiscs.pillHeight - 2 * CollectionDiscs.discInset)
+        }
     }
 }
