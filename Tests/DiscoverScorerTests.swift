@@ -13,7 +13,7 @@ enum DiscoverFixture {
     static func facts(_ id: String, _ type: String = "Movie", genres: [String] = [], people: [(String, String, String)] = [],
                       rating: Double? = nil, critic: Double? = nil, minutes: Int? = nil, played: Bool = false,
                       started: Bool = false, fav: Bool = false, plays: Int? = nil, lastPlayed: String? = nil,
-                      added: String? = nil, series: String? = nil) -> DiscoverFacts {
+                      added: String? = nil, series: String? = nil, percent: Double? = nil) -> DiscoverFacts {
         var f = DiscoverFacts(Id: id)
         f.Name = "Title " + id
         f.`Type` = type
@@ -30,7 +30,7 @@ enum DiscoverFixture {
         f.DateCreated = added
         f.SeriesId = series
         f.UserData = DiscoverFacts.UD(Played: played, PlayCount: plays, LastPlayedDate: lastPlayed, IsFavorite: fav,
-                                      PlaybackPositionTicks: started ? 12_000_000_000 : 0)
+                                      PlaybackPositionTicks: started ? 12_000_000_000 : 0, PlayedPercentage: percent)
         return f
     }
 }
@@ -97,17 +97,12 @@ final class DiscoverScorerTests: XCTestCase {
     }
 
     func testTimeFilter() {
-        XCTAssertTrue(DiscoverLength.short.allows(F.facts("a", minutes: 85)))
-        XCTAssertTrue(DiscoverLength.short.allows(F.facts("a", minutes: 90)))
-        XCTAssertFalse(DiscoverLength.short.allows(F.facts("a", minutes: 125)))
-        XCTAssertFalse(DiscoverLength.short.allows(F.facts("a")))                       // unknown runtime: left out
-        XCTAssertTrue(DiscoverLength.short.allows(F.facts("s", "Series", minutes: 45)))
-        XCTAssertFalse(DiscoverLength.short.allows(F.facts("c", "BoxSet", minutes: 60)))
+        XCTAssertTrue(DiscoverLength.rewatch.allows(F.facts("a", minutes: 185)))       // a mode, not a length
         XCTAssertTrue(DiscoverLength.episodes.allows(F.facts("s", "Series", minutes: 45)))
         XCTAssertTrue(DiscoverLength.episodes.allows(F.facts("e", "Episode")))
         XCTAssertFalse(DiscoverLength.episodes.allows(F.facts("m", minutes: 80)))
         XCTAssertTrue(DiscoverLength.any.allows(F.facts("m", minutes: 300)))
-        XCTAssertEqual(DiscoverLength.allCases.map(\.title), ["Any length", "Under 1h30", "An episode or two"])
+        XCTAssertEqual(DiscoverLength.allCases.map(\.title), ["Any length", "Rewatch", "An episode or two"])
         XCTAssertEqual(DiscoverLength(raw: "bogus"), .any)
     }
 
@@ -158,5 +153,45 @@ final class DiscoverScorerTests: XCTestCase {
         let b = try JSONDecoder().decode(DiscoverFacts.self, from: Data(jf.utf8))
         XCTAssertEqual(a.Studios?.first?.Name, "Fox"); XCTAssertEqual(a.People?.first?.Id, "14301"); XCTAssertTrue(a.played)
         XCTAssertEqual(b.UserData?.PlayCount, 2); XCTAssertNotNil(DiscoverDate.parse(b.UserData?.LastPlayedDate))
+    }
+
+    // MARK: rewatch
+    func testRewatchChipsAndMigration() {
+        XCTAssertEqual(DiscoverLength.allCases.map(\.rawValue), ["any", "rewatch", "episodes"])
+        XCTAssertEqual(DiscoverLength(raw: DiscoverLength.legacyShort), .any)
+        XCTAssertEqual(DiscoverLength.migrated("short"), "any")
+        XCTAssertEqual(DiscoverLength.migrated("rewatch"), "rewatch")
+        XCTAssertEqual(DiscoverLength.migrated("episodes"), "episodes")
+    }
+
+    func testRewatchCandidates() {
+        let old = F.iso(daysAgo: 800), recent = F.iso(daysAgo: 30)
+        XCTAssertTrue(DiscoverRewatch.isCandidate(F.facts("fav", played: true, fav: true, lastPlayed: old), now: F.now))
+        XCTAssertTrue(DiscoverRewatch.isCandidate(F.facts("twice", played: true, plays: 2), now: F.now))   // no date: old enough
+        XCTAssertTrue(DiscoverRewatch.isCandidate(F.facts("rated", rating: 8.3, played: true), now: F.now))
+        XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("show", "Series", played: false, fav: true, percent: 80), now: F.now))
+        XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("bit", "Series", fav: true, percent: 30), now: F.now))
+        XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("unseen", fav: true), now: F.now))                // not watched
+        XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("meh", rating: 6, played: true, plays: 1), now: F.now))  // not liked
+        XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("fresh", played: true, fav: true, lastPlayed: recent), now: F.now))
+        XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("mid", played: true, started: true, fav: true), now: F.now))
+        XCTAssertFalse(DiscoverRewatch.isCandidate(F.facts("ep", "Episode", played: true, fav: true), now: F.now))
+        XCTAssertEqual(DiscoverRewatch.reason(F.facts("fav", played: true, fav: true, lastPlayed: old), now: F.now),
+                       "You loved it · last watched 2 years ago")
+        XCTAssertEqual(DiscoverRewatch.reason(F.facts("t", played: true, plays: 3), now: F.now), "Watched 3 times")
+    }
+
+    // MARK: rewatch gaps
+    private func show(_ id: String, played: Bool = false, unplayed: Int?, lastPlayed: String? = nil) -> DiscoverFacts {
+        var f = F.facts(id, "Series", played: played, fav: true, lastPlayed: lastPlayed, percent: 90)
+        f.UserData?.UnplayedItemCount = unplayed
+        return f
+    }
+
+    func testRewatchSeriesMustBeFullyWatched() {
+        XCTAssertFalse(DiscoverRewatch.isCandidate(show("part", unplayed: 3), now: F.now))       // 90% but in progress
+        XCTAssertTrue(DiscoverRewatch.isCandidate(show("done", unplayed: 0, lastPlayed: F.iso(daysAgo: 400)), now: F.now))
+        XCTAssertTrue(DiscoverRewatch.isCandidate(show("flag", played: true, unplayed: nil), now: F.now))
+        XCTAssertFalse(DiscoverRewatch.isCandidate(show("fresh", unplayed: 0, lastPlayed: F.iso(daysAgo: 30)), now: F.now))
     }
 }

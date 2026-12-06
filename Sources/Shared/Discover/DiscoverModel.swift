@@ -3,7 +3,7 @@ import SwiftUI
 // Discover's data: what the page asks the server for (always as the signed-in user, so only titles the user may
 // see), in two parallel rounds, then scoring and row building off the main thread (DiscoverRows). Results are kept
 // for the session (server|user); a playback stop, a watched mark or a ♡ change marks them stale and they are read
-// again (quietly when the page is on screen, else on its next open). ✕ and the time chips only rebuild locally.
+// again (quietly when the page is on screen, else on its next open). ✕ and the chips (Rewatch included) only rebuild locally.
 //
 // Emby vs Jellyfin (measured read-only on both): the same endpoints and field names work on both — /Users/{u}/Items
 // with Filters IsPlayed / IsUnplayed / IsFavorite, MinCommunityRating, PersonIds; /Items/{id}/Similar; /Shows/NextUp.
@@ -38,6 +38,11 @@ enum DiscoverQuery {
     nonisolated static var history: [String: String] {
         items(["Filters": "IsPlayed", "SortBy": "DatePlayed", "SortOrder": "Descending", "Limit": "\(historyLimit)"])
     }
+    static let playedLongAgoLimit = 150
+    /// Rewatch: the watched titles played longest ago (history only reaches the latest 200).
+    nonisolated static var playedLongAgo: [String: String] {
+        items(["Filters": "IsPlayed", "SortBy": "DatePlayed", "SortOrder": "Ascending", "Limit": "\(playedLongAgoLimit)"])
+    }
     nonisolated static var favourites: [String: String] { items(["Filters": "IsFavorite", "Limit": "\(favouritesLimit)"]) }
     nonisolated static var gems: [String: String] {
         items(["Filters": "IsUnplayed", "MinCommunityRating": gemsMinRating, "SortBy": "CommunityRating",
@@ -49,6 +54,10 @@ enum DiscoverQuery {
     nonisolated static var playedEpisodes: [String: String] {
         ["Recursive": "true", "IncludeItemTypes": "Episode", "Filters": "IsPlayed", "SortBy": "DatePlayed",
          "SortOrder": "Descending", "Limit": "\(episodesLimit)", "Fields": "Overview"]
+    }
+    /// Episodes with a resume point (their shows are still being watched: never a rewatch).
+    nonisolated static var resumableEpisodes: [String: String] {
+        ["Recursive": "true", "IncludeItemTypes": "Episode", "Filters": "IsResumable", "Limit": "\(episodesLimit)"]
     }
     nonisolated static func person(_ id: String) -> [String: String] {
         items(["PersonIds": id, "Filters": "IsUnplayed", "Limit": "\(personLimit)"])
@@ -89,12 +98,16 @@ enum DiscoverFetch {
                                                             "Limit": "\(DiscoverQuery.nextUpLimit)", "Legacynextup": "true"])
         async let gemsL = entries(emby, usersItems, DiscoverQuery.gems)
         async let recentL = entries(emby, usersItems, DiscoverQuery.recent)
+        async let longAgoL = entries(emby, usersItems, DiscoverQuery.playedLongAgo)
+        async let resumableL = plain(emby, usersItems, DiscoverQuery.resumableEpisodes)
+        let resumable = await resumableL
+        let longAgo = await longAgoL
         let history = await historyL, favourites = await favouritesL, episodes = await episodesL
         let nextUp = await nextUpL, gems = await gemsL, recent = await recentL
         guard !Task.isCancelled else { return DiscoverFetched() }
 
         var out = DiscoverFetched()
-        for e in history + favourites + nextUp + gems + recent { out.items[e.item.id] = e.item }
+        for e in history + favourites + nextUp + gems + recent + longAgo { out.items[e.item.id] = e.item }
         // Shows with a played episode: never suggested again; their newest play dates the show
         var seriesLast: [String: Date] = [:]
         var seriesOrder: [String] = []
@@ -108,6 +121,16 @@ enum DiscoverFetch {
         out.input.watchedSeriesIds = seriesOrder
         out.input.gems = gems.map(\.facts)
         out.input.recent = recent.map(\.facts)
+        out.input.playedLongAgo = longAgo.map(\.facts)
+        // Rewatch never offers a show still being watched: Next Up, a resume point, or an episode played recently
+        var active: [String] = []
+        func addActive(_ id: String?) { if let id, !active.contains(id) { active.append(id) } }
+        for e in nextUp { addActive(e.item.SeriesId) }
+        for ep in resumable { addActive(ep.SeriesId) }
+        for sid in seriesOrder where DiscoverDate.days(since: seriesLast[sid] ?? .distantPast, now: now) < DiscoverRewatch.minDays {
+            addActive(sid)
+        }
+        out.input.activeSeriesIds = active
         let profile = TasteProfile.build(history: out.input.history, favourites: out.input.favourites,
                                          watchedSeriesIds: seriesOrder, now: now)
 
@@ -225,6 +248,8 @@ final class DiscoverModel: ObservableObject {
     private var input = DiscoverInput()
     private var hidden: Set<String> = []
     private var length: DiscoverLength = .any
+    /// New suggestions' draw (0 = plain best-first order); changes only on a press, so redraws keep the result.
+    private(set) var seed: UInt64 = 0
     private weak var emby: Emby?
     /// Discover pages on screen (a stale page reloads at once only while shown).
     private var shown = 0
@@ -258,6 +283,14 @@ final class DiscoverModel: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             await self.reload(emby, quiet: true)
         }
+    }
+
+    /// New suggestions: read everything again from the server and draw different picks (skeleton while loading).
+    func refresh(_ emby: Emby) async {
+        guard !loading else { return }
+        seed = UInt64.random(in: 1...UInt64.max)
+        page = DiscoverPage(); pickIndex = 0
+        await reload(emby, quiet: false)
     }
 
     func appeared() { shown += 1 }
@@ -302,11 +335,11 @@ final class DiscoverModel: ObservableObject {
     }
 
     private func rebuild() async {
-        let i = input, h = hidden, l = length, now = Date()
+        let i = input, h = hidden, l = length, sd = seed, now = Date()
         let keep = pickCard?.id
         let built = await Task.detached(priority: .userInitiated) { () -> DiscoverPage in
             let p = TasteProfile.build(history: i.history, favourites: i.favourites, watchedSeriesIds: i.watchedSeriesIds, now: now)
-            return DiscoverRows.build(i, profile: p, hidden: h, length: l, now: now)
+            return DiscoverRows.build(i, profile: p, hidden: h, length: l, now: now, seed: sd)
         }.value
         page = built
         pickIndex = built.picks.firstIndex { $0.id == keep } ?? 0

@@ -60,11 +60,6 @@ final class DiscoverRowsTests: XCTestCase {
     }
 
     func testTimeFilterAppliesToEveryRow() {
-        let short = build(input(), length: .short)
-        XCTAssertTrue(short.allIds.contains("g1"))
-        XCTAssertFalse(short.allIds.contains("g2"))                      // 2h10
-        XCTAssertFalse(short.allIds.contains("s1"))                      // unknown runtime
-        XCTAssertTrue(short.allIds.contains("ep5"))
         let eps = build(input(), length: .episodes)
         XCTAssertEqual(Set(eps.allIds), ["ep5"])
     }
@@ -143,5 +138,126 @@ final class DiscoverRowsTests: XCTestCase {
         XCTAssertEqual(NotInterestedStore(url: url).ids(server: "https://s", user: "u"), ["x"])
         s.removeServer("https://s")
         XCTAssertTrue(NotInterestedStore(url: url).ids(server: "https://s", user: "u").isEmpty)
+    }
+
+    // MARK: rewatch
+    private func rewatchInput() -> DiscoverInput {
+        var i = input()
+        let old = F.iso(daysAgo: 400)
+        i.favourites = [F.facts("f1", genres: ["Drama"], played: true, fav: true, lastPlayed: old),
+                        F.facts("f2", played: true, fav: true, lastPlayed: F.iso(daysAgo: 20))]     // too recent
+        i.history += [F.facts("t1", played: true, plays: 3), F.facts("r1", rating: 8.5, played: true, lastPlayed: old),
+                      F.facts("wip", played: true, started: true, fav: true)]
+        i.playedLongAgo = [F.facts("r2", critic: 90, played: true), F.facts("f1", played: true, fav: true, lastPlayed: old)]
+        return i
+    }
+
+    func testRewatchModeRows() {
+        let page = build(rewatchInput(), length: .rewatch)
+        XCTAssertEqual(page.rows.map(\.title), [DiscoverRows.rewatchFavouritesTitle, DiscoverRows.rewatchOftenTitle,
+                                                 DiscoverRows.rewatchOldTitle])
+        XCTAssertEqual(page.picks.first?.id, "f1")
+        XCTAssertEqual(page.picks.first?.reason, "You loved it · last watched 1 year ago")
+        XCTAssertEqual(Set(page.allIds), ["f1", "t1", "r1", "r2"])
+        XCTAssertFalse(page.rows.contains { $0.kind == .continueStory || $0.kind == .gems || $0.kind == .because })
+        let ids = page.rows.flatMap { $0.cards.map(\.id) }
+        XCTAssertEqual(ids.count, Set(ids).count)
+        XCTAssertTrue(page.rows.allSatisfy { r in r.cards.allSatisfy { $0.hideId == $0.id } })   // ✕ hides the title
+    }
+
+    func testRewatchExclusions() {
+        let page = build(rewatchInput(), hidden: ["f1"], length: .rewatch)
+        XCTAssertFalse(page.allIds.contains("f1"))
+        for no in ["f2", "wip", "s1", "g1", "ep5", "heat"] { XCTAssertFalse(page.allIds.contains(no), no) }
+    }
+
+    // MARK: new suggestions
+    private func cards(_ n: Int) -> [DiscoverCard] {
+        (0..<n).map { DiscoverCard(id: "c\($0)", reason: "", hideId: "c\($0)", score: Double(n - $0)) }
+    }
+
+    func testSeededPickIsStableAndVaries() {
+        let all = cards(30)
+        let a = DiscoverShuffle.pick(all, limit: 10, pool: 30, seed: 7)
+        XCTAssertEqual(a, DiscoverShuffle.pick(all, limit: 10, pool: 30, seed: 7))
+        XCTAssertEqual(a.count, 10)
+        XCTAssertEqual(Set(a.map(\.id)).count, 10)
+        let others = (1...6).map { DiscoverShuffle.pick(all, limit: 10, pool: 30, seed: UInt64($0) * 1_000_003) }
+        XCTAssertTrue(others.contains { $0.map(\.id) != a.map(\.id) })
+        XCTAssertTrue(DiscoverShuffle.pick(all, limit: 5, pool: 8, seed: 3).allSatisfy { Int($0.id.dropFirst())! < 8 })
+    }
+
+    func testNewSuggestionsNeverShowWatchedOrHidden() {
+        let i = input()
+        let p = TasteProfile.build(history: i.history, favourites: [], watchedSeriesIds: [], now: F.now)
+        let plain = DiscoverRows.build(i, profile: p, hidden: ["s1"], length: .any, now: F.now)
+        for seed: UInt64 in [1, 42, 99_999] {
+            let page = DiscoverRows.build(i, profile: p, hidden: ["s1"], length: .any, now: F.now, seed: seed)
+            for no in ["heat", "h2", "h3", "g3", "s1"] { XCTAssertFalse(page.allIds.contains(no), no) }
+            XCTAssertEqual(Set(page.allIds), Set(plain.allIds))
+            XCTAssertEqual(page, DiscoverRows.build(i, profile: p, hidden: ["s1"], length: .any, now: F.now, seed: seed))
+        }
+        XCTAssertEqual(DiscoverRows.build(i, profile: p, hidden: [], length: .any, now: F.now, seed: 0),
+                       DiscoverRows.unshuffled(i, profile: p, hidden: [], length: .any, now: F.now))
+    }
+
+    func testChipsAndRefreshAreClickable() throws {
+        let s = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Classic/Glass3DDiscover.swift"), encoding: .utf8)
+        XCTAssertTrue(s.contains(".zIndex(1)"), "the header (chips, New suggestions) sits above Tonight's pick")
+        XCTAssertTrue(s.contains(".clipped().contentShape(Rectangle())"), "the banner only takes clicks inside its frame")
+        XCTAssertTrue(s.contains("model.refresh(emby)"))
+        XCTAssertTrue(s.contains(".disabled(busy)"))
+        XCTAssertTrue(s.contains("DiscoverLength.migrated(lengthRaw)"))
+    }
+
+    // MARK: rewatch gaps
+    func testRewatchSkipsShowsInProgress() {
+        var i = rewatchInput()
+        var part = F.facts("part", "Series", fav: true, percent: 90); part.UserData?.UnplayedItemCount = 2
+        var nextUp = F.facts("nu", "Series", fav: true); nextUp.UserData?.UnplayedItemCount = 0
+        var done = F.facts("done", "Series", fav: true, lastPlayed: F.iso(daysAgo: 500)); done.UserData?.UnplayedItemCount = 0
+        i.favourites += [part, nextUp, done]
+        i.activeSeriesIds = ["nu"]
+        let page = build(i, length: .rewatch)
+        XCTAssertFalse(page.allIds.contains("part"))
+        XCTAssertFalse(page.allIds.contains("nu"))
+        XCTAssertTrue(page.allIds.contains("done"))
+    }
+
+    private func bigInput() -> DiscoverInput {
+        var i = DiscoverInput()
+        i.recent = (0..<200).map { F.facts("n\($0)", rating: 7 + Double($0 % 20) / 10) }
+        return i
+    }
+
+    func testNewSuggestionsShowDifferentTitles() {
+        let i = bigInput()
+        let p = TasteProfile.build(history: [], favourites: [], watchedSeriesIds: [], now: F.now)
+        let a = DiscoverRows.build(i, profile: p, hidden: [], length: .any, now: F.now, seed: 11)
+        let b = DiscoverRows.build(i, profile: p, hidden: [], length: .any, now: F.now, seed: 987_654_321)
+        XCTAssertEqual(a, DiscoverRows.build(i, profile: p, hidden: [], length: .any, now: F.now, seed: 11))
+        let ra = Set(a.rows[0].cards.map(\.id)), rb = Set(b.rows[0].cards.map(\.id))
+        XCTAssertEqual(ra.count, DiscoverRows.rowLimit)
+        XCTAssertGreaterThanOrEqual(ra.subtracting(rb).count * 2, ra.count, "at least half the row is new")
+    }
+
+    func testNewSuggestionsNoTitleInTwoRows() {
+        var i = DiscoverInput()
+        let shared = (0..<60).map { F.facts("x\($0)", rating: 8) }
+        i.favourites = (0..<60).map { F.facts("w\($0)", played: true, fav: true) }
+        i.history = (0..<60).map { F.facts("o\($0)", played: true, plays: 2) } + shared.map { var f = $0; f.UserData = DiscoverFacts.UD(Played: true, IsFavorite: true); return f }
+        let p = TasteProfile.build(history: i.history, favourites: i.favourites, watchedSeriesIds: [], now: F.now)
+        for seed: UInt64 in [0, 3, 77, 123_456] {
+            let page = DiscoverRows.build(i, profile: p, hidden: [], length: .rewatch, now: F.now, seed: seed)
+            let ids = page.rows.flatMap { $0.cards.map(\.id) }
+            XCTAssertEqual(ids.count, Set(ids).count, "seed \(seed)")
+        }
+        let j = bigInput()
+        let q = TasteProfile.build(history: [], favourites: [], watchedSeriesIds: [], now: F.now)
+        for seed: UInt64 in [5, 6] {
+            let ids = DiscoverRows.build(j, profile: q, hidden: [], length: .any, now: F.now, seed: seed).rows.flatMap { $0.cards.map(\.id) }
+            XCTAssertEqual(ids.count, Set(ids).count)
+        }
     }
 }

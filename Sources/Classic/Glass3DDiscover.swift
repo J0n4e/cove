@@ -19,6 +19,8 @@ enum DiscoverCardLayout {
     static let undoSeconds: UInt64 = 8
     static let pickTitle = "Tonight's pick"
     static let subtitle = "Picked from what you watch on this server"
+    static let refreshTitle = "New suggestions"
+    static let refreshHelp = "Refresh and show different picks"
 }
 
 /// The title that was just hidden (for Undo).
@@ -43,8 +45,12 @@ struct ClassicDiscoverView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.xxl) {
-                DiscoverHeader(title: section.title(server: emby.server), length: $lengthRaw)
+                DiscoverHeader(title: section.title(server: emby.server), length: $lengthRaw, busy: model.loading,
+                               refresh: { Task { await model.refresh(emby) } })
                     .padding(.horizontal, Glass3DTokens.Space.page)
+                    // Above Tonight's pick: the banner's aspect-fill picture overflows its frame upward and
+                    // `.clipped()` only clips drawing, so the later-drawn banner took the chips' clicks (beta 32)
+                    .zIndex(1)
                 if let item = model.pick, let card = model.pickCard {
                     DiscoverPickSection(item: item, card: card, canShuffle: model.page.picks.count > 1,
                                         shuffle: { model.shuffle() }, hide: { hide(card, item) })
@@ -58,6 +64,7 @@ struct ClassicDiscoverView: View {
         .background(bg)
         .overlay(alignment: .bottom) { undoToast }
         .modifier(DiscoverLifecycle(model: model, session: session, hidden: hidden, length: length, undo: $undo))
+        .onAppear { lengthRaw = DiscoverLength.migrated(lengthRaw) }   // the retired "Under 1h30" → Any length
     }
 
     /// Loading, error or nothing to suggest.
@@ -69,6 +76,11 @@ struct ClassicDiscoverView: View {
             if let m = emby.lastFailure {
                 ErrorStateView(message: m, retry: { Task { await model.reload(emby, quiet: false) } },
                                switchServer: { emby.switchServer() })
+            } else if length == .rewatch {
+                EmptyState(symbol: DiscoverSection.icon, title: "Nothing to rewatch yet",
+                           message: "Favourites and titles you watched more than once show up here a few months after you finished them.",
+                           actionTitle: DiscoverLength.any.title,
+                           action: { lengthRaw = DiscoverLength.any.rawValue })
             } else if length == .any {
                 EmptyState(symbol: DiscoverSection.icon, title: "Nothing to suggest yet",
                            message: "Watch a few titles or add some favourites, and suggestions show up here.")
@@ -129,10 +141,13 @@ private struct DiscoverLifecycle: ViewModifier {
     }
 }
 
-/// The page title (the section's name from Settings → Libraries), a grey line under it, and the time chips.
+/// The page title (the section's name from Settings → Libraries), a grey line under it, and the chips
+/// (Any length · Rewatch · An episode or two). Drawn above Tonight's pick (zIndex) so the chips always take clicks.
 struct DiscoverHeader: View {
     let title: String
     @Binding var length: String
+    var busy = false
+    var refresh: () -> Void = {}
 
     var body: some View {
         let all = DiscoverLength.allCases
@@ -144,7 +159,12 @@ struct DiscoverHeader: View {
                 Text(DiscoverCardLayout.subtitle)
                     .cvFont(Glass3DTokens.Text.meta, weight: .medium).foregroundColor(Glass3DTokens.Grey.secondary)
             }
-            Glass3DSegmentTabs(titles: all.map(\.title), selection: sel).fixedSize()
+            HStack(spacing: Glass3DTokens.Space.m) {
+                Glass3DSegmentTabs(titles: all.map(\.title), selection: sel).fixedSize()
+                Button(action: refresh) { Label(DiscoverCardLayout.refreshTitle, systemImage: "arrow.clockwise") }
+                    .buttonStyle(GlassButtonStyle(.secondary)).disabled(busy)
+                    .helpLabel(DiscoverCardLayout.refreshHelp)
+            }
         }
     }
 }
@@ -161,6 +181,7 @@ struct DiscoverPickSection: View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
             Glass3DRowHeading(title: DiscoverCardLayout.pickTitle).padding(.horizontal, Glass3DTokens.Space.page)
             ClassicHero(items: [item], pageH: DiscoverCardLayout.heroHeight)
+                .clipped().contentShape(Rectangle())   // clicks only inside the banner's own frame (see DiscoverHeader)
                 .id(item.id).transition(.opacity)
             HStack(spacing: Glass3DTokens.Space.m) {
                 Image(systemName: DiscoverSection.icon).foregroundColor(Glass3DTokens.Grey.secondary)

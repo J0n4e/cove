@@ -14,7 +14,7 @@ struct DiscoverCard: Equatable, Identifiable, Sendable {
     var score: Double = 0
 }
 
-enum DiscoverRowKind: String, Sendable { case continueStory, because, people, gems }
+enum DiscoverRowKind: String, Sendable { case continueStory, because, people, gems, rewatchFavourites, rewatchOften, rewatchOld }
 
 struct DiscoverRow: Equatable, Identifiable, Sendable {
     let kind: DiscoverRowKind
@@ -22,6 +22,8 @@ struct DiscoverRow: Equatable, Identifiable, Sendable {
     let cards: [DiscoverCard]
     /// Stable between rebuilds (kind + seed), so SwiftUI updates a row in place.
     let id: String
+    /// New suggestions draw the row from these (best first, up to poolFactor × rowLimit; empty = `cards`).
+    var pool: [DiscoverCard] = []
 }
 
 struct DiscoverPage: Equatable, Sendable {
@@ -55,10 +57,18 @@ struct DiscoverInput: Equatable, Sendable {
     var gems: [DiscoverFacts] = []
     /// Unwatched recent additions (the gems row's fallback with little history).
     var recent: [DiscoverFacts] = []
+    /// Watched titles played longest ago (Rewatch's candidates beyond the recent history and favourites).
+    var playedLongAgo: [DiscoverFacts] = []
+    /// Shows still being watched (Next Up, an episode with a resume point or played in the last 182 days): never
+    /// a rewatch.
+    var activeSeriesIds: [String] = []
 }
 
 enum DiscoverRows {
     static let rowLimit = 20
+    /// Each row's candidate pool for New suggestions (× rowLimit).
+    static let poolFactor = 3
+    nonisolated static var poolLimit: Int { rowLimit * poolFactor }
     static let pickLimit = 10
     /// A taste row needs at least this many titles, or it isn't shown.
     static let minRow = 3
@@ -74,10 +84,20 @@ enum DiscoverRows {
     static let continueTitle = "Continue the story"
     static let peopleTitle = "More from people you like"
     static let gemsTitle = "Unwatched gems"
+    static let rewatchFavouritesTitle = "Favourites worth a rewatch"
+    static let rewatchOftenTitle = "Watched more than once"
+    static let rewatchOldTitle = "Not seen in a long time"
     nonisolated static func becauseTitle(_ seed: String) -> String { "Because you watched \(seed)" }
 
     nonisolated static func build(_ input: DiscoverInput, profile p: TasteProfile, hidden: Set<String>,
-                                  length: DiscoverLength, now: Date) -> DiscoverPage {
+                                  length: DiscoverLength, now: Date, seed: UInt64 = 0) -> DiscoverPage {
+        let page = unshuffled(input, profile: p, hidden: hidden, length: length, now: now)
+        return seed == 0 ? page : DiscoverShuffle.apply(page, seed: seed)
+    }
+
+    nonisolated static func unshuffled(_ input: DiscoverInput, profile p: TasteProfile, hidden: Set<String>,
+                                       length: DiscoverLength, now: Date) -> DiscoverPage {
+        if length == .rewatch { return rewatch(input, profile: p, hidden: hidden, now: now) }
         var page = DiscoverPage()
         var used = Set<String>()
         var pickPool: [DiscoverCard] = []
@@ -103,10 +123,12 @@ enum DiscoverRows {
             var made = 0
             for seed in p.seeds where made < becauseRows {
                 let ranked = DiscoverScorer.rank(input.similar[seed.id] ?? [], profile: p, excluded: excluded().union([seed.id]),
-                                                 similar: true, length: length, now: now).prefix(rowLimit)
+                                                 similar: true, length: length, now: now).prefix(poolLimit)
                 guard ranked.count >= minRow else { continue }
-                let cards = ranked.map { DiscoverCard(id: $0.0.Id, reason: "Similar to \(seed.name)", hideId: $0.0.Id, score: $0.1) }
-                page.rows.append(DiscoverRow(kind: .because, title: becauseTitle(seed.name), cards: cards, id: "because:" + seed.id))
+                let pool = ranked.map { DiscoverCard(id: $0.0.Id, reason: "Similar to \(seed.name)", hideId: $0.0.Id, score: $0.1) }
+                let cards = Array(pool.prefix(rowLimit))
+                page.rows.append(DiscoverRow(kind: .because, title: becauseTitle(seed.name), cards: cards, id: "because:" + seed.id,
+                                             pool: pool))
                 used.formUnion(cards.map(\.id))
                 pickPool += cards.map { DiscoverCard(id: $0.id, reason: "Because you liked \(seed.name)", hideId: $0.hideId, score: $0.score) }
                 made += 1
@@ -123,27 +145,29 @@ enum DiscoverRows {
                     all.append(f)
                 }
             }
-            let ranked = DiscoverScorer.rank(all, profile: p, excluded: excluded(), length: length, now: now).prefix(rowLimit)
+            let ranked = DiscoverScorer.rank(all, profile: p, excluded: excluded(), length: length, now: now).prefix(poolLimit)
             if ranked.count >= minRow {
-                let cards = ranked.map { DiscoverCard(id: $0.0.Id, reason: reasons[$0.0.Id] ?? "", hideId: $0.0.Id, score: $0.1) }
-                page.rows.append(DiscoverRow(kind: .people, title: peopleTitle, cards: cards, id: "people"))
+                let pool = ranked.map { DiscoverCard(id: $0.0.Id, reason: reasons[$0.0.Id] ?? "", hideId: $0.0.Id, score: $0.1) }
+                let cards = Array(pool.prefix(rowLimit))
+                page.rows.append(DiscoverRow(kind: .people, title: peopleTitle, cards: cards, id: "people", pool: pool))
                 used.formUnion(cards.map(\.id))
                 pickPool += cards
             }
         }
 
         // 4. Unwatched gems; with little history: well-rated recent additions
-        let gems: [DiscoverCard]
+        let gemPool: [DiscoverCard]
         if p.hasHistory {
-            gems = DiscoverScorer.rank(input.gems, profile: p, excluded: excluded(), length: length, now: now).prefix(rowLimit)
+            gemPool = DiscoverScorer.rank(input.gems, profile: p, excluded: excluded(), length: length, now: now).prefix(poolLimit)
                 .map { DiscoverCard(id: $0.0.Id, reason: gemReason($0.0, profile: p), hideId: $0.0.Id, score: $0.1) }
         } else {
             let recent = input.recent.filter { ($0.CommunityRating ?? 0) >= fallbackMinRating }
-            gems = DiscoverScorer.rank(recent, profile: p, excluded: excluded(), length: length, now: now).prefix(rowLimit)
+            gemPool = DiscoverScorer.rank(recent, profile: p, excluded: excluded(), length: length, now: now).prefix(poolLimit)
                 .map { DiscoverCard(id: $0.0.Id, reason: newReason($0.0), hideId: $0.0.Id, score: $0.1) }
         }
+        let gems = Array(gemPool.prefix(rowLimit))
         if !gems.isEmpty {
-            page.rows.append(DiscoverRow(kind: .gems, title: gemsTitle, cards: gems, id: "gems"))
+            page.rows.append(DiscoverRow(kind: .gems, title: gemsTitle, cards: gems, id: "gems", pool: gemPool))
             used.formUnion(gems.map(\.id))
             pickPool += gems
         }
@@ -155,6 +179,30 @@ enum DiscoverRows {
             .map(\.element)
             .filter { seenPick.insert($0.id).inserted }
             .prefix(pickLimit).map { $0 }
+        return page
+    }
+
+    /// Rewatch mode: Tonight's pick is the best rewatch; rows Favourites worth a rewatch, Watched more than once,
+    /// Not seen in a long time (each title once; no Continue the story / taste / gems rows).
+    nonisolated static func rewatch(_ input: DiscoverInput, profile p: TasteProfile, hidden: Set<String>,
+                                    now: Date) -> DiscoverPage {
+        let all = input.favourites + input.history + input.playedLongAgo
+        let ranked = DiscoverRewatch.rank(all, profile: p, excluded: hidden, now: now,
+                                          activeSeries: Set(input.activeSeriesIds))
+        let cards = ranked.map { DiscoverCard(id: $0.0.Id, reason: DiscoverRewatch.reason($0.0, now: now), hideId: $0.0.Id, score: $0.1) }
+        var page = DiscoverPage()
+        page.picks = Array(cards.prefix(pickLimit))
+        var fav: [DiscoverCard] = [], often: [DiscoverCard] = [], old: [DiscoverCard] = []
+        for (c, (f, _)) in zip(cards, ranked) {
+            if f.favourite { if fav.count < poolLimit { fav.append(c) } }
+            else if DiscoverRewatch.playedOften(f) { if often.count < poolLimit { often.append(c) } }
+            else if old.count < poolLimit { old.append(c) }
+        }
+        for (kind, title, list) in [(DiscoverRowKind.rewatchFavourites, rewatchFavouritesTitle, fav),
+                                    (.rewatchOften, rewatchOftenTitle, often), (.rewatchOld, rewatchOldTitle, old)]
+            where !list.isEmpty {
+            page.rows.append(DiscoverRow(kind: kind, title: title, cards: Array(list.prefix(rowLimit)), id: kind.rawValue, pool: list))
+        }
         return page
     }
 
@@ -218,5 +266,66 @@ enum DiscoverRows {
             default: return a.offset < b.offset
             }
         }.map(\.element)
+    }
+}
+
+/// New suggestions: a seeded, score-weighted draw so each press shows different picks and row orders, stable for
+/// the same seed (no reshuffle on redraw). Each row is drawn from its larger candidate pool (poolFactor × rowLimit),
+/// so a press shows mostly different titles; pools hold only titles the rows allow (never watched / hidden /
+/// in progress), and a title already shown in an earlier row is skipped, so no title is in two rows.
+enum DiscoverShuffle {
+    /// Tonight's pick is drawn from the best `poolFactor` × pickLimit candidates.
+    static let poolFactor = 3
+
+    /// SplitMix64: tiny, deterministic, the same on every Mac.
+    struct Rng {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
+    }
+
+    /// Up to `limit` cards from the best `pool` (by order), weighted by score (higher = likelier), without
+    /// repeats. The same seed always gives the same result.
+    nonisolated static func pick(_ cards: [DiscoverCard], limit: Int, pool: Int, seed: UInt64) -> [DiscoverCard] {
+        var rest = Array(cards.prefix(max(pool, limit)))
+        var rng = Rng(state: seed)
+        let low = rest.map(\.score).min() ?? 0
+        var out: [DiscoverCard] = []
+        while out.count < limit, !rest.isEmpty {
+            let w = rest.map { $0.score - low + 1 }
+            var r = rng.unit() * w.reduce(0, +)
+            var i = 0
+            while i < w.count - 1, r >= w[i] { r -= w[i]; i += 1 }
+            out.append(rest.remove(at: i))
+        }
+        return out
+    }
+
+    nonisolated static func apply(_ page: DiscoverPage, seed: UInt64) -> DiscoverPage {
+        var p = page
+        var shown = Set<String>()
+        p.rows = page.rows.enumerated().compactMap { i, row in
+            let source = (row.pool.isEmpty ? row.cards : row.pool).filter { !shown.contains($0.id) }
+            let cards = pick(source, limit: DiscoverRows.rowLimit, pool: source.count, seed: seed &+ UInt64(i + 1))
+            guard !cards.isEmpty else { return nil }
+            shown.formUnion(cards.map(\.id))
+            return DiscoverRow(kind: row.kind, title: row.title, cards: cards, id: row.id, pool: row.pool)
+        }
+        p.picks = p.picks.isEmpty ? [] : pick(allCards(p), limit: DiscoverRows.pickLimit,
+                                              pool: DiscoverRows.pickLimit * poolFactor, seed: seed)
+        return p
+    }
+
+    /// The pick candidates (best first) followed by every row card not among them, each title once.
+    nonisolated static func allCards(_ page: DiscoverPage) -> [DiscoverCard] {
+        var seen = Set<String>()
+        let rest = page.rows.flatMap(\.cards).sorted { $0.score > $1.score }
+        return (page.picks + rest).filter { seen.insert($0.id).inserted }
     }
 }

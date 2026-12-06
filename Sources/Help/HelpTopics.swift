@@ -195,8 +195,11 @@ enum HelpTopics {
                                   "Unwatched gems: well-rated titles you haven't started, in the genres you watch most. With little history, well-rated recent additions.",
                                   "Each card says in grey under its title why it is suggested. A row with nothing to show is left out. Titles you have watched are never suggested."]),
                     ]),
-                    HelpSection(heading: "Length", blocks: [
-                        .text("The pills at the top filter every row: Any length, Under 1h30 (films and shows whose running time is known and at most 1 h 30 min), or An episode or two (TV shows only)."),
+                    HelpSection(heading: "Length and Rewatch", blocks: [
+                        .bullets(["Any length: every suggestion, films and shows.",
+                                  "Rewatch: instead of unwatched titles, ones you finished and liked (a favourite ♡, watched more than once, or very well rated) and haven't played for at least six months. Shows count when you watched most of them; anything you are part-way through is left out. Rows: Favourites worth a rewatch, Watched more than once, Not seen in a long time. Play starts from the beginning.",
+                                  "An episode or two: TV shows only, for a short sitting.",
+                                  "New suggestions (right of the pills) reads your history and favourites again and draws different picks, Tonight's pick included. Watched and hidden titles still never show up; the picks stay put until you press it again."]),
                     ]),
                     HelpSection(heading: "Not interested", blocks: [
                         .bullets(["Point at a card and click the small ✕ in its bottom-right corner (or Not interested under Tonight's pick). The title disappears from Discover; for a next episode, the whole show does.",
