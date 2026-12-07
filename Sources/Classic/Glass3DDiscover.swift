@@ -188,7 +188,7 @@ struct DiscoverPickSection: View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
             Glass3DRowHeading(title: DiscoverCardLayout.pickTitle).padding(.horizontal, Glass3DTokens.Space.page)
             ClassicHero(items: [item], pageH: DiscoverCardLayout.heroHeight,
-                        heightForWidth: DiscoverCardLayout.heroHeight(forWidth:), cropAnchor: .top)
+                        heightForWidth: DiscoverCardLayout.heroHeight(forWidth:), cropAnchor: .top, backdropFit: .fitRight)
                 .clipped().contentShape(Rectangle())   // clicks only inside the banner's own frame (see DiscoverHeader)
                 .id(item.id).transition(.opacity)
             HStack(spacing: Glass3DTokens.Space.m) {

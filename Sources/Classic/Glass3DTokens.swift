@@ -44,6 +44,14 @@ enum Glass3DTokens {
         static let rest = CGPoint(x: 0.3, y: 0.25)
     }
 
+    // MARK: Discover pick banner, whole picture on the right
+    enum HeroFit {
+        /// The backdrop's own shape (Emby backdrops are 16:9)
+        static let aspect: CGFloat = 16.0 / 9.0
+        /// Share of the picture's width, from its leading edge, over which it fades in from the page colour
+        static let fadeFraction: CGFloat = 0.4
+    }
+
     // MARK: Ken Burns (Home banner, detail hero backdrop)
     enum KenBurns {
         /// Seconds for one zoom-in (then the same back out)
