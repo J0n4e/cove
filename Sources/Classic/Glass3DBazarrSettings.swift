@@ -7,12 +7,18 @@ struct BazarrSettingsSection: View {
     @ObservedObject private var profile = ProfileModel.shared
     @ObservedObject private var conn = BazarrConnection.shared
     @ObservedObject private var live = BazarrLive.shared
+    @EnvironmentObject private var emby: Emby
     @AppStorage(BazarrConnection.liveKey) private var follow = true
     @State private var addressDraft = BazarrConnection.shared.address
     @State private var keyDraft = ""
     @State private var testing = false
 
     var body: some View {
+        Group { content }
+            .onAppear { profile.refreshIfUnknown(emby) }   // role still unknown (failed read): ask again
+    }
+
+    @ViewBuilder private var content: some View {
         if profile.admin == true {
             PrefSection(title: "Bazarr") {
                 PrefRow(label: "Address") {
