@@ -628,7 +628,7 @@ enum HelpTopics {
                     ]),
                   ]),
         HelpTopic(id: "bazarr", group: .admin, title: "Bazarr", symbol: "captions.bubble",
-                  intro: "With Bazarr connected, admins can search, download, sync, translate and delete a title's subtitles from Cove. Movies and episodes, on Emby and Jellyfin alike: Bazarr works on the files.",
+                  intro: "With Bazarr connected, admins can search, download, sync, translate and delete a title's subtitles from Cove. Movies and episodes, on Emby and Jellyfin alike: Bazarr works on the files. It works whatever feeds Bazarr (Radarr and Sonarr, or nexcrate).",
                   sections: [
                     HelpSection(heading: "Set up", blocks: [
                         .bullets(["Enter Bazarr's address, paste its API key (Bazarr → Settings → General → Security) and click Save.",
@@ -638,7 +638,7 @@ enum HelpTopics {
                     ]),
                     HelpSection(heading: "The Subtitles window", blocks: [
                         .bullets(["Subtitle files: the files Bazarr knows next to the video, with language, HI and Forced marks and the file name. Missing languages are listed under them.",
-                                  "Sync…: pick the Reference (automatic = the video's audio, another audio track or subtitle), Max offset (Bazarr's default), Don't fix framerate and Golden-section search, then Sync.",
+                                  "Sync…: pick the Reference: an existing subtitle of the title (a subtitle inside the video, or another subtitle file next to it) is chosen for you when there is one; you can switch to the video's audio or another audio track. Then Max offset (Bazarr's default), Don't fix framerate and Golden-section search, then Sync.",
                                   "Translate…: pick the language to translate to (the languages set up in Bazarr). The window shows which translator Bazarr uses. It can take a few minutes.",
                                   "🗑: deletes that subtitle file through Bazarr, after a confirmation. Subtitles inside the video can't be deleted.",
                                   "Search missing and Scan disk: Bazarr looks for the missing languages, or reads the files on the disk again. On an episode both work on the whole show (Bazarr has no per-episode version).",

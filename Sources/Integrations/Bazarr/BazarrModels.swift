@@ -101,6 +101,31 @@ struct BazarrSyncReference: Equatable, Hashable, Identifiable, Sendable {
     var id: String { value }
 }
 
+/// The Sync window's Reference list: which choices to offer and which one to start on.
+enum BazarrSyncRefs {
+    /// Audio and embedded tracks, plus subtitle files from the title's own folder (never the file being synced,
+    /// never another film's file).
+    nonisolated static func usable(_ refs: [BazarrSyncReference], syncing path: String, mediaPath: String) -> [BazarrSyncReference] {
+        refs.filter { r in
+            r.kind != .externalSubtitle
+                || (BazarrPaths.fileName(r.value) != BazarrPaths.fileName(path)
+                    && BazarrPaths.sameFolderName(r.value, mediaPath))
+        }
+    }
+
+    /// Start on an existing subtitle when there is one (owner): an embedded text track (timed with the video) in
+    /// the same language first, then any embedded track, then another subtitle file of the title; else "" = the
+    /// video's audio. The choice stays changeable in the picker.
+    nonisolated static func defaultChoice(_ refs: [BazarrSyncReference], language: String) -> String {
+        let lang = language.lowercased()
+        let emb = refs.filter { $0.kind == .embeddedSubtitle }
+        if let r = emb.first(where: { $0.label.lowercased().contains(lang) && !lang.isEmpty }) { return r.value }
+        if let r = emb.first { return r.value }
+        if let r = refs.first(where: { $0.kind == .externalSubtitle }) { return r.value }
+        return ""
+    }
+}
+
 /// The few settings the window shows (GET /api/system/settings; only these fields are read, nothing else kept).
 struct BazarrSyncDefaults: Equatable, Sendable {
     var maxOffsetSeconds = 60
@@ -146,6 +171,17 @@ enum BazarrPaths {
         let c = components(p)
         guard c.count > 1 else { return "" }
         return "/" + c.dropLast().joined(separator: "/")
+    }
+    /// The name of the folder a file sits in ("1408.(2007)"). Bazarr reports the Sync reference files under a
+    /// different mount than the video ("/media/filme/…" vs "/movies/…"), so folders are compared by name.
+    nonisolated static func folderName(_ p: String) -> String {
+        let c = components(p)
+        return c.count > 1 ? c[c.count - 2] : ""
+    }
+    /// Both files sit in a folder of the same name (the title's own folder, whatever the mount).
+    nonisolated static func sameFolderName(_ a: String, _ b: String) -> Bool {
+        let x = folderName(a), y = folderName(b)
+        return !x.isEmpty && x == y
     }
     nonisolated static let subtitleExtensions: Set<String> = ["srt", "ass", "ssa", "sub", "idx", "vtt", "smi", "txt", "sup"]
     nonisolated static func isSubtitleFile(_ p: String) -> Bool {
