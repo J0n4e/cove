@@ -363,19 +363,25 @@ enum ItemAdminAPI {
     /// The scan is finished for our purposes when the set changed at all (new, removed or renamed tracks).
     nonisolated static func subtitlesChanged(before: [String], after: [String]) -> Bool { before != after }
 
-    /// The toast after the scan.
+    /// The toast after the scan. Always "reloaded": an edited or re-synced file is the same track, so "no new
+    /// subtitles" would mislead.
     nonisolated static func subtitleScanMessage(found: Int, name: String) -> String {
-        if found <= 0 { return "No new subtitles found for \u{201C}\(name)\u{201D}" }
-        return "Found \(found) new subtitle\(found == 1 ? "" : "s") for \u{201C}\(name)\u{201D}"
+        "Subtitles reloaded for \u{201C}\(name)\u{201D}" + (found > 0 ? " \u{00B7} \(found) new" : "")
+    }
+
+    /// What tells that the scan touched the items: their subtitle tracks plus each item's DateModified / Etag.
+    nonisolated static func scanSignature(_ items: [[String: Any]]) -> String {
+        let stamps = items.map { "\($0["Id"] as? String ?? ""):\($0["DateModified"] as? String ?? ""):\($0["Etag"] as? String ?? "")" }
+        return (stamps.sorted() + subtitleSet(items)).joined(separator: "\n")
     }
 
     /// The records whose subtitles are watched: the item itself, or a show's / season's episodes.
     nonisolated static func subtitleWatchPath(itemId: String, userId: String, folder: Bool) -> String {
         if folder {
             return "/Users/\(p(userId))/Items?ParentId=\(p(itemId))&Recursive=true&IncludeItemTypes=Episode"
-                + "&Fields=MediaSources,MediaStreams&Limit=500"
+                + "&Fields=MediaSources,MediaStreams,DateModified,Etag&Limit=500"
         }
-        return "/Users/\(p(userId))/Items/\(p(itemId))?Fields=MediaSources,MediaStreams"
+        return "/Users/\(p(userId))/Items/\(p(itemId))?Fields=MediaSources,MediaStreams,DateModified,Etag"
     }
 
     // MARK: Menu + messages

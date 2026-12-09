@@ -21,7 +21,7 @@ final class SubtitleScanReloadTests: XCTestCase {
         let after = API.subtitleSet([item([sub(2, "eng"), sub(3, "ger", ext: true, path: "/m/a.de.srt")])])
         XCTAssertTrue(API.subtitlesChanged(before: before, after: after))
         XCTAssertEqual(API.newSubtitleCount(before: before, after: after), 1)
-        XCTAssertEqual(API.subtitleScanMessage(found: 1, name: "X"), "Found 1 new subtitle for \u{201C}X\u{201D}")
+        XCTAssertEqual(API.subtitleScanMessage(found: 1, name: "X"), "Subtitles reloaded for \u{201C}X\u{201D} \u{00B7} 1 new")
     }
 
     func testRenumberedTracksAreNotNew() {
@@ -38,14 +38,37 @@ final class SubtitleScanReloadTests: XCTestCase {
         let s = API.subtitleSet([item([sub(2, "eng"), sub(3, "fre", ext: true, path: "/m/a.fr.srt")])])
         XCTAssertFalse(API.subtitlesChanged(before: s, after: s))
         XCTAssertEqual(API.newSubtitleCount(before: s, after: s), 0)
-        XCTAssertEqual(API.subtitleScanMessage(found: 0, name: "X"), "No new subtitles found for \u{201C}X\u{201D}")
-        XCTAssertEqual(API.subtitleScanMessage(found: 2, name: "X"), "Found 2 new subtitles for \u{201C}X\u{201D}")
+        // A re-synced file is the same track: still "reloaded", never "no new subtitles"
+        XCTAssertEqual(API.subtitleScanMessage(found: 0, name: "X"), "Subtitles reloaded for \u{201C}X\u{201D}")
+        XCTAssertFalse(API.subtitleScanMessage(found: 0, name: "X").contains("No new"))
         XCTAssertTrue(API.subtitleSet([["Id": "m1"]]).isEmpty)
+    }
+
+    func testScanSignatureSeesDateModified() {
+        var a = item([sub(2, "eng", ext: true, path: "/m/a.en.srt")]); a["DateModified"] = "2026-01-01T00:00:00Z"
+        var b = a; b["DateModified"] = "2026-01-02T00:00:00Z"
+        XCTAssertNotEqual(API.scanSignature([a]), API.scanSignature([b]))
+        XCTAssertEqual(API.newSubtitleCount(before: API.subtitleSet([a]), after: API.subtitleSet([b])), 0)
+    }
+
+    // MARK: Cue cache
+
+    func testCueCacheForgetsAllTracksOfTheItems() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subscan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let c = SubtitleCache(dir: dir)
+        let keys = ["https://srv|m1|s1|2", "https://srv|m1|s1|3|ext~srt~ger~GER~", "https://srv|m1|s2|2",
+                    "https://srv|ep1|s9|4", "https://srv|m10|s1|2", "https://other|m1|s1|2"]
+        for k in keys { try "1\n00:00:01,000 --> 00:00:02,000\nHi\n".write(to: c.file(k), atomically: true, encoding: .utf8) }
+        XCTAssertEqual(c.removeItems(server: "https://SRV", itemIds: ["m1", "ep1"]), 4)
+        let left = Set((try FileManager.default.contentsOfDirectory(atPath: dir.path)).compactMap(SubtitleCache.key(ofFile:)))
+        XCTAssertEqual(left, ["https://srv|m10|s1|2", "https://other|m1|s1|2"])
+        XCTAssertEqual(c.removeItems(server: "https://srv", itemIds: []), 0)
     }
 
     func testWatchPathsForItemAndShow() {
         XCTAssertEqual(API.subtitleWatchPath(itemId: "m1", userId: "u", folder: false),
-                       "/Users/u/Items/m1?Fields=MediaSources,MediaStreams")
+                       "/Users/u/Items/m1?Fields=MediaSources,MediaStreams,DateModified,Etag")
         let p = API.subtitleWatchPath(itemId: "s1", userId: "u", folder: true)
         XCTAssertTrue(p.contains("ParentId=s1") && p.contains("IncludeItemTypes=Episode") && p.contains("MediaSources"))
     }
@@ -70,12 +93,31 @@ final class SubtitleScanReloadTests: XCTestCase {
         let svc = try source("Sources/Admin/ItemAdminService.swift")
         let s = try XCTUnwrap(svc.range(of: "static func scanSubtitles"))
         let rest = String(svc[s.lowerBound...])
-        let poll = try XCTUnwrap(rest.range(of: "subtitlesChanged"))
+        let poll = try XCTUnwrap(rest.range(of: "scanSignature"))
+        let forget = try XCTUnwrap(rest.range(of: "emby.forgetSubtitles(ids)"))
+        let player = try XCTUnwrap(rest.range(of: "reloadSubtitles(emby"))
         let reload = try XCTUnwrap(rest.range(of: "await reloadItem"))
-        XCTAssertLessThan(poll.lowerBound, reload.lowerBound)
+        XCTAssertLessThan(poll.lowerBound, forget.lowerBound)
+        XCTAssertLessThan(forget.lowerBound, player.lowerBound)
+        XCTAssertLessThan(player.lowerBound, reload.lowerBound)
         XCTAssertTrue(rest.contains("Task.sleep(for: .seconds(2))"))
+        // Always forgets (not only when new tracks appeared): no guard on `found` before it
+        XCTAssertFalse(String(rest[..<forget.lowerBound]).contains("found >"))
+
+        let emby = try source("Sources/Emby.swift")
+        let f = try XCTUnwrap(emby.range(of: "func forgetSubtitles"))
+        let fb = String(emby[f.lowerBound...].prefix(600))
+        XCTAssertTrue(fb.contains("SubtitleCache.shared.removeItems") && fb.contains("subtitleFingerprints[k] = nil"))
+
+        // The player reloads its Cove-drawn cues in place, from where it is
+        let pm = try source("Sources/PlayerModel.swift")
+        let r = try XCTUnwrap(pm.range(of: "func reloadSubtitles"))
+        let rb = String(pm[r.lowerBound...].prefix(600))
+        XCTAssertTrue(rb.contains("loadCues(emby, r.item.id, r.sourceId, s, from: now)"))
+        XCTAssertTrue(rb.contains("!cues.isEmpty || subFetching"))
+        XCTAssertTrue(pm.contains("Self.live.add(self)"))
 
         XCTAssertTrue(try source("Sources/Classic/ClassicDetail.swift").contains("model.reloadKeepingChoices()"))
-        XCTAssertTrue(try source("Sources/Help/HelpTopics.swift").contains("The page updates by itself"))
+        XCTAssertTrue(try source("Sources/Help/HelpTopics.swift").contains("also reloads subtitles you edited or re-synced"))
     }
 }

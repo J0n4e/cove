@@ -126,8 +126,9 @@ enum ItemAdminWindows {
         case .editMetadata: MetadataEditorWindow.open(item.id, name: item.Name, emby: emby, onChange: onChange)
         case .refresh: refresh(item, emby: emby, onChange: onChange)
         case .subtitles:
-            // One click, no window: the scan picks up subtitle files added next to the video. The server scans after
-            // answering, so scanSubtitles polls the tracks until they change, then the page reloads (keeping its picks)
+            // One click, no window: the scan picks up subtitle files added next to the video and edited / re-synced
+            // ones. scanSubtitles waits for the server's scan, forgets Cove's cached cues of the item (and of a
+            // show's episodes), reloads an open player's cues; then the page reloads (keeping its picks)
             Task {
                 emby.toast = Emby.Toast(text: "Looking for new subtitles…", icon: "captions.bubble")
                 let r = await ItemAdminService.scanSubtitles(item, emby: emby)
@@ -135,7 +136,7 @@ enum ItemAdminWindows {
                     emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
                 } else {
                     emby.toast = Emby.Toast(text: ItemAdminAPI.subtitleScanMessage(found: r.found, name: item.Name),
-                                            icon: r.found > 0 ? "checkmark.circle.fill" : "info.circle")
+                                            icon: "checkmark.circle.fill")
                     onChange()
                 }
             }
