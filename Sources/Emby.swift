@@ -1744,6 +1744,16 @@ final class Emby: ObservableObject {
         }
     }
 
+    /// Look for new subtitles: forget everything kept about these items' subtitles, the downloaded cues on disk
+    /// (all sources and tracks; cachedCues has no memory layer) and the noted track identities, so the next
+    /// playback reads the edited or re-synced file again.
+    func forgetSubtitles(_ itemIds: Set<String>) {
+        SubtitleCache.shared.removeItems(server: server, itemIds: itemIds)
+        for k in subtitleFingerprints.keys {
+            if let id = k.split(separator: "|").first, itemIds.contains(String(id)) { subtitleFingerprints[k] = nil }
+        }
+    }
+
     /// A whole track downloaded before.
     func cachedCues(_ itemId: String, _ sourceId: String?, _ index: Int) -> [Cue]? {
         guard let sourceId, let f = cueFile(itemId, sourceId, index), let text = try? String(contentsOf: f, encoding: .utf8) else { return nil }

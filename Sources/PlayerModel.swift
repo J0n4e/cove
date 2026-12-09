@@ -77,6 +77,17 @@ final class PlayerModel: ObservableObject {
     /// This film's stream brought no subtitle rendition once: later tracks are downloaded instead
     var inStreamUnsupported = false
     var embyRef: Emby? { emby }
+    /// Open players (weak), so Look for new subtitles can reload the cues of one playing the scanned item
+    static let live = NSHashTable<PlayerModel>.weakObjects()
+    /// The track Cove draws itself is one of `itemIds`: note the fresh track identities and download its cues
+    /// again from the current position, so a re-synced file's new timing applies without restarting.
+    @discardableResult
+    func reloadSubtitles(_ emby: Emby, itemIds: Set<String>, streams fresh: [MStream]? = nil) -> Bool {
+        guard let r = req, itemIds.contains(r.item.id), let s = sub, !cues.isEmpty || subFetching else { return false }
+        if let fresh { emby.noteSubtitleStreams(r.item.id, r.sourceId, fresh) }
+        loadCues(emby, r.item.id, r.sourceId, s, from: now)
+        return true
+    }
     var currentRequest: PlayRequest? { req }
     // ↑ in-stream subtitles
     // AirPlay video (Player/AirPlay.swift) ↓
@@ -171,6 +182,7 @@ final class PlayerModel: ObservableObject {
     /// `seek`: the position a restart keeps (nil: a new start, which uses the request's resume point).
     func start(_ emby: Emby, _ req: PlayRequest, direct: Bool = true, seek: Double? = nil) async {
         stop()
+        Self.live.add(self)
         pendingSeek = Self.effectiveStart(keep: seek, requestStart: req.start)
         startGen += 1
         let gen = startGen

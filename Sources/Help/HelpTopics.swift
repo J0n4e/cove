@@ -540,7 +540,7 @@ enum HelpTopics {
                     HelpSection(heading: "The ⋯ menu", blocks: [
                         .bullets(["Edit metadata…: title, story, dates, genres and other fields.",
                                   "Refresh metadata…: fetch the information and images again.",
-                                  "Look for new subtitles: one click; picks up subtitle files you added next to the video (movies, shows, seasons, episodes).",
+                                  "Look for new subtitles: one click; picks up subtitle files you added next to the video (movies, shows, seasons, episodes). Look for new subtitles also reloads subtitles you edited or re-synced. The page updates by itself after the scan (a few seconds), and a title that is playing gets the new timing without restarting.",
                                   "Identify…: search by name, year or IMDb/TMDb/TVDb id and pick the right match (movies and shows).",
                                   "Edit images…: change the poster, backdrops, logo and more.",
                                   "Open in web dashboard.",

@@ -170,6 +170,18 @@ final class DetailModel: ObservableObject {
         if !episode { similar = sim }
     }
 
+    /// Reload after an admin change, keeping the version, audio, subtitle and season picked on the page (each only
+    /// when it still exists in the fresh item).
+    func reloadKeepingChoices() async {
+        let keepSrc = src?.Id, keepAudio = audioIdx, keepSub = subIdx, keepSeason = season
+        await load()
+        guard !Task.isCancelled else { return }
+        if let keepSrc, let i = sources.firstIndex(where: { $0.Id == keepSrc }) { srcIdx = i }
+        if streams("Audio").contains(where: { $0.Index == keepAudio }) { audioIdx = keepAudio }
+        if keepSub < 0 || streams("Subtitle").contains(where: { $0.Index == keepSub }) { subIdx = keepSub }
+        if let keepSeason { season = keepSeason }
+    }
+
     /// `run()` when `go`, else `empty` (a request a page of this kind doesn't make).
     nonisolated static func when<T>(_ go: Bool, _ empty: T, _ run: () async -> T) async -> T {
         if go { return await run() }
