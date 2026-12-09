@@ -1,0 +1,74 @@
+import SwiftUI
+
+/// Settings → Connect → Bazarr (admins only): address + API key (sealed on this Mac, one Bazarr per Mac),
+/// Test connection (Bazarr's version), "Follow Bazarr changes live" and the live status line.
+/// Connection: Integrations/Bazarr/BazarrClient.swift; live: BazarrLive.swift; window: Glass3DBazarrWindow.swift.
+struct BazarrSettingsSection: View {
+    @ObservedObject private var profile = ProfileModel.shared
+    @ObservedObject private var conn = BazarrConnection.shared
+    @ObservedObject private var live = BazarrLive.shared
+    @AppStorage(BazarrConnection.liveKey) private var follow = true
+    @State private var addressDraft = BazarrConnection.shared.address
+    @State private var keyDraft = ""
+    @State private var testing = false
+
+    var body: some View {
+        if profile.admin == true {
+            PrefSection(title: "Bazarr") {
+                PrefRow(label: "Address") {
+                    TextField("https://bazarr.example.com", text: $addressDraft).textFieldStyle(.roundedBorder).frame(width: 260)
+                        .onSubmit { conn.saveAddress(addressDraft) }
+                }
+                PrefRow(label: "API key") {
+                    HStack(spacing: Glass3DTokens.Space.s) {
+                        SecureField(conn.hasKey ? "Saved \u{2014} paste a new one to replace it" : "Bazarr's API key", text: $keyDraft)
+                            .textFieldStyle(.roundedBorder).frame(width: 260)
+                        Button("Save") { save() }
+                            .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || BazarrAPI.normalizedAddress(addressDraft) == nil)
+                    }
+                }
+                BazarrStatusRow(conn: conn, testing: $testing, addressDraft: addressDraft)
+                PrefRow(label: "Live") {
+                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                        Toggle(isOn: $follow) { Text("Follow Bazarr changes live") }.toggleStyle(.checkbox)
+                            .onChange(of: follow) { _, _ in BazarrLive.shared.evaluate() }
+                        Text(live.statusLine).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                    }
+                }
+                PrefNote("Admins: a movie's or episode's \u{22EF} \u{2192} Subtitles (Bazarr)\u{2026} opens Bazarr's subtitles for it: manual search, Sync, Translate, Search missing, Scan disk and Delete. The API key is in Bazarr under Settings \u{2192} General \u{2192} Security; it is kept sealed on this Mac. With Follow Bazarr changes live on, changes made in Bazarr's own page show in Cove within seconds.")
+            }
+            .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
+        }
+    }
+
+    private func save() {
+        conn.saveAddress(addressDraft); conn.setKey(keyDraft); keyDraft = ""
+        addressDraft = conn.address
+        testing = true
+        Task { await conn.test(); testing = false; BazarrLive.shared.evaluate() }
+    }
+}
+
+/// Status + Test connection / Disconnect.
+private struct BazarrStatusRow: View {
+    @ObservedObject var conn: BazarrConnection
+    @Binding var testing: Bool
+    let addressDraft: String
+    var body: some View {
+        PrefRow(label: "Status") {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+                Text(conn.status ?? (conn.configured ? "Saved \u{2014} click Test connection" : "Not connected"))
+                    .foregroundColor(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
+                if conn.configured {
+                    HStack(spacing: Glass3DTokens.Space.s) {
+                        Button(testing ? "Testing\u{2026}" : "Test connection") {
+                            conn.saveAddress(addressDraft)
+                            testing = true; Task { await conn.test(); testing = false }
+                        }.disabled(testing)
+                        Button("Disconnect") { conn.disconnect() }
+                    }
+                }
+            }
+        }
+    }
+}

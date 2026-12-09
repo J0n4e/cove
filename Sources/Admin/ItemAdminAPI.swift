@@ -386,12 +386,13 @@ enum ItemAdminAPI {
 
     // MARK: Menu + messages
 
-    enum Action: String, CaseIterable { case editMetadata, refresh, subtitles, identify, images, web, missingPosters, missingBackdrops
+    enum Action: String, CaseIterable { case editMetadata, refresh, subtitles, bazarr, identify, images, web, missingPosters, missingBackdrops
         var title: String {
             switch self {
             case .editMetadata: return "Edit metadata…"
             case .refresh: return "Refresh metadata…"
             case .subtitles: return "Look for new subtitles"
+            case .bazarr: return "Subtitles (Bazarr)\u{2026}"
             case .identify: return "Identify…"
             case .images: return "Edit images…"
             case .web: return "Open in web dashboard"
@@ -404,11 +405,13 @@ enum ItemAdminAPI {
     static let detailTypes: Set<String> = ["Movie", "Series", "Season", "Episode", "BoxSet"]
 
     /// The ⋯ menu on a detail page: nothing for non-admins (or unknown role) and other item kinds.
-    nonisolated static func detailMenu(type: String?, admin: Bool?) -> [Action] {
+    /// `bazarr`: Bazarr is connected (Settings → Connect → Bazarr); adds Subtitles (Bazarr)… on movies and episodes.
+    nonisolated static func detailMenu(type: String?, admin: Bool?, bazarr: Bool = false) -> [Action] {
         guard admin == true, let type, detailTypes.contains(type) else { return [] }
         // Look for new subtitles: a one-click "Scan for new and updated files" (subtitle files added by hand), only
         // where there are video files: movies, episodes, seasons and series (owner)
-        let subs: [Action] = type == "BoxSet" ? [] : [.subtitles]
+        var subs: [Action] = type == "BoxSet" ? [] : [.subtitles]
+        if bazarr && (type == "Movie" || type == "Episode") { subs.append(.bazarr) }
         return searchKind(type) != nil ? [.editMetadata, .refresh] + subs + [.identify, .images, .web]
                                        : [.editMetadata, .refresh] + subs + [.images, .web]
     }
