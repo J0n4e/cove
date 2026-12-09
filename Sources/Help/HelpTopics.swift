@@ -628,7 +628,7 @@ enum HelpTopics {
                     ]),
                   ]),
         HelpTopic(id: "bazarr", group: .admin, title: "Bazarr", symbol: "captions.bubble",
-                  intro: "With Bazarr connected, admins can search, download, sync, translate and delete a title's subtitles from Cove. Movies and episodes, on Emby and Jellyfin alike: Bazarr works on the files. It works whatever feeds Bazarr (Radarr and Sonarr, or nexcrate).",
+                  intro: "With Bazarr connected, admins can search, download, sync, translate and delete a title's subtitles from Cove. Movies and episodes, on Emby and Jellyfin alike: Bazarr works on the files. It works whatever feeds Bazarr (Radarr and Sonarr, or nexcrate), in the top bar and the side panel layout alike.",
                   sections: [
                     HelpSection(heading: "Set up", blocks: [
                         .bullets(["Enter Bazarr's address, paste its API key (Bazarr → Settings → General → Security) and click Save.",

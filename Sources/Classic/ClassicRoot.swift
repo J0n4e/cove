@@ -19,6 +19,9 @@ struct ClassicRootView: View {
         }
         // A server or user change (switch, sign-in, sign-out) always starts on Home
         .onChange(of: emby.server + "|" + emby.userId) { ClassicNavState.shared.reset() }
+        // The user's role (admin features: Bazarr, Manage server, alerts) for every layout, not only where the
+        // top-bar profile circle exists; retried if the read fails (Glass3DProfileModel.ensureLoaded)
+        .task(id: emby.server + "|" + emby.userId + "|\(emby.loggedIn)") { await ProfileModel.shared.ensureLoaded(emby) }
         .onChange(of: emby.playing?.id) { _, id in
             PlaybackFlag.shared.active = id != nil
         }

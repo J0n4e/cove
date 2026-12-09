@@ -266,7 +266,12 @@ final class ProfileModel: ObservableObject {
         var r = URLRequest(url: u, timeoutInterval: 10)
         emby.authorize(&r)
         guard let (data, resp) = try? await Net.session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
-              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            // Failed: not marked as loaded, so the next try (ensureLoaded, Settings, ⋯ menu) asks again
+            if key == loadedFor { loadedFor = "" }
+            DebugLog.write("profile: user read failed, role unknown (will retry)")
+            return
+        }
         guard key == loadedFor else { return }   // switched meanwhile
         if let n = j["Name"] as? String, !n.isEmpty { name = n }
         admin = StatsDecode.isAdministrator(data)
@@ -276,6 +281,23 @@ final class ProfileModel: ObservableObject {
             let img = await ImageCache.shared.image(url)
             if key == loadedFor { image = img }
         } else { image = nil }
+    }
+
+    /// The one place the admin flag is read, whatever the layout (top bar or side panel): ClassicRootView runs this
+    /// after sign-in and every server/user switch. Up to 3 tries, a few seconds apart, until the role is known.
+    func ensureLoaded(_ emby: Emby) async {
+        for attempt in 0..<3 {
+            if Task.isCancelled || !emby.loggedIn { return }
+            await load(emby)
+            if admin != nil { return }
+            try? await Task.sleep(for: .seconds(Double(3 * (attempt + 1))))
+        }
+    }
+
+    /// Opening Settings or the ⋯ menu while the role is still unknown asks again (no-op once known).
+    func refreshIfUnknown(_ emby: Emby) {
+        guard admin == nil, emby.loggedIn else { return }
+        Task { await load(emby) }
     }
 
     /// After a picture change: new link (revision) and a fresh read of the tag.
