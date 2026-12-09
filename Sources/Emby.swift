@@ -796,6 +796,7 @@ final class Emby: ObservableObject {
         resetSession()
         token = ""; userId = ""
         d.removeObject(forKey: "token"); d.removeObject(forKey: "uid")
+        BazarrLive.shared.stop("signed out")   // Bazarr's live connection is for signed-in admins only
     }
 
     /// Turns a server answer into Cove's data away from the main thread: a big answer (a library page,

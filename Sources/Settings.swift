@@ -1116,6 +1116,7 @@ struct ServerSettings: View {
         }
         NexcrateSettingsSection()   // Delete… through nexcrate (Glass3DDeleteEverywhere.swift)
         NexviewSettingsSection()    // Cleanup's "Requested by" (Glass3DNexviewSettings.swift)
+        BazarrSettingsSection()     // Subtitles (Bazarr)… for admins (Glass3DBazarrSettings.swift)
         PrefSection(title: "Trakt", last: true) {
             PrefRow(label: "Ratings") {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {

@@ -270,6 +270,7 @@ final class ProfileModel: ObservableObject {
         guard key == loadedFor else { return }   // switched meanwhile
         if let n = j["Name"] as? String, !n.isEmpty { name = n }
         admin = StatsDecode.isAdministrator(data)
+        BazarrLive.shared.install(emby)   // Bazarr's live connection: admins with Bazarr connected (BazarrLive.swift)
         imageTag = (j["PrimaryImageTag"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         if let url = avatarURL(server: emby.server, userId: emby.userId, tag: imageTag) {
             let img = await ImageCache.shared.image(url)
