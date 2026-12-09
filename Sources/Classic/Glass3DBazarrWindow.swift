@@ -145,11 +145,11 @@ final class BazarrWindowModel: ObservableObject {
         Task { @MainActor in
             let (c, d) = await conn.send(BazarrAPI.syncReferences(t, path: p))
             guard (200..<300).contains(c) else { return }
-            // Other subtitle files only from the title's own folder (never another film's file)
-            references = BazarrDecode.syncReferences(d).filter { r in
-                r.kind != .externalSubtitle
-                    || (r.value != p && BazarrPaths.folder(r.value) == BazarrPaths.folder(mediaPath))
-            }
+            // Other subtitle files only from the title's own folder (never another film's file); Bazarr gives
+            // their paths under another mount, so the folder is compared by name (BazarrSyncRefs)
+            references = BazarrSyncRefs.usable(BazarrDecode.syncReferences(d), syncing: p, mediaPath: mediaPath)
+            // Start on an existing subtitle when the title has one (owner); still changeable
+            syncRef = BazarrSyncRefs.defaultChoice(references, language: sub.name)
         }
     }
 
