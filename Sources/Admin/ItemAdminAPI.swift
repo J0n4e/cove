@@ -322,6 +322,62 @@ enum ItemAdminAPI {
         return date + "|" + tags.joined(separator: ";")
     }
 
+    // MARK: Look for new subtitles
+
+    /// One subtitle track as the server lists it, without its Index: a new file renumbers the tracks after it, and
+    /// a renumbered track is not a new one. Source + external/embedded + codec + language + path + title.
+    nonisolated static func subtitleIdentity(source: String, _ s: [String: Any]) -> String {
+        let ext = (s["IsExternal"] as? Bool) == true ? "ext" : "emb"
+        return [source, ext, s["Codec"] as? String ?? "", (s["Language"] as? String ?? "").lowercased(),
+                s["Path"] as? String ?? "", s["DisplayTitle"] as? String ?? "", s["Title"] as? String ?? ""]
+            .joined(separator: "~")
+    }
+
+    /// The subtitle tracks of every item in `items` (raw records with MediaSources), as identities.
+    /// Emby and Jellyfin both send MediaSources[].MediaStreams[] with Type "Subtitle".
+    nonisolated static func subtitleSet(_ items: [[String: Any]]) -> [String] {
+        var out: [String] = []
+        for it in items {
+            let owner = it["Id"] as? String ?? ""
+            for src in it["MediaSources"] as? [[String: Any]] ?? [] {
+                let sid = owner + "/" + (src["Id"] as? String ?? "")
+                for s in src["MediaStreams"] as? [[String: Any]] ?? [] where s["Type"] as? String == "Subtitle" {
+                    out.append(subtitleIdentity(source: sid, s))
+                }
+            }
+        }
+        return out.sorted()
+    }
+
+    /// How many tracks `after` has that `before` didn't (counted per identity, so two equal new files count twice).
+    nonisolated static func newSubtitleCount(before: [String], after: [String]) -> Int {
+        var left: [String: Int] = [:]
+        for b in before { left[b, default: 0] += 1 }
+        var n = 0
+        for a in after {
+            if let c = left[a], c > 0 { left[a] = c - 1 } else { n += 1 }
+        }
+        return n
+    }
+
+    /// The scan is finished for our purposes when the set changed at all (new, removed or renamed tracks).
+    nonisolated static func subtitlesChanged(before: [String], after: [String]) -> Bool { before != after }
+
+    /// The toast after the scan.
+    nonisolated static func subtitleScanMessage(found: Int, name: String) -> String {
+        if found <= 0 { return "No new subtitles found for \u{201C}\(name)\u{201D}" }
+        return "Found \(found) new subtitle\(found == 1 ? "" : "s") for \u{201C}\(name)\u{201D}"
+    }
+
+    /// The records whose subtitles are watched: the item itself, or a show's / season's episodes.
+    nonisolated static func subtitleWatchPath(itemId: String, userId: String, folder: Bool) -> String {
+        if folder {
+            return "/Users/\(p(userId))/Items?ParentId=\(p(itemId))&Recursive=true&IncludeItemTypes=Episode"
+                + "&Fields=MediaSources,MediaStreams&Limit=500"
+        }
+        return "/Users/\(p(userId))/Items/\(p(itemId))?Fields=MediaSources,MediaStreams"
+    }
+
     // MARK: Menu + messages
 
     enum Action: String, CaseIterable { case editMetadata, refresh, subtitles, identify, images, web, missingPosters, missingBackdrops

@@ -107,6 +107,48 @@ enum ItemAdminService {
         return false
     }
 
+    /// The subtitle tracks of the item (or a show's / season's episodes), read fresh from the server (no cache:
+    /// Net.session ignores the URL cache). nil when the server can't be read.
+    static func subtitleSet(_ item: Item, emby: Emby) async -> [String]? {
+        let folder = item.isSeries || item.`Type` == "Season"
+        var out: [String]?
+        let path = ItemAdminAPI.subtitleWatchPath(itemId: item.id, userId: emby.userId, folder: folder)
+        _ = await send(.init(method: "GET", path: path), emby: emby, action: "read the subtitles", timeout: 20) { d in
+            let j = try? JSONSerialization.jsonObject(with: d)
+            if folder { out = ((j as? [String: Any])?["Items"] as? [[String: Any]]).map(ItemAdminAPI.subtitleSet) }
+            else { out = (j as? [String: Any]).map { ItemAdminAPI.subtitleSet([$0]) } }
+        }
+        return out
+    }
+
+    /// Look for new subtitles. The server's Refresh answers at once and scans afterwards, so the page used to
+    /// reload before the new tracks existed. Here: read the subtitle tracks, start the scan, then read them again
+    /// every 2 s (up to 60 s) until they change; then tell the pages (the item is read again) and report.
+    /// Returns an error sentence, or how many new tracks were found.
+    static func scanSubtitles(_ item: Item, emby: Emby, seconds: Int = 60) async -> (error: String?, found: Int) {
+        let before = await subtitleSet(item, emby: emby)
+        if let err = await send(ItemAdminAPI.refresh(itemId: item.id, mode: .scan, replaceImages: false),
+                                emby: emby, action: "look for new subtitles") { return (err, 0) }
+        var after = before
+        var waited = 0
+        while waited < seconds {
+            try? await Task.sleep(for: .seconds(2)); waited += 2
+            if Task.isCancelled { break }
+            guard let now = await subtitleSet(item, emby: emby) else { continue }
+            after = now
+            if let before, ItemAdminAPI.subtitlesChanged(before: before, after: now) {
+                // More files may land in the same scan: one more look, then stop
+                try? await Task.sleep(for: .seconds(2))
+                if let again = await subtitleSet(item, emby: emby) { after = again }
+                break
+            }
+        }
+        // Fresh copy to every page. The app keeps no item cache (full() always asks the server); the noted subtitle
+        // fingerprints stay on purpose: an open player still plays the old numbering, and play notes the new ones
+        await reloadItem(item.id, emby: emby)
+        return (nil, ItemAdminAPI.newSubtitleCount(before: before ?? [], after: after ?? []))
+    }
+
     static func openWeb(_ id: String, emby: Emby) {
         let sid = UserDefaults.standard.string(forKey: "serverId-" + emby.server.lowercased())
         if let u = ItemAdminAPI.webURL(server: emby.server, itemId: id, jellyfin: emby.isJellyfin, serverId: sid) {

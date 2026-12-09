@@ -548,7 +548,7 @@ struct ClassicDetailView: View {
                 .classicGlassPill(size: DetailInfoPanel.buttonHeight).glass3DRoundOutline()
             }.buttonStyle(HoverButton()).helpLabel(fav ? "Remove from Favorites" : "Add to Favorites")
             // Admins: the ⋯ tools right after ♡, with the other actions (owner), before the divider and ★
-            ItemAdminButton(item: item) { Task { await model.load() } }
+            ItemAdminButton(item: item) { Task { await model.reloadKeepingChoices() } }
             // v1.18.4: information after the actions: your ★ rating at the END, set apart by a thin divider
             if RatingButton.isShown(item: item, full: model.full) { DetailRatingTail(item: item, full: model.full) }
         }
