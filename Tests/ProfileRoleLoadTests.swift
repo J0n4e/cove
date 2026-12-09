@@ -9,7 +9,7 @@ final class ProfileRoleLoadTests: XCTestCase {
 
     func testRootLoadsRoleForEveryLayout() throws {
         let s = try src("Sources/Classic/ClassicRoot.swift")
-        XCTAssertTrue(s.contains("ProfileModel.shared.ensureLoaded(emby)"), "role must load at the root, not only in the top bar")
+        XCTAssertTrue(s.contains("ProfileModel.shared.ensureLoaded(emby)") && s.contains(".modifier(ProfileRoleLoader(emby: emby))"), "role must load at the root, not only in the top bar")
     }
 
     func testFailedReadIsRetried() throws {
