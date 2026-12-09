@@ -90,10 +90,10 @@ final class BazarrWindowModel: ObservableObject {
     }
 
     private func apply(_ m: BazarrMatch) {
-        let path: String, all: [BazarrSubtitle], miss: [BazarrLanguage]
+        var path = "", all: [BazarrSubtitle] = [], miss: [BazarrLanguage] = []
         switch m {
-        case .movie(let mv): (path, all, miss) = (mv.path, mv.subtitles, mv.missing)
-        case .episode(let e, _): (path, all, miss) = (e.path, e.subtitles, e.missing)
+        case .movie(let mv): path = mv.path; all = mv.subtitles; miss = mv.missing
+        case .episode(let e, _): path = e.path; all = e.subtitles; miss = e.missing
         case .notFound: return
         }
         mediaPath = path
@@ -213,7 +213,7 @@ struct BazarrWindowView: View {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
                 ItemAdminHeader(title: "Subtitles", subtitle: model.item.Name)
                 switch model.phase {
-                case .loading: SkeletonShimmer().frame(height: 120)
+                case .loading: SkeletonShimmer().frame(height: 120).skeletonCrossfade()
                 case .notFound(let why):
                     EmptyState(symbol: "questionmark.folder", title: "Not in Bazarr", message: why, compact: true)
                         .frame(maxWidth: .infinity)

@@ -36,7 +36,10 @@ enum BazarrAPI {
     nonisolated static func normalizedAddress(_ raw: String) -> String? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") { s = "https://" + s }
+        if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") {
+            if s.contains("://") { return nil }   // another scheme (ftp://…)
+            s = "https://" + s
+        }
         while s.hasSuffix("/") { s.removeLast() }
         if s.lowercased().hasSuffix("/api") { s.removeLast(4) }
         while s.hasSuffix("/") { s.removeLast() }
