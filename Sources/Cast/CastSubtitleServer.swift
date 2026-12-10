@@ -196,10 +196,11 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Serves `vtt` at a new unguessable path and returns its URL for the TV (nil: no server / no LAN address).
     /// `tv`: the Cast device's IPv4, `local`: this Mac's address on the connection to it (best when known).
     func serve(_ vttText: String, tv: String?, local: String?) async -> URL? {
-        guard let port = await start() else { return nil }
         let host: String? = (local.flatMap { CastLAN.v4($0) != nil && !CastLAN.isLoopback($0) ? $0 : nil })
             ?? CastLAN.pick(tv: tv, CastLAN.interfaces())
         guard let host else { DebugLog.write("cast: no LAN address for the subtitle server"); return nil }
+        // Listens only on this address (the network the TV is on), not on every interface (VPN, Thunderbolt…)
+        guard let port = await start(bindTo: host) else { return nil }
         let t = CastHTTP.newToken()
         let body = Data(vttText.utf8)
         queue.sync { token = t; vtt = body; fetchesLogged = [] }
@@ -207,14 +208,33 @@ final class CastSubtitleServer: @unchecked Sendable {
         return URL(string: "http://\(host):\(port)\(CastHTTP.path(t))")
     }
 
-    /// Starts listening (port picked by the system); the port, or nil when it failed.
-    private func start() async -> UInt16? {
-        if let p = queue.sync(execute: { port }) { return p }
+    /// The address the listener is bound to (nil while stopped).
+    private var boundHost: String?
+
+    /// TCP parameters that bind the listener to one local address (port picked by the system).
+    static func listenParameters(host: String) -> NWParameters {
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: .any)
+        return params
+    }
+
+    /// Starts listening on `host` only (port picked by the system); the port, or nil when it failed. Already
+    /// listening on another address (the Mac changed networks): restarted on the new one.
+    private func start(bindTo host: String) async -> UInt16? {
+        let running: UInt16? = queue.sync {
+            if let p = port, boundHost == host { return p }
+            if listener != nil {
+                DebugLog.write("cast: local server moves to another network address")
+                listener?.cancel(); listener = nil; port = nil; boundHost = nil
+            }
+            return nil
+        }
+        if let running { return running }
         return await withCheckedContinuation { (cont: CheckedContinuation<UInt16?, Never>) in
             queue.async {
-                let params = NWParameters.tcp
-                params.allowLocalEndpointReuse = true
-                guard let l = try? NWListener(using: params, on: .any) else {
+                let params = Self.listenParameters(host: host)
+                guard let l = try? NWListener(using: params) else {
                     DebugLog.write("cast: subtitle server couldn't start"); cont.resume(returning: nil); return
                 }
                 var resumed = false
@@ -222,10 +242,10 @@ final class CastSubtitleServer: @unchecked Sendable {
                 l.stateUpdateHandler = { [weak self] st in
                     guard let self else { return }
                     switch st {
-                    case .ready: self.port = l.port?.rawValue; done(self.port)
+                    case .ready: self.port = l.port?.rawValue; self.boundHost = host; done(self.port)
                     case .failed(let e):
                         DebugLog.write("cast: subtitle server failed (\(e))")
-                        self.listener = nil; self.port = nil; l.cancel(); done(nil)
+                        self.listener = nil; self.port = nil; self.boundHost = nil; l.cancel(); done(nil)
                     case .cancelled: done(nil)
                     default: break
                     }
@@ -250,10 +270,11 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Serves an AirPlay master playlist (built by `master(subsURI)`) and its WebVTT rendition cut from `cues`.
     /// Returns the master's URL on this Mac's LAN address (nil: no server / no address).
     func serveHLS(master: (String) -> String?, cues: [Cue], duration: Double, offsetMs: Int, mpegts: Int) async -> URL? {
-        guard let port = await start() else { return nil }
+        // AirPlay doesn't say the receiver's address: the Mac's main LAN address (Wi-Fi / Ethernet), and only it
         guard let host = CastLAN.pick(tv: nil, CastLAN.interfaces()) else {
             DebugLog.write("airplay: no LAN address for the local HLS"); return nil
         }
+        guard let port = await start(bindTo: host) else { return nil }
         let t = CastHTTP.newToken()
         let base = "http://\(host):\(port)/hls/\(t)/"
         guard let m = master(base + "subs.m3u8") else { return nil }
@@ -282,7 +303,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             self.hlsToken = ""; self.hlsMaster = ""; self.hlsSubs = ""; self.hlsCues = []
             DebugLog.write("airplay: local HLS stopped")
             if self.token.isEmpty, self.listener != nil {
-                self.listener?.cancel(); self.listener = nil; self.port = nil
+                self.listener?.cancel(); self.listener = nil; self.port = nil; self.boundHost = nil
             }
         }
     }
@@ -311,7 +332,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             guard self.hlsToken.isEmpty else {   // AirPlay still uses the server: only the Cast subtitle goes
                 self.token = ""; self.vtt = Data(); return
             }
-            self.listener?.cancel(); self.listener = nil; self.port = nil
+            self.listener?.cancel(); self.listener = nil; self.port = nil; self.boundHost = nil
             self.token = ""; self.vtt = Data()
             DebugLog.write("cast: subtitle server stopped")
         }

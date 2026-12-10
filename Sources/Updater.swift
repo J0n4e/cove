@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Security
 import SwiftUI
 
 /// Checks GitHub for a newer full release, downloads it, swaps it in place of the running app and relaunches.
@@ -326,11 +327,16 @@ final class Updater: ObservableObject {
               let url = URL(string: asset.browser_download_url) else {
             fail("This release has no app download."); return
         }
+        // Only from GitHub over https (the API's link and its redirect to GitHub's download servers)
+        guard Self.isAllowedDownloadURL(url) else {
+            DebugLog.write("update: refused download host \(url.host ?? "?")")
+            fail("This release's download isn't on GitHub, so it won't be installed."); return
+        }
         guard let key = Self.signingKey else {
             fail("This copy of Cove can't check update signatures. Download the new version from GitHub instead."); return
         }
         guard let sigAsset = rel.assets.first(where: { $0.name == asset.name + ".sig" }),
-              let sigURL = URL(string: sigAsset.browser_download_url) else {
+              let sigURL = URL(string: sigAsset.browser_download_url), Self.isAllowedDownloadURL(sigURL) else {
             fail("This release isn't signed, so it won't be installed. Download it from GitHub if you trust it."); return
         }
         let target = Bundle.main.bundleURL
@@ -363,7 +369,11 @@ final class Updater: ObservableObject {
                d.dropFirst(7) != SHA256.hash(data: zipData).map({ String(format: "%02x", $0) }).joined() {
                 throw Err("The download is damaged (checksum mismatch).")
             }
-            let (sig, sresp) = try await URLSession.shared.data(for: URLRequest(url: sigURL, timeoutInterval: 20))
+            guard let (sig, sresp) = try? await ResponseCap.data(for: URLRequest(url: sigURL, timeoutInterval: 20),
+                                                                 session: Self.downloadSession,
+                                                                 limit: Self.maxSigBytes, what: "update signature") else {
+                throw Err("The update's signature couldn't be downloaded, so it was not installed.")
+            }
             guard (sresp as? HTTPURLResponse)?.statusCode == 200, key.isValidSignature(sig, for: zipData) else {
                 throw Err("The update's signature is not valid, so it was not installed.")
             }
@@ -377,6 +387,14 @@ final class Updater: ObservableObject {
             let found = (try? FileManager.default.contentsOfDirectory(at: out, includingPropertiesForKeys: nil)) ?? []
             guard let newApp = found.first(where: { $0.pathExtension == "app" }) else { throw Err("The download didn't contain the app.") }
             guard await run("/usr/bin/codesign", ["-v", newApp.path]) == 0 else { throw Err("The downloaded app failed its signature check.") }
+            // Signed with the same certificate as this copy of Cove (a dev build without one keeps the check above)
+            let leaf = Self.runningLeafCertSHA1()
+            if leaf != nil {
+                guard await run("/usr/bin/codesign", Self.codesignArguments(appPath: newApp.path, leafSHA1: leaf)) == 0 else {
+                    DebugLog.write("update: the new app isn't signed with Cove's certificate")
+                    throw Err(Self.otherCertificateMessage)
+                }
+            }
             // The app inside must be Cove, of exactly the release's version, and newer than this one (no downgrade,
             // except the explicit leave-beta switch to exactly this official tag)
             let plist = newApp.appendingPathComponent("Contents/Info.plist")
@@ -442,21 +460,91 @@ final class Updater: ObservableObject {
     /// Downloads to `dest` (moved there before the temporary file goes away), reporting bytes received / expected.
     nonisolated private static func download(_ url: URL, to dest: URL,
                                              progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> URLResponse {
-        final class Box: @unchecked Sendable { var obs: NSKeyValueObservation? }
+        final class Box: @unchecked Sendable { var obs: NSKeyValueObservation?; var tooLarge = false }
         let box = Box()
         return try await withCheckedThrowingContinuation { c in
-            let task = URLSession.shared.downloadTask(with: url) { file, resp, err in
+            let task = Updater.downloadSession.downloadTask(with: url) { file, resp, err in
                 box.obs?.invalidate()
+                if box.tooLarge { c.resume(throwing: Err(Updater.tooLargeMessage)); return }
                 guard let file, let resp else { c.resume(throwing: err ?? Err("Download failed.")); return }
+                // Also when the server never said the size: the finished file must be under the cap
+                let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+                if Updater.downloadTooLarge(received: size, expected: -1) { c.resume(throwing: Err(Updater.tooLargeMessage)); return }
                 do { try FileManager.default.moveItem(at: file, to: dest); c.resume(returning: resp) }
                 catch { c.resume(throwing: error) }
             }
             box.obs = task.progress.observe(\.completedUnitCount) { [weak task] _, _ in
                 guard let task else { return }
-                progress(task.countOfBytesReceived, task.countOfBytesExpectedToReceive)
+                let got = task.countOfBytesReceived, total = task.countOfBytesExpectedToReceive
+                if Updater.downloadTooLarge(received: got, expected: total) {
+                    if !box.tooLarge { DebugLog.write("update: download over \(Updater.maxZipBytes / 1_048_576) MB, stopped") }
+                    box.tooLarge = true; task.cancel(); return
+                }
+                progress(got, total)
             }
             task.resume()
         }
+    }
+
+    // MARK: Download hosts, size caps, certificate pin
+
+    /// Hosts an update (zip and signature) may come from or be redirected to: GitHub's release links and the
+    /// servers GitHub sends asset downloads to (release-assets… since 2025, objects… before). https only.
+    nonisolated static let downloadHosts: Set<String> = ["github.com", "api.github.com",
+                                                         "objects.githubusercontent.com",
+                                                         "release-assets.githubusercontent.com"]
+    nonisolated static func isAllowedDownloadURL(_ u: URL?) -> Bool {
+        guard let u, u.scheme?.lowercased() == "https", let h = u.host?.lowercased() else { return false }
+        return downloadHosts.contains(h)
+    }
+
+    /// Largest update zip Cove downloads (releases are about 11 MB).
+    nonisolated static let maxZipBytes: Int64 = 300 * 1024 * 1024
+    /// Largest signature file (an Ed25519 signature is 64 bytes).
+    nonisolated static let maxSigBytes = 1024
+    nonisolated static let tooLargeMessage = "The download is much larger than a Cove update, so it was stopped."
+    nonisolated static let otherCertificateMessage =
+        "The downloaded app isn't signed with Cove's certificate, so it was not installed. Download it from GitHub instead."
+
+    /// Over the cap, by what arrived so far or what the server announced (-1 = unknown).
+    nonisolated static func downloadTooLarge(received: Int64, expected: Int64) -> Bool {
+        received > maxZipBytes || expected > maxZipBytes
+    }
+
+    /// The session for update downloads: follows redirects only to `downloadHosts` over https.
+    nonisolated static let downloadSession: URLSession = {
+        URLSession(configuration: .default, delegate: UpdateRedirects(), delegateQueue: nil)
+    }()
+
+    /// The designated-requirement text that pins the new app to a certificate (SHA-1 of the leaf, 40 hex);
+    /// nil for anything that isn't such a hash.
+    nonisolated static func requirement(leafSHA1: String) -> String? {
+        let h = leafSHA1.uppercased()
+        guard h.count == 40, h.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return "certificate leaf = H\"\(h)\""
+    }
+
+    /// codesign arguments for the new app: pinned to the running app's certificate when it has one, else the
+    /// plain validity check (dev and test builds are ad-hoc signed, without a certificate).
+    nonisolated static func codesignArguments(appPath: String, leafSHA1: String?) -> [String] {
+        guard let leafSHA1, let req = requirement(leafSHA1: leafSHA1) else { return ["-v", appPath] }
+        return ["-v", "-R", "=" + req, appPath]
+    }
+
+    /// SHA-1 of the certificate this running copy of Cove is signed with (nil: ad-hoc / unsigned). Read from the
+    /// app itself, so a future certificate change carries over without a code change.
+    nonisolated static func runningLeafCertSHA1() -> String? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let certs = dict[kSecCodeInfoCertificates as String] as? [SecCertificate],
+              let leaf = certs.first else { return nil }
+        let der = SecCertificateCopyData(leaf) as Data
+        return Insecure.SHA1.hash(data: der).map { String(format: "%02X", $0) }.joined()
     }
 
     private func run(_ tool: String, _ args: [String]) async -> Int32 {
@@ -595,5 +683,15 @@ struct LeaveBetaWindowView: View {
         .padding(EdgeInsets(top: 34, leading: Glass3DTokens.Space.xxl, bottom: Glass3DTokens.Space.xxl, trailing: Glass3DTokens.Space.xxl))   // below the transparent title bar
         .frame(minWidth: 420, minHeight: 320)
         .ignoresSafeArea(.container, edges: .top)
+    }
+}
+
+/// Update downloads follow redirects only to GitHub's download hosts over https (Updater.downloadHosts).
+final class UpdateRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        let ok = Updater.isAllowedDownloadURL(request.url)
+        if !ok { DebugLog.write("update: refused redirect to \(request.url?.host ?? "?")") }
+        completionHandler(ok ? request : nil)
     }
 }
