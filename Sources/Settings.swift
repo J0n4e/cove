@@ -379,11 +379,41 @@ struct HomeSettings: View {
 /// servers are Jellyfin (they contain server addresses) and one-time migration flags. Reset keeps them, and
 /// settings files never contain them.
 enum InternalPrefs {
-    static let keys: Set<String> = ["server", "token", "uid", "servers", "did", "importedEmbyFlix",
-                                    "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key,
-                                    NavOrder.legacyServersKey, NavOrder.legacyActiveKey, NavOrder.lastServerKey]
+    /// Every sealed secret (SealedPrefs) and the connection it belongs to: server and user sign-ins, Trakt,
+    /// nexcrate, Nexview, Bazarr, and the seed of the sealing key. Never saved to a settings file, never
+    /// overwritten by Load, never removed by Reset.
+    static let secretKeys: Set<String> = ["serverTokens", "serverUserTokens",
+                                          "traktClientId", "traktAccess", "traktRefresh", "traktExpires", "traktUser",
+                                          "nexcrateKey", "nexcrateAddress", "nexcrateScopes",
+                                          "nexviewToken", "nexviewAddress",
+                                          "bazarrApiKey", "bazarrAddress",
+                                          "sealedSeed"]
+    static let keys: Set<String> = Set(["server", "token", "uid", "servers", "did", "importedEmbyFlix",
+                                        "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key,
+                                        NavOrder.legacyServersKey, NavOrder.legacyActiveKey, NavOrder.lastServerKey])
+                                    .union(secretKeys)
     static let prefixes = ["jellyfin-"]
     static func contains(_ key: String) -> Bool { keys.contains(key) || prefixes.contains { key.hasPrefix($0) } }
+}
+
+/// Save / Load / Reset of the settings, on any defaults (tests use their own suite). Nothing in InternalPrefs is
+/// ever written to the file, overwritten from it or removed.
+enum SettingsBackup {
+    /// What goes into the settings file: the app's own preferences without servers, sign-ins and keys.
+    static func exportable(_ domain: [String: Any]) -> [String: Any] {
+        domain.filter { !InternalPrefs.contains($0.key) }
+    }
+
+    /// Replaces the current settings (`current` = the app's own domain) with a file's; sign-ins and keys stay.
+    static func load(_ loaded: [String: Any], into d: UserDefaults, current: [String: Any]) {
+        for key in current.keys where !InternalPrefs.contains(key) { d.removeObject(forKey: key) }
+        for (key, value) in loaded where !InternalPrefs.contains(key) { d.set(value, forKey: key) }
+    }
+
+    /// Back to defaults; sign-ins and keys stay.
+    static func reset(_ d: UserDefaults) {
+        for key in d.dictionaryRepresentation().keys where !InternalPrefs.contains(key) { d.removeObject(forKey: key) }
+    }
 }
 
 /// The last section: app name, version, updates and source link, then Reset.
@@ -399,17 +429,14 @@ struct AboutSettings: View {
     /// Forgets every saved preference (colors, layout, filters, hover, subtitle and player settings, library
     /// order and window positions). The saved servers and sign-ins are kept.
     func resetAllSettings() {
-        let d = UserDefaults.standard
-        for key in d.dictionaryRepresentation().keys where !InternalPrefs.contains(key) {
-            d.removeObject(forKey: key)
-        }
+        SettingsBackup.reset(UserDefaults.standard)
         Task { await emby.loadLibs() }
     }
 
     /// The app's own preferences (not the system-wide ones UserDefaults also reports), without servers and sign-ins.
     var ownSettings: [String: Any] {
         let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
-        return (UserDefaults.standard.persistentDomain(forName: domain) ?? [:]).filter { !InternalPrefs.contains($0.key) }
+        return SettingsBackup.exportable(UserDefaults.standard.persistentDomain(forName: domain) ?? [:])
     }
 
     /// Writes the settings to a property list file the user picks.
@@ -440,9 +467,7 @@ struct AboutSettings: View {
             guard let loaded = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
                 backupMessage = "That file doesn't contain settings."; return
             }
-            let d = UserDefaults.standard
-            for key in ownSettings.keys { d.removeObject(forKey: key) }
-            for (key, value) in loaded where !InternalPrefs.contains(key) { d.set(value, forKey: key) }
+            SettingsBackup.load(loaded, into: UserDefaults.standard, current: ownSettings)
             Task { await emby.loadLibs() }
             backupMessage = "Settings loaded. Quit and reopen the app so the window and player pick up every change."
         } catch {
@@ -500,20 +525,20 @@ struct AboutSettings: View {
                     Button("Load…") { loadSettings() }
                 }
             }
-            PrefNote("Saves every setting to a file, to load later or on another Mac. Servers and sign-ins are not included.")
+            PrefNote("Saves every setting to a file, to load later or on another Mac. Servers, sign-ins and keys (Trakt, nexcrate, Nexview, Bazarr) are never included, and Load keeps the ones on this Mac.")
         }
         .alert(backupMessage ?? "", isPresented: Binding(get: { backupMessage != nil }, set: { if !$0 { backupMessage = nil } })) {
             Button("OK", role: .cancel) {}
         }
         PrefSection(title: "Reset", last: true) {
             PrefRow(label: "Reset") { Button("Reset All Settings…", role: .destructive) { confirmReset = true } }
-            PrefNote("Puts every setting back to its default. Your servers and sign-in are kept.")
+            PrefNote("Puts every setting back to its default. Your servers, sign-ins and keys are kept.")
         }
         .alert("Reset all settings?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive) { resetAllSettings() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Everything goes back to its default. You stay signed in. Quit and reopen the app afterwards so the window starts fresh.")
+            Text("Everything goes back to its default. You stay signed in, and Trakt, nexcrate, Nexview and Bazarr stay connected. Quit and reopen the app afterwards so the window starts fresh.")
         }
     }
 }

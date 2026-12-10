@@ -118,6 +118,26 @@ enum EngineIO {
         return out
     }
 
+    /// At least this long between two polls, even when Bazarr answers at once (or with nothing).
+    nonisolated static let minPollGap: TimeInterval = 1
+    /// Wait before the next poll when the last one took `elapsed` seconds.
+    nonisolated static func nextPollDelay(elapsed: TimeInterval) -> TimeInterval { max(0, minPollGap - max(0, elapsed)) }
+
+    /// Changes are gathered this long after the last one, so a burst for one title reloads it once…
+    nonisolated static let settle: TimeInterval = 2
+    /// …but never held back longer than this after the first one.
+    nonisolated static let maxHold: TimeInterval = 10
+    /// How long to wait before handling the gathered changes (first change at `firstAt`, now `now`).
+    nonisolated static func flushDelay(firstAt: Date, now: Date) -> TimeInterval {
+        max(0, min(settle, maxHold - now.timeIntervalSince(firstAt)))
+    }
+    /// One entry per title (kind + id), in the order they first arrived.
+    nonisolated static func coalesce(_ events: [BazarrEvent]) -> [BazarrEvent] {
+        var seen = Set<String>(), out: [BazarrEvent] = []
+        for e in events where seen.insert(e.kind.rawValue + ":\(e.id)").inserted { out.append(e) }
+        return out
+    }
+
     /// Wait before the next live attempt: 5 s, 10 s, 20 s … up to 5 min.
     nonisolated static func backoff(_ failures: Int) -> Int { min(300, 5 * (1 << min(max(failures - 1, 0), 6))) }
 }
@@ -179,6 +199,11 @@ final class BazarrLive: ObservableObject {
     private var subs: Set<AnyCancellable> = []
     private var seenHistory: Set<String>?
     private var lastPlaying: Set<String> = []
+    /// Changes waiting to be handled (gathered for EngineIO.settle s, see enqueue).
+    private var pending: [BazarrEvent] = []
+    private var pendingSince: Date?
+    private var flushTask: Task<Void, Never>?
+    private var flushing = false
 
     /// "Live" / "Checking every 30 s" / "Off" (Settings card).
     var statusLine: String {
@@ -223,6 +248,8 @@ final class BazarrLive: ObservableObject {
     func stop(_ why: String) {
         task?.cancel(); task = nil
         fallbackTask?.cancel(); fallbackTask = nil
+        flushTask?.cancel(); flushTask = nil
+        pending = []; pendingSince = nil
         seenHistory = nil
         if state != .off { DebugLog.write("bazarr live: stopped (\(why))") }
         state = .off
@@ -265,6 +292,7 @@ final class BazarrLive: ObservableObject {
         var joined = false
         let pollTimeout = TimeInterval(interval + timeout) / 1000 + 10
         while !Task.isCancelled {
+            let pollStart = Date()
             let (gc, gd) = await raw("GET", EngineIO.pollPath(sid: sid, t: stamp()), timeout: pollTimeout)
             guard (200..<300).contains(gc), let payload = String(data: gd, encoding: .utf8) else {
                 DebugLog.write("bazarr live: poll ended (HTTP \(gc))")
@@ -284,17 +312,22 @@ final class BazarrLive: ObservableObject {
                     } else if case .connectError = sp {
                         DebugLog.write("bazarr live: namespace refused"); return false
                     } else if let e = EngineIO.bazarrEvent(sp) {
-                        await handle(e)
+                        enqueue(e)            // handled a moment later, outside the poll loop
                     }
                 default: break
                 }
             }
+            // A server that answers at once (or empty) must not be polled in a tight loop
+            let gap = EngineIO.nextPollDelay(elapsed: Date().timeIntervalSince(pollStart))
+            if gap > 0 { try? await Task.sleep(for: .milliseconds(Int(gap * 1000))) }
         }
         return joined
     }
 
     private func raw(_ method: String, _ path: String, body: String? = nil, timeout: TimeInterval) async -> (Int, Data) {
-        guard let base = BazarrAPI.normalizedAddress(BazarrConnection.shared.address), let u = URL(string: base + path) else { return (0, Data()) }
+        let address = BazarrConnection.shared.address
+        guard BazarrAPI.addressProblem(address) == nil,
+              let base = BazarrAPI.normalizedAddress(address), let u = URL(string: base + path) else { return (0, Data()) }
         var r = URLRequest(url: u, timeoutInterval: timeout)
         r.httpMethod = method
         if let k = SealedPrefs.get(BazarrConnection.keyName) { r.setValue(k, forHTTPHeaderField: "X-API-KEY") }
@@ -342,38 +375,75 @@ final class BazarrLive: ObservableObject {
         }
         let events = EngineIO.newHistory(seen: seenHistory, now: rows)
         seenHistory = (seenHistory ?? []).union(rows.map(\.key))
-        for e in events { await handle(e) }
+        for e in events { enqueue(e) }
+    }
+
+    // MARK: Gathering changes
+
+    /// Adds a change; the gathered changes are handled EngineIO.settle s after the last one (at most
+    /// EngineIO.maxHold s after the first), each title once. Never blocks the caller (the poll loop).
+    func enqueue(_ e: BazarrEvent) {
+        pending.append(e)
+        if pendingSince == nil { pendingSince = Date() }
+        scheduleFlush()
+    }
+
+    private func scheduleFlush() {
+        guard !flushing, let since = pendingSince else { return }
+        flushTask?.cancel()
+        let delay = EngineIO.flushDelay(firstAt: since, now: Date())
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+            if Task.isCancelled { return }
+            await self?.flush()
+        }
+    }
+
+    private func flush() async {
+        let batch = EngineIO.coalesce(pending)
+        pending = []; pendingSince = nil; flushTask = nil
+        guard !batch.isEmpty else { return }
+        flushing = true
+        await handle(batch)
+        flushing = false
+        if !pending.isEmpty { scheduleFlush() }     // changes that arrived meanwhile
     }
 
     // MARK: A change in Bazarr
 
-    func handle(_ e: BazarrEvent) async {
-        guard let emby else { return }
-        DebugLog.write("bazarr live: \(e.kind.rawValue) \(e.action) \(e.id)")
+    /// A batch of changes (one per title): Cove's copy is refreshed per change, then every page / playing title
+    /// concerned by ANY of them reloads once.
+    func handle(_ events: [BazarrEvent]) async {
+        guard let emby, !events.isEmpty else { return }
         let store = BazarrStore.shared
-        switch e.kind {
-        case .movie: _ = await store.refreshMovie(e.id)
-        case .series: store.forgetSeries(e.id)
-        case .episode: break
+        for e in events {
+            DebugLog.write("bazarr live: \(e.kind.rawValue) \(e.action) \(e.id)")
+            switch e.kind {
+            case .movie: _ = await store.refreshMovie(e.id)
+            case .series: store.forgetSeries(e.id)
+            case .episode: break
+            }
         }
-        // Pages on screen and titles playing whose Bazarr title is this one: full reload + note
+        // Pages on screen and titles playing whose Bazarr title is one of these: full reload + note
         var reloaded = Set<String>()
         for entry in BazarrPages.shared.open.values {
             guard !reloaded.contains(entry.item.id), let t = await store.quickLinkOrMatch(entry.item, emby: emby),
-                  BazarrMatcher.concerns(e, t) else { continue }
+                  events.contains(where: { BazarrMatcher.concerns($0, t) }) else { continue }
             reloaded.insert(entry.item.id)
             await BazarrReload.run(entry.item, emby: emby, toast: BazarrReload.liveMessage(name: entry.item.Name), onChange: entry.onChange)
         }
         for p in PlayerModel.live.allObjects {
             guard let item = p.currentRequest?.item, !reloaded.contains(item.id),
-                  let t = await store.quickLink(item, emby: emby), BazarrMatcher.concerns(e, t) else { continue }
+                  let t = await store.quickLink(item, emby: emby), events.contains(where: { BazarrMatcher.concerns($0, t) }) else { continue }
             reloaded.insert(item.id)
             await BazarrReload.run(item, emby: emby, toast: BazarrReload.liveMessage(name: item.Name), onChange: {})
         }
-        // Anything else linked to it: only forget Cove's saved cues (fetched fresh next time)
-        let rest = Set(store.items(for: e, emby: emby).map(\.id)).subtracting(reloaded)
+        // Anything else linked to them: only forget Cove's saved cues (fetched fresh next time)
+        let rest = Set(events.flatMap { store.items(for: $0, emby: emby).map(\.id) }).subtracting(reloaded)
         if !rest.isEmpty { emby.forgetSubtitles(rest) }
-        NotificationCenter.default.post(name: BazarrLive.changed, object: nil, userInfo: ["kind": e.kind.rawValue, "id": e.id])
+        if let e = events.last {
+            NotificationCenter.default.post(name: BazarrLive.changed, object: nil, userInfo: ["kind": e.kind.rawValue, "id": e.id])
+        }
     }
 
     /// Posted after each change (the Bazarr window reloads its list).

@@ -103,13 +103,15 @@ struct BazarrSyncReference: Equatable, Hashable, Identifiable, Sendable {
 
 /// The Sync window's Reference list: which choices to offer and which one to start on.
 enum BazarrSyncRefs {
-    /// Audio and embedded tracks, plus subtitle files from the title's own folder (never the file being synced,
-    /// never another film's file).
+    /// Audio and embedded tracks, plus subtitle files of the title itself: in a folder of the same name (Bazarr
+    /// gives these under another mount) AND named after the video (never the file being synced, never another
+    /// film's or episode's file in a shared folder).
     nonisolated static func usable(_ refs: [BazarrSyncReference], syncing path: String, mediaPath: String) -> [BazarrSyncReference] {
         refs.filter { r in
             r.kind != .externalSubtitle
                 || (BazarrPaths.fileName(r.value) != BazarrPaths.fileName(path)
-                    && BazarrPaths.sameFolderName(r.value, mediaPath))
+                    && BazarrPaths.sameFolderName(r.value, mediaPath)
+                    && BazarrPaths.namedAfterVideo(r.value, video: mediaPath))
         }
     }
 
@@ -183,6 +185,20 @@ enum BazarrPaths {
         let x = folderName(a), y = folderName(b)
         return !x.isEmpty && x == y
     }
+    /// The video's file name without its extension ("1408.(2007).Bluray-1080p").
+    nonisolated static func stem(_ p: String) -> String {
+        let n = fileName(p)
+        guard let dot = n.lastIndex(of: "."), dot != n.startIndex else { return n }
+        return String(n[..<dot])
+    }
+    /// The subtitle file is named after the video: its name starts with the video's stem followed by a dot
+    /// ("1408.(2007).Bluray-1080p.en.srt"), case-insensitive. In a flat folder (/movies/ with every film) or a
+    /// season folder shared by episodes, the folder alone says nothing about which title a file belongs to.
+    nonisolated static func namedAfterVideo(_ subtitle: String, video: String) -> Bool {
+        let s = stem(video).lowercased()
+        guard !s.isEmpty, !fileName(video).isEmpty else { return false }
+        return fileName(subtitle).lowercased().hasPrefix(s + ".")
+    }
     nonisolated static let subtitleExtensions: Set<String> = ["srt", "ass", "ssa", "sub", "idx", "vtt", "smi", "txt", "sup"]
     nonisolated static func isSubtitleFile(_ p: String) -> Bool {
         guard let ext = fileName(p).split(separator: ".").last, fileName(p).contains(".") else { return false }
@@ -213,6 +229,25 @@ enum BazarrJobs {
             default: return false
             }
         }
+    }
+
+    /// The jobs of THIS action: among the new jobs of its kind, the ones naming the subtitle's file (Bazarr's sync
+    /// job names carry the path); for Translate the newest job naming both languages ("from EN to RO"). Falls back
+    /// to every new job of the kind when nothing names it.
+    nonisolated static func mine(_ jobs: [BazarrJob], after lastId: Int, action: BazarrAPI.Action,
+                                 subtitlePath: String?, from: String? = nil, to: String? = nil) -> [BazarrJob] {
+        let all = started(jobs, after: lastId, action: action)
+        if let p = subtitlePath {
+            let f = BazarrPaths.fileName(p).lowercased()
+            let hits = all.filter { !f.isEmpty && $0.name.lowercased().contains(f) }
+            if !hits.isEmpty { return hits }
+        }
+        if action == .translate, let from, let to, !from.isEmpty, !to.isEmpty {
+            let a = "from " + from.lowercased() + " ", b = " to " + to.lowercased()
+            let hits = all.filter { let n = $0.name.lowercased(); return n.contains(a) && n.contains(b) }
+            if let newest = hits.max(by: { $0.id < $1.id }) { return [newest] }
+        }
+        return all
     }
 
     nonisolated static func state(_ jobs: [BazarrJob]) -> State {

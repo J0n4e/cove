@@ -402,7 +402,8 @@ enum HelpTopics {
                                   "Connect: your current and saved servers, Trakt, and for admins nexcrate, Nexview and Bazarr.",
                                   "Trakt: your Trakt numbers (only while Trakt is connected).",
                                   "The full list of keyboard shortcuts is here in Help, under Keyboard shortcuts.",
-                                  "About: version, updates (including Get beta versions), storage (image and subtitle cache), backup of your settings, and Reset."]),
+                                  "About: version, updates (including Get beta versions), storage (image and subtitle cache), backup of your settings, and Reset.",
+                                  "Backup → Save… writes your settings to a file you can Load later or on another Mac. Servers, sign-ins and keys (Trakt, nexcrate, Nexview, Bazarr) are never saved in that file; Load and Reset All Settings keep the ones on this Mac."]),
                         .place("Cove → Settings… (⌘,)"),
                     ]),
                     HelpSection(heading: "Hover effect", blocks: [
@@ -634,14 +635,15 @@ enum HelpTopics {
                     HelpSection(heading: "Set up", blocks: [
                         .bullets(["Enter Bazarr's address, paste its API key (Bazarr → Settings → General → Security) and click Save.",
                                   "Test connection shows Bazarr's version. Disconnect removes the key.",
-                                  "The address and key belong to this Mac (not to a media server) and are kept sealed. Only admins see the card and the tools."]),
+                                  "The address and key belong to this Mac (not to a media server) and are kept sealed. They are never saved in a settings file. Only admins see the card and the tools.",
+                                  "An http:// address only works for a Bazarr on your home network. For a Bazarr reached over the internet, use its https:// address; Save refuses plain http there, because the API key would travel unencrypted."]),
                         .place("Settings → Connect → Bazarr"),
                     ]),
                     HelpSection(heading: "The Subtitles window", blocks: [
                         .bullets(["Subtitle files: the files Bazarr knows next to the video, with language, HI and Forced marks and the file name. Missing languages are listed under them.",
                                   "Sync…: pick the Reference: an existing subtitle of the title (a subtitle inside the video, or another subtitle file next to it) is chosen for you when there is one; you can switch to the video's audio or another audio track. Then Max offset (Bazarr's default), Don't fix framerate and Golden-section search, then Sync.",
                                   "Translate…: pick the language to translate to (the languages set up in Bazarr). The window shows which translator Bazarr uses. It can take a few minutes: Cove shows \"Translating…\" and waits for Bazarr to finish, then the new subtitle appears in the Subtitles list by itself. Sync waits the same way.",
-                                  "🗑: deletes that subtitle file through Bazarr, after a confirmation. Subtitles inside the video can't be deleted.",
+                                  "🗑: deletes that subtitle file through Bazarr, after a confirmation. Only the title's own files can be deleted: in the video's folder AND named after the video (the file name starts with the video's file name). Subtitles inside the video can't be deleted.",
                                   "Search missing and Scan disk: Bazarr looks for the missing languages, or reads the files on the disk again. On an episode both work on the whole show (Bazarr has no per-episode version).",
                                   "Manual search: Search providers asks every provider Bazarr uses (10 to 60 seconds; Cancel stops waiting). Results are sorted by score, with the release name and HI / Forced marks; Download fetches one."]),
                         .place("A movie's or episode's page → ⋯ → Subtitles (Bazarr)…"),
@@ -657,7 +659,7 @@ enum HelpTopics {
                         .text("Cove finds the title in Bazarr by its IMDb id (shows: TVDB, then IMDb; episodes by season and number). When Bazarr has no such title, the window says Not in Bazarr with the reason: Bazarr only knows the titles its Radarr / Sonarr source hands it."),
                     ]),
                     HelpSection(heading: "Files in other folders", blocks: [
-                        .text("Bazarr sometimes lists subtitle files from another title's folder. Cove only shows and changes files in the title's own folder; the others are counted but hidden, and can never be deleted from Cove."),
+                        .text("Bazarr sometimes lists subtitle files of other titles. Cove only shows and changes the title's own files: in its own folder and named after the video, so in a folder shared by several films or by a season's episodes the other titles' files stay out. The others are counted but hidden, and can never be deleted or used as a Sync reference from Cove."),
                     ]),
                   ]),
         HelpTopic(id: "server-alerts", group: .admin, title: "Server alerts", symbol: "exclamationmark.triangle",
