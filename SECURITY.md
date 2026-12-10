@@ -24,8 +24,12 @@ For ordinary bugs, use the [bug report form](https://github.com/J0n4e/cove/issue
   without a digest rely on the signature alone.
 - Only releases tagged `vX.Y[.Z]` are offered, and the app in the download must be Cove (same bundle id),
   carry exactly that version, and be newer than the running one, so an older signed build can't be replayed.
-- Releases are built by GitHub Actions and, when the attestation step succeeds, carry a build attestation
-  (best effort; Cove doesn't check it): `gh attestation verify Cove.zip -R J0n4e/cove`.
+- Releases are built by GitHub Actions and carry a build attestation (a release isn't created without it;
+  Cove itself doesn't check it): `gh attestation verify Cove.zip -R J0n4e/cove`.
+- The build and tests run in a job without the signing secrets; a separate signing job, which runs no code from
+  the repository, signs the result. Only the owner can create release tags, beta tags must be on `Development` or
+  `main` and release tags on `main`. There is no second reviewer: what is merged and tagged is what gets signed
+  (see RELEASING.md).
 - Hosts Cove contacts: the media servers you add; `api.github.com` and GitHub's release download host
   (`github.com` / `objects.githubusercontent.com`) for updates (the check can be turned off); `api.trakt.tv`
   only if you connect Trakt; YouTube (`youtube.com`, `youtube-nocookie.com`) when you play a trailer.
