@@ -43,8 +43,9 @@ extension PlayerModel {
         let lang = Self.normLang(st?.Language)
         let ts = AirPlayHLS.mpegts
         guard let url = await CastSubtitleServer.shared.serveHLS(
-            master: { AirPlayHLS.master(text, serverURL: u, subsURI: $0, name: name, lang: lang) },
-            cues: cues ?? [], duration: dur, offsetMs: subOffset, mpegts: ts) else {
+            master: { AirPlayHLS.master(text, serverURL: u, subsURI: $0, name: name, lang: lang, link: $1) },
+            cues: cues ?? [], duration: dur, offsetMs: subOffset, mpegts: ts,
+            server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby)) else {
             dlog("airplay: local HLS couldn't be served (no server, LAN address or master)"); return nil
         }
         guard gen == startGen else { return nil }
@@ -99,10 +100,32 @@ extension PlayerModel {
         return true
     }
 
-    /// Stops serving the local HLS (player closed, another path).
+    /// Stops serving the local HLS / the relay (player closed, another path).
     func endAirPlayLocal() {
-        guard airPlayLocalSub != nil else { return }
-        airPlayLocalSub = nil
+        guard airPlayLocalSub != nil || airPlayRelayed else { return }
+        airPlayLocalSub = nil; airPlayRelayed = false
         CastSubtitleServer.shared.stopHLS()
+    }
+
+    // MARK: Relay (Player/AirPlayRelay.swift): the TV never gets a link with the token
+
+    /// The headers the relay sends to the server instead of the token in the link (both forms Emby and Jellyfin take).
+    static func airPlayRelayAuth(_ emby: Emby) -> [String: String] {
+        guard !emby.token.isEmpty else { return [:] }
+        return ["X-Emby-Token": emby.token, "Authorization": emby.authHeader + ", Token=\"\(emby.token)\""]
+    }
+
+    /// The server stream `u` relayed through this Mac (nil: the relay couldn't start).
+    func airPlayRelayURL(_ emby: Emby, server u: URL) async -> URL? {
+        await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby))
+    }
+
+    /// AirPlay started or ended on a stream that isn't on the matching path yet: restart at the position, so the TV
+    /// plays through the relay (or the Mac straight from the server again).
+    func applyAirPlayRelay() async {
+        guard airPlayActive != airPlayRelayed, currentRequest != nil, player != nil else { return }
+        if !airPlayActive, airPlayRestartInProgress { return }
+        dlog(airPlayActive ? "airplay: stream moves to the relay through this Mac" : "airplay: ended: stream straight from the server again")
+        await restartKeepingPosition { _ in }
     }
 }
