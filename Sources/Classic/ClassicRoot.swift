@@ -19,6 +19,9 @@ struct ClassicRootView: View {
         }
         // A server or user change (switch, sign-in, sign-out) always starts on Home
         .onChange(of: emby.server + "|" + emby.userId) { ClassicNavState.shared.reset() }
+        // The user's role (admin features: Bazarr, Manage server, alerts) for every layout, not only where the
+        // top-bar profile circle exists; retried if the read fails (Glass3DProfileModel.ensureLoaded)
+        .modifier(ProfileRoleLoader(emby: emby))
         .onChange(of: emby.playing?.id) { _, id in
             PlaybackFlag.shared.active = id != nil
         }
@@ -39,6 +42,16 @@ struct ClassicRootView: View {
         .scrollIndicators(.hidden)
         // Transparent title bar: banners and the video run to the top edge under the traffic lights
         .background(ClassicWindowChrome().frame(width: 0, height: 0))
+    }
+}
+
+/// Reads the signed-in user's role once per sign-in/switch for every layout (Glass3DProfileModel.ensureLoaded).
+/// Its own modifier: inline it made ClassicRootView's body too slow to type-check.
+struct ProfileRoleLoader: ViewModifier {
+    let emby: Emby
+    func body(content: Content) -> some View {
+        let key: String = emby.server + "|" + emby.userId + (emby.loggedIn ? "|in" : "|out")
+        return content.task(id: key) { await ProfileModel.shared.ensureLoaded(emby) }
     }
 }
 

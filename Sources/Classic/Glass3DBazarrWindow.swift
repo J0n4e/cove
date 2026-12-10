@@ -1,0 +1,533 @@
+import AppKit
+import SwiftUI
+
+// A title's ⋯ → Subtitles (Bazarr)… (admins, Bazarr connected; movies and episodes): the subtitles Bazarr knows
+// for the title (only files in the title's OWN folder), with Sync…, Translate… and 🗑 per file; Search missing,
+// Scan disk; Manual search with Download per result. After every action: BazarrReload (rescan on the media server,
+// Cove's saved cues forgotten, page + player reloaded) and a toast. Requests: BazarrClient.swift.
+
+@MainActor
+enum BazarrWindow {
+    static func id(_ item: Item) -> String { "bazarr-" + item.id }
+
+    static func open(_ item: Item, emby: Emby, onChange: @escaping () -> Void) {
+        let model = BazarrWindowModel(item: item, emby: emby, onChange: onChange)
+        emby.toast = Emby.Toast(text: "Looking up \u{201C}\(item.Name)\u{201D} in Bazarr\u{2026}", icon: "captions.bubble")
+        Task { @MainActor in
+            await model.load()
+            emby.toast = nil
+            ItemAdminWindows.show(id(item), title: "Subtitles \u{2014} \(item.Name)",
+                                  size: NSSize(width: 640, height: model.preferredHeight), emby: emby,
+                                  BazarrWindowView(model: model))
+        }
+    }
+}
+
+@MainActor
+final class BazarrWindowModel: ObservableObject {
+    enum Phase: Equatable { case loading, notFound(String), ready }
+    enum Open: Equatable { case sync(String), translate(String), delete(String) }
+
+    let item: Item
+    let emby: Emby
+    let onChange: () -> Void
+    private var conn: BazarrConnection { .shared }
+
+    @Published var phase: Phase = .loading
+    @Published var target: BazarrAPI.Target?
+    @Published var mediaPath = ""
+    @Published var subs: [BazarrSubtitle] = []
+    @Published var foreign = 0
+    @Published var missing: [BazarrLanguage] = []
+    @Published var defaults = BazarrSyncDefaults()
+    @Published var languages: [BazarrLanguage] = []
+    @Published var open: Open?
+    @Published var busy: Set<String> = []
+    @Published var rowError: [String: String] = [:]
+    @Published var notice: String?
+
+    // Sync / translate choices
+    @Published var references: [BazarrSyncReference] = []
+    @Published var syncRef = ""
+    @Published var syncOptions = BazarrAPI.SyncOptions()
+    @Published var translateTo = ""
+
+    // Manual search
+    @Published var candidates: [BazarrCandidate]?
+    @Published var searching = false
+    @Published var searchError: String?
+    private var searchTask: Task<Void, Never>?
+
+    init(item: Item, emby: Emby, onChange: @escaping () -> Void) {
+        self.item = item; self.emby = emby; self.onChange = onChange
+    }
+
+    var anyBusy: Bool { !busy.isEmpty || searching }
+
+    /// Compact: sized to what is listed (the window clamps it to the screen).
+    var preferredHeight: CGFloat {
+        if case .notFound = phase { return 300 }
+        return CGFloat(330 + 52 * max(1, subs.count) + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0))
+    }
+
+    func load() async {
+        let m = await BazarrStore.shared.match(item, emby: emby)
+        guard let t = m.target else {
+            if case .notFound(let why) = m { phase = .notFound(why) }
+            return
+        }
+        target = t
+        apply(m)
+        phase = .ready
+        async let s = conn.send(BazarrAPI.settings())
+        async let l = conn.send(BazarrAPI.languages())
+        let (sc, sd) = await s
+        let (lc, ld) = await l
+        if (200..<300).contains(sc) { defaults = BazarrDecode.syncDefaults(sd) }
+        if (200..<300).contains(lc) { languages = BazarrDecode.enabledLanguages(ld) }
+        syncOptions = .init(reference: nil, maxOffsetSeconds: defaults.maxOffsetSeconds,
+                            noFixFramerate: defaults.noFixFramerate, gss: defaults.gss)
+    }
+
+    private func apply(_ m: BazarrMatch) {
+        var path = "", all: [BazarrSubtitle] = [], miss: [BazarrLanguage] = []
+        switch m {
+        case .movie(let mv): path = mv.path; all = mv.subtitles; miss = mv.missing
+        case .episode(let e, _): path = e.path; all = e.subtitles; miss = e.missing
+        case .notFound: return
+        }
+        mediaPath = path
+        let own = BazarrMatcher.ownSubtitles(all, mediaPath: path)
+        subs = own.shown; foreign = own.foreign; missing = miss
+    }
+
+    /// Reads the title again from Bazarr (after an action or a change Bazarr announced).
+    func reloadTitle() async {
+        switch target {
+        case .movie(let r)?:
+            if let m = await BazarrStore.shared.refreshMovie(r) { apply(.movie(m)) }
+        case .episode(let s, let e)?:
+            if let ep = await BazarrStore.shared.refreshEpisode(seriesId: s, episodeId: e) {
+                apply(.episode(ep, BazarrSeries(sonarrSeriesId: s, title: "", imdbId: "", tvdbId: nil, path: "")))
+            }
+        case nil: break
+        }
+    }
+
+    // MARK: Actions
+
+    /// Every action: busy row, Bazarr's call, plain error — or the reload pipeline + toast.
+    private func perform(_ key: String, _ action: BazarrAPI.Action, _ req: BazarrAPI.Request?, deleted: BazarrSubtitle? = nil) {
+        guard let req else { rowError[key] = "This subtitle can't be changed from Cove."; return }
+        busy.insert(key); rowError[key] = nil; notice = nil
+        Task { @MainActor in
+            defer { busy.remove(key) }
+            // Translate / Sync run as a background job in Bazarr: note the queue first, then wait for that job
+            let lastJob = BazarrJobs.waits(action) ? await conn.lastJobId() : 0
+            if let err = await conn.run(req, action) { rowError[key] = err; return }
+            open = nil
+            if BazarrJobs.waits(action) {
+                emby.toast = Emby.Toast(text: BazarrReload.workingMessage(action, name: item.Name, to: translateName),
+                                        icon: "captions.bubble")
+                if let err = await conn.waitForJobs(after: lastJob, action: action) {
+                    rowError[key] = err
+                    emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
+                    return
+                }
+            }
+            await reloadTitle()
+            await BazarrReload.run(item, emby: emby, deleted: deleted, toast: BazarrReload.message(action, name: item.Name),
+                                   onChange: onChange)
+        }
+    }
+
+    func toggle(_ o: Open, sub: BazarrSubtitle) {
+        open = open == o ? nil : o
+        rowError[sub.id] = nil
+        if case .sync = o, open == o { loadReferences(sub) }
+        if case .translate = o, open == o, translateTo.isEmpty {
+            translateTo = languages.first { $0.code2 != sub.code2 }?.code2 ?? ""
+        }
+    }
+
+    private func loadReferences(_ sub: BazarrSubtitle) {
+        references = []; syncRef = ""
+        guard let t = target, let p = sub.path else { return }
+        Task { @MainActor in
+            let (c, d) = await conn.send(BazarrAPI.syncReferences(t, path: p))
+            guard (200..<300).contains(c) else { return }
+            // Other subtitle files only from the title's own folder (never another film's file); Bazarr gives
+            // their paths under another mount, so the folder is compared by name (BazarrSyncRefs)
+            references = BazarrSyncRefs.usable(BazarrDecode.syncReferences(d), syncing: p, mediaPath: mediaPath)
+            // Start on an existing subtitle when the title has one (owner); still changeable
+            syncRef = BazarrSyncRefs.defaultChoice(references, language: sub.name)
+        }
+    }
+
+    func sync(_ s: BazarrSubtitle) {
+        guard let t = target else { return }
+        var o = syncOptions
+        o.reference = syncRef.isEmpty ? nil : syncRef
+        perform(s.id, .sync, BazarrAPI.sync(t, s, o))
+    }
+
+    /// "Romanian" for the toast while Bazarr translates.
+    var translateName: String { languages.first { $0.code2 == translateTo }?.name ?? translateTo }
+
+    func translate(_ s: BazarrSubtitle) {
+        guard let t = target else { return }
+        perform(s.id, .translate, BazarrAPI.translate(t, s, to: translateTo))
+    }
+
+    /// Only after the confirmation; the request is nil (nothing sent) for a file outside the title's folder.
+    func delete(_ s: BazarrSubtitle) {
+        guard let t = target else { return }
+        perform(s.id, .delete, BazarrAPI.delete(t, s, mediaPath: mediaPath), deleted: s)
+    }
+
+    func titleAction(_ a: BazarrAPI.TitleAction) {
+        guard let t = target else { return }
+        perform(a.rawValue, a == .scanDisk ? .scanDisk : .searchMissing, BazarrAPI.titleAction(t, a))
+    }
+
+    func download(_ c: BazarrCandidate) {
+        guard let t = target else { return }
+        perform(c.id, .download, BazarrAPI.download(t, c))
+    }
+
+    func searchProviders() {
+        guard let t = target, !searching else { return }
+        searching = true; searchError = nil; candidates = nil
+        searchTask = Task { @MainActor in
+            let (c, d) = await conn.send(BazarrAPI.manualSearch(t))
+            if Task.isCancelled { return }
+            searching = false
+            if let m = BazarrAPI.message(status: c, action: .search, body: BazarrDecode.errorText(d)) { searchError = m; return }
+            candidates = BazarrDecode.candidates(d)
+        }
+    }
+
+    func cancelSearch() {
+        searchTask?.cancel(); searchTask = nil
+        searching = false
+    }
+
+    func languageName(_ code2: String) -> String {
+        languages.first { $0.code2 == code2 }?.name ?? subs.first { $0.code2 == code2 }?.name ?? code2.uppercased()
+    }
+}
+
+// MARK: - Views
+
+struct BazarrWindowView: View {
+    @ObservedObject var model: BazarrWindowModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
+                ItemAdminHeader(title: "Subtitles", subtitle: model.item.Name)
+                switch model.phase {
+                case .loading: SkeletonShimmer().frame(height: 120).skeletonCrossfade()
+                case .notFound(let why):
+                    EmptyState(symbol: "questionmark.folder", title: "Not in Bazarr", message: why, compact: true)
+                        .frame(maxWidth: .infinity)
+                case .ready:
+                    BazarrFilesSection(model: model)
+                    BazarrTitleActions(model: model)
+                    BazarrManualSearchSection(model: model)
+                }
+            }
+            .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl)
+        }
+        .scrollIndicators(.automatic)
+        .foregroundColor(.white)
+        .dropdownLayer()
+        .keepsWindowOpen(model.anyBusy || model.open != nil)
+        .modifier(BazarrWindowLifecycle(model: model))
+    }
+}
+
+/// Counts the window as open (live fallback checks) and reloads the list when Bazarr announces a change.
+private struct BazarrWindowLifecycle: ViewModifier {
+    @ObservedObject var model: BazarrWindowModel
+    func body(content: Content) -> some View {
+        content
+            .onAppear { BazarrPages.shared.windowsOpen += 1 }
+            .onDisappear { BazarrPages.shared.windowsOpen = max(0, BazarrPages.shared.windowsOpen - 1); model.cancelSearch() }
+            .onReceive(NotificationCenter.default.publisher(for: BazarrLive.changed)) { _ in
+                Task { @MainActor in await model.reloadTitle() }
+            }
+    }
+}
+
+/// The subtitle files in the title's folder.
+private struct BazarrFilesSection: View {
+    @ObservedObject var model: BazarrWindowModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            BazarrSectionTitle(text: "Subtitle files")
+            if model.subs.isEmpty {
+                Text("No subtitle files next to this video.").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+            }
+            ForEach(model.subs) { s in BazarrSubtitleRow(model: model, sub: s) }
+            if let line = BazarrMatcher.missingLine(model.missing) {
+                Text("Missing: " + line).cvFont(12).foregroundColor(Glass3DTokens.Status.warning)
+            }
+            if model.foreign > 0 {
+                Text("\(model.foreign) more file\(model.foreign == 1 ? "" : "s") that Bazarr lists here sit\(model.foreign == 1 ? "s" : "") in another folder. Cove hides them and never changes them.")
+                    .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct BazarrSectionTitle: View {
+    let text: String
+    var body: some View {
+        Text(text.uppercased()).cvFont(11, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
+    }
+}
+
+/// HI / forced marks.
+private struct BazarrMarks: View {
+    let hi: Bool
+    let forced: Bool
+    var body: some View {
+        HStack(spacing: Glass3DTokens.Space.xs) {
+            if hi { tag("HI") }
+            if forced { tag("Forced") }
+        }
+    }
+    private func tag(_ t: String) -> some View {
+        Text(t).cvFont(10, weight: .semibold)
+            .padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, 1)
+            .background(Capsule().fill(Color.white.opacity(Glass3DTokens.Fill.strong)))
+    }
+}
+
+/// One subtitle file: language, marks, file name; Sync… · Translate… · 🗑, and the open panel under it.
+private struct BazarrSubtitleRow: View {
+    @ObservedObject var model: BazarrWindowModel
+    let sub: BazarrSubtitle
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            HStack(spacing: Glass3DTokens.Space.m) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: Glass3DTokens.Space.s) {
+                        Text(sub.name.isEmpty ? sub.code2.uppercased() : sub.name).cvFont(13, weight: .semibold)
+                        BazarrMarks(hi: sub.hi, forced: sub.forced)
+                    }
+                    Text(sub.fileName).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
+                        .help(sub.fileName)
+                }
+                Spacer(minLength: Glass3DTokens.Space.s)
+                if model.busy.contains(sub.id) { Spinner().controlSize(.small) }
+                Button("Sync\u{2026}") { model.toggle(.sync(sub.id), sub: sub) }
+                Button("Translate\u{2026}") { model.toggle(.translate(sub.id), sub: sub) }.disabled(model.languages.isEmpty)
+                if BazarrMatcher.canDelete(sub, mediaPath: model.mediaPath) {
+                    Button { model.toggle(.delete(sub.id), sub: sub) } label: { Image(systemName: "trash") }
+                        .help("Delete this subtitle file")
+                }
+            }
+            .buttonStyle(GlassButtonStyle(.secondary))
+            .disabled(model.busy.contains(sub.id))
+            BazarrRowPanel(model: model, sub: sub)
+            if let e = model.rowError[sub.id] {
+                Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .itemAdminCard()
+        .focusEffectDisabled()
+    }
+}
+
+/// The panel open under a row: Sync options, Translate target, or the delete confirmation.
+private struct BazarrRowPanel: View {
+    @ObservedObject var model: BazarrWindowModel
+    let sub: BazarrSubtitle
+    var body: some View {
+        switch model.open {
+        case .sync(let id)? where id == sub.id: BazarrSyncPanel(model: model, sub: sub)
+        case .translate(let id)? where id == sub.id: BazarrTranslatePanel(model: model, sub: sub)
+        case .delete(let id)? where id == sub.id: BazarrDeleteConfirm(model: model, sub: sub)
+        default: EmptyView()
+        }
+    }
+}
+
+private struct BazarrSyncPanel: View {
+    @ObservedObject var model: BazarrWindowModel
+    let sub: BazarrSubtitle
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Text("Reference").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                GlassPicker(selection: $model.syncRef,
+                            options: [("", "Automatic (the video's audio)")] + model.references.map { ($0.value, $0.label) },
+                            maxWidth: 360)
+            }
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Text("Max offset (seconds)").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                TextField("", value: $model.syncOptions.maxOffsetSeconds, format: .number)
+                    .textFieldStyle(.roundedBorder).frame(width: 60)
+            }
+            Toggle(isOn: $model.syncOptions.noFixFramerate) { Text("Don't fix framerate").cvFont(12) }.toggleStyle(.checkbox)
+            Toggle(isOn: $model.syncOptions.gss) { Text("Golden-section search").cvFont(12) }.toggleStyle(.checkbox)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.open = nil }.buttonStyle(GlassButtonStyle(.secondary))
+                Button("Sync") { model.sync(sub) }.buttonStyle(GlassButtonStyle(.primary))
+            }
+        }
+    }
+}
+
+private struct BazarrTranslatePanel: View {
+    @ObservedObject var model: BazarrWindowModel
+    let sub: BazarrSubtitle
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Text("Translate to").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                GlassPicker(selection: $model.translateTo, options: model.languages.map { ($0.code2, $0.name) })
+            }
+            Text("Bazarr translates with \(BazarrDecode.translatorName(model.defaults.translator)). This can take a few minutes.")
+                .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.open = nil }.buttonStyle(GlassButtonStyle(.secondary))
+                Button("Translate") { model.translate(sub) }.buttonStyle(GlassButtonStyle(.primary))
+                    .disabled(model.translateTo.isEmpty)
+            }
+        }
+    }
+}
+
+/// "Delete the Romanian subtitle of “X”? The file is removed from the disk." — Cancel / Delete.
+private struct BazarrDeleteConfirm: View {
+    @ObservedObject var model: BazarrWindowModel
+    let sub: BazarrSubtitle
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            Text(BazarrDeleteText.question(sub, title: model.item.Name)).cvFont(12, weight: .semibold)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(sub.fileName).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.open = nil }.buttonStyle(GlassButtonStyle(.secondary)).keyboardShortcut(.cancelAction)
+                Button("Delete") { model.delete(sub) }.buttonStyle(GlassButtonStyle(.destructive))
+            }
+        }
+        .padding(Glass3DTokens.Space.m)
+        .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.field).stroke(Glass3DTokens.Status.danger.opacity(0.6)))
+    }
+}
+
+enum BazarrDeleteText {
+    nonisolated static func question(_ s: BazarrSubtitle, title: String) -> String {
+        let lang = (s.name.isEmpty ? s.code2.uppercased() : s.name) + (s.hi ? " HI" : "") + (s.forced ? " forced" : "")
+        return "Delete the \(lang) subtitle of \u{201C}\(title)\u{201D}? The file is removed from the disk."
+    }
+}
+
+/// Search missing + Scan disk.
+private struct BazarrTitleActions: View {
+    @ObservedObject var model: BazarrWindowModel
+    var body: some View {
+        let episode: Bool = { if case .episode = model.target { return true }; return false }()
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Button(episode ? "Search missing (whole show)" : "Search missing") { model.titleAction(.searchMissing) }
+                    .help("Bazarr looks for the missing languages on its providers")
+                Button(episode ? "Scan disk (whole show)" : "Scan disk") { model.titleAction(.scanDisk) }
+                    .help("Bazarr reads the subtitle files on the disk again")
+                if model.busy.contains(BazarrAPI.TitleAction.searchMissing.rawValue)
+                    || model.busy.contains(BazarrAPI.TitleAction.scanDisk.rawValue) { Spinner().controlSize(.small) }
+            }
+            .buttonStyle(GlassButtonStyle(.secondary))
+            .disabled(!model.busy.isDisjoint(with: [BazarrAPI.TitleAction.searchMissing.rawValue, BazarrAPI.TitleAction.scanDisk.rawValue]))
+            ForEach([BazarrAPI.TitleAction.searchMissing.rawValue, BazarrAPI.TitleAction.scanDisk.rawValue], id: \.self) { k in
+                if let e = model.rowError[k] { Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning) }
+            }
+        }
+        .focusEffectDisabled()
+    }
+}
+
+/// Manual search: every provider's candidates, best score first, Download per row.
+private struct BazarrManualSearchSection: View {
+    @ObservedObject var model: BazarrWindowModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            HStack(spacing: Glass3DTokens.Space.s) {
+                BazarrSectionTitle(text: "Manual search")
+                Spacer()
+                if model.searching {
+                    Spinner().controlSize(.small)
+                    Text("Bazarr is asking its providers\u{2026}").cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
+                    Button("Cancel") { model.cancelSearch() }
+                } else {
+                    Button(model.candidates == nil ? "Search providers" : "Search again") { model.searchProviders() }
+                }
+            }
+            .buttonStyle(GlassButtonStyle(.secondary))
+            if let e = model.searchError { Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning) }
+            if let list = model.candidates {
+                if list.isEmpty {
+                    EmptyState(symbol: "magnifyingglass", title: "Nothing found",
+                               message: "No provider has a subtitle for this title in Bazarr's languages.", compact: true)
+                        .frame(maxWidth: .infinity)
+                }
+                ForEach(list) { c in BazarrCandidateRow(model: model, c: c) }
+            }
+        }
+        .focusEffectDisabled()
+    }
+}
+
+private struct BazarrCandidateRow: View {
+    @ObservedObject var model: BazarrWindowModel
+    let c: BazarrCandidate
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+            HStack(spacing: Glass3DTokens.Space.m) {
+                Text(model.languageName(c.language)).cvFont(12, weight: .semibold).frame(width: 90, alignment: .leading)
+                Text("\(c.score)%").cvFont(12, weight: .semibold) { $0.monospacedDigit() }.frame(width: 44, alignment: .trailing)
+                    .help(BazarrCandidateText.matchesLine(c))
+                Text(c.provider).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).frame(width: 110, alignment: .leading)
+                BazarrMarks(hi: c.hi, forced: c.forced)
+                Spacer(minLength: Glass3DTokens.Space.s)
+                if model.busy.contains(c.id) { Spinner().controlSize(.small) }
+                Button("Download") { model.download(c) }.buttonStyle(GlassButtonStyle(.secondary))
+                    .disabled(model.busy.contains(c.id))
+            }
+            BazarrReleaseName(release: c.release)
+            if let e = model.rowError[c.id] { Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning) }
+        }
+        .itemAdminCard()
+    }
+}
+
+/// Release name on one line; a long one gets a smaller second line instead of being cut.
+private struct BazarrReleaseName: View {
+    let release: String
+    var body: some View {
+        if !release.isEmpty {
+            let long = release.count > BazarrCandidateText.longRelease
+            Text(release).cvFont(long ? 10 : 11).foregroundColor(Glass3DTokens.Grey.secondary)
+                .lineLimit(long ? 2 : 1).fixedSize(horizontal: false, vertical: true).help(release)
+        }
+    }
+}
+
+enum BazarrCandidateText {
+    nonisolated static let longRelease = 70
+    nonisolated static func matchesLine(_ c: BazarrCandidate) -> String {
+        var parts: [String] = []
+        if !c.matches.isEmpty { parts.append("Matches: " + c.matches.joined(separator: ", ")) }
+        if !c.dontMatches.isEmpty { parts.append("Doesn't match: " + c.dontMatches.joined(separator: ", ")) }
+        if let u = c.uploader { parts.append("Uploader: " + u) }
+        return parts.isEmpty ? "Score \(c.score)%" : parts.joined(separator: "\n")
+    }
+}

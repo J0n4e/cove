@@ -260,4 +260,49 @@ final class DiscoverRowsTests: XCTestCase {
             XCTAssertEqual(ids.count, Set(ids).count)
         }
     }
+
+    // MARK: pick crop
+
+    func testPickHeroHeightClamp() {
+        XCTAssertEqual(DiscoverCardLayout.heroHeight(forWidth: 600), 420)
+        XCTAssertEqual(DiscoverCardLayout.heroHeight(forWidth: 1280), 1280 * 0.42, accuracy: 0.001)
+        XCTAssertEqual(DiscoverCardLayout.heroHeight(forWidth: 3000), 620)
+    }
+
+    private func pickSource(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    func testPickCropSourceGuards() throws {
+        let home = try pickSource("Sources/Classic/ClassicHome.swift")
+        XCTAssertTrue(home.contains("var cropAnchor: Alignment = .center"), "Home's banner keeps a centred crop")
+        XCTAssertTrue(home.contains("var heightForWidth: ((CGFloat) -> CGFloat)? = nil"))
+        XCTAssertTrue(home.contains(".overlay(alignment: cropAnchor)"))
+        let disc = try pickSource("Sources/Classic/Glass3DDiscover.swift")
+        XCTAssertTrue(disc.contains("heightForWidth: DiscoverCardLayout.heroHeight(forWidth:), cropAnchor: .top"))
+        XCTAssertTrue(disc.contains(".clipped().contentShape(Rectangle())"))
+    }
+
+    // MARK: pick fit
+    func testPickFitHelpers() {
+        XCTAssertEqual(HeroBackdropFit.fittedWidth(height: 540), 960, accuracy: 0.001)
+        XCTAssertEqual(HeroBackdropFit.fittedWidth(height: 400, aspect: 2), 800, accuracy: 0.001)
+        XCTAssertTrue(HeroBackdropFit.usesFit(.fitRight, height: 540, bannerWidth: 1280))
+        XCTAssertTrue(HeroBackdropFit.usesFit(.fitRight, height: 540, bannerWidth: 960))
+        XCTAssertFalse(HeroBackdropFit.usesFit(.fitRight, height: 420, bannerWidth: 700), "narrow window falls back to fill")
+        XCTAssertFalse(HeroBackdropFit.usesFit(.fill, height: 540, bannerWidth: 3000), "Home never fits")
+        let w: CGFloat = 1400
+        XCTAssertTrue(HeroBackdropFit.usesFit(.fitRight, height: DiscoverCardLayout.heroHeight(forWidth: w), bannerWidth: w))
+    }
+
+    func testPickFitSourceGuards() throws {
+        let home = try pickSource("Sources/Classic/ClassicHome.swift")
+        XCTAssertTrue(home.contains("var backdropFit: HeroBackdropFit = .fill"), "Home's default stays fill")
+        XCTAssertTrue(home.contains("kenBurns(seed: item.id) }.clipped()"), "fill path keeps the Ken Burns crop")
+        let disc = try pickSource("Sources/Classic/Glass3DDiscover.swift")
+        XCTAssertTrue(disc.contains("cropAnchor: .top, backdropFit: .fitRight)"))
+        let homeCalls = try pickSource("Sources/Classic/ClassicHome.swift").components(separatedBy: "backdropFit: .fitRight").count - 1
+        XCTAssertEqual(homeCalls, 0, "Home never asks for fitRight")
+    }
 }

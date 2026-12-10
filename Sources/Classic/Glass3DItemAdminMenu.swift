@@ -9,10 +9,11 @@ struct ItemAdminButton: View {
     var onChange: () -> Void = {}
     @EnvironmentObject var emby: Emby
     @ObservedObject private var profile = ProfileModel.shared
+    @ObservedObject private var bazarr = BazarrConnection.shared
     @Environment(\.dismiss) private var dismissPage
 
     var body: some View {
-        let actions = ItemAdminAPI.detailMenu(type: item.`Type`, admin: profile.admin)
+        let actions = ItemAdminAPI.detailMenu(type: item.`Type`, admin: profile.admin, bazarr: bazarr.configured)
         // Delete… last, set apart under its own header (DeleteEverywhere*.swift)
         let canDelete = NexcrateAPI.canDelete(type: item.`Type`, admin: profile.admin)
         // Watch (series / collections, every user): Rewatch “<name>”… and the whole-show marks, at the top
@@ -39,6 +40,8 @@ struct ItemAdminButton: View {
             // This page's item was deleted: back to where it was opened from (episode → season / series)
             .onReceive(DeletedItems.shared.deleted) { ids in if ids.contains(item.id) { dismissPage() } }
             .onAppear { if item.isBox { emby.ensureCollectionWatched(item) } }
+            // Bazarr's live changes reload this page while it is open (BazarrLive.swift)
+            .modifier(BazarrPageWatch(item: item, onChange: onChange))
         }
     }
 }
@@ -126,17 +129,21 @@ enum ItemAdminWindows {
         case .editMetadata: MetadataEditorWindow.open(item.id, name: item.Name, emby: emby, onChange: onChange)
         case .refresh: refresh(item, emby: emby, onChange: onChange)
         case .subtitles:
-            // One click, no window: the scan picks up subtitle files added next to the video; the page then reloads
+            // One click, no window: the scan picks up subtitle files added next to the video and edited / re-synced
+            // ones. scanSubtitles waits for the server's scan, forgets Cove's cached cues of the item (and of a
+            // show's episodes), reloads an open player's cues; then the page reloads (keeping its picks)
             Task {
-                emby.toast = Emby.Toast(text: "Looking for new subtitles for \u{201C}\(item.Name)\u{201D}…", icon: "captions.bubble")
-                if let err = await ItemAdminService.refresh(item.id, name: item.Name, mode: .scan, replaceImages: false,
-                                                            emby: emby, toast: false) {
+                emby.toast = Emby.Toast(text: "Looking for new subtitles…", icon: "captions.bubble")
+                let r = await ItemAdminService.scanSubtitles(item, emby: emby)
+                if let err = r.error {
                     emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
                 } else {
-                    emby.toast = Emby.Toast(text: "Subtitles checked for \u{201C}\(item.Name)\u{201D}", icon: "checkmark.circle.fill")
+                    emby.toast = Emby.Toast(text: ItemAdminAPI.subtitleScanMessage(found: r.found, name: item.Name),
+                                            icon: "checkmark.circle.fill")
                     onChange()
                 }
             }
+        case .bazarr: BazarrWindow.open(item, emby: emby, onChange: onChange)   // Glass3DBazarrWindow.swift
         case .identify: identify(item, emby: emby, onChange: onChange)
         case .images: images(item, emby: emby, onChange: onChange)
         case .web: ItemAdminService.openWeb(item.id, emby: emby)

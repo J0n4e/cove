@@ -95,6 +95,20 @@ private struct BannerShape: ViewModifier {
     }
 }
 
+/// How the banner's picture is placed. `.fill` (Home) fills the banner and crops; `.fitRight` (Discover's pick) shows
+/// the whole 16:9 picture at the banner's full height on the right, fading into the page colour on its left.
+enum HeroBackdropFit: Equatable {
+    case fill, fitRight
+
+    /// The picture's width when drawn whole at `height`
+    static func fittedWidth(height: CGFloat, aspect: CGFloat = Glass3DTokens.HeroFit.aspect) -> CGFloat { height * aspect }
+
+    /// `.fitRight` only when the whole picture fits inside the banner; a narrower window falls back to fill
+    static func usesFit(_ fit: HeroBackdropFit, height: CGFloat, bannerWidth: CGFloat) -> Bool {
+        fit == .fitRight && fittedWidth(height: height) <= bannerWidth
+    }
+}
+
 /// Home banner, cinematic: the picture runs edge to edge up under the floating top bar, the title logo, facts,
 /// description and glass buttons sit on a dark fade at the left; glass page bullets at the bottom and glass arrows at
 /// the sides on hover.
@@ -103,6 +117,12 @@ struct ClassicHero: View {
     @Environment(\.appBG) var bg
     let items: [Item]
     var pageH: CGFloat = .infinity
+    /// Banner height from the measured width (Discover's Tonight's pick); nil = Home's page-height rule
+    var heightForWidth: ((CGFloat) -> CGFloat)? = nil
+    /// Where the aspect-fill picture is anchored when cropped; Home keeps .center, Discover passes .top (faces sit high)
+    var cropAnchor: Alignment = .center
+    /// Home keeps .fill (unchanged); Discover passes .fitRight (whole picture on the right, no crop, no zoom)
+    var backdropFit: HeroBackdropFit = .fill
     /// Banners moved through so far (back = −1); never wraps, so each card in the deck keeps its own identity
     @State private var pos = 0
     var index: Int { items.isEmpty ? 0 : ((pos % items.count) + items.count) % items.count }
@@ -124,7 +144,10 @@ struct ClassicHero: View {
     /// Settings → General → Banner navigation: "deck" (cards, bottom right) or "bullets" (bottom center)
     @AppStorage(Glass3DBannerNav.key) private var bannerNav = Glass3DBannerNav.defaultValue
     /// The whole visible page, so the rows (Continue Watching…) start just below it and show once you scroll
-    var bannerH: CGFloat { pageH.isFinite ? max(pageH, 360) : max(width * 9 / 16, 520) }
+    var bannerH: CGFloat {
+        if let heightForWidth { return heightForWidth(width) }
+        return pageH.isFinite ? max(pageH, 360) : max(width * 9 / 16, 520)
+    }
 
     func meta(_ item: Item) -> String {
         var m: [String] = [item.isEpisode || item.isSeries ? "TV Show" : "Movie"]
@@ -159,8 +182,7 @@ struct ClassicHero: View {
     var body: some View {
         let item = items[index % items.count]
         ZStack(alignment: .bottomLeading) {
-            Color.clear.frame(maxWidth: .infinity).frame(height: bannerH)
-                .overlay { Backdrop(id: item.backdropId ?? item.Id, width: min(Int(width * 2), 2560)).kenBurns(seed: item.id) }.clipped()   // Retina-sharp; slow zoom per slide
+            picture(item)
                 // The new picture fades in over the old one, which stays solid underneath until it is covered (both
                 // half see-through at once made the banner dim mid-change)
                 .id("b" + item.id)
@@ -215,6 +237,25 @@ struct ClassicHero: View {
             try? await Task.sleep(nanoseconds: 9_000_000_000)
             while busy && !Task.isCancelled { try? await Task.sleep(nanoseconds: 200_000_000) }
             if !Task.isCancelled { go(index + 1) }
+        }
+    }
+
+    @ViewBuilder func picture(_ item: Item) -> some View {
+        if HeroBackdropFit.usesFit(backdropFit, height: bannerH, bannerWidth: width) {
+            // Whole picture at full height on the right, no zoom (it would crop again), fading in from the page colour
+            let w = HeroBackdropFit.fittedWidth(height: bannerH)
+            ZStack(alignment: .trailing) {
+                bg
+                Backdrop(id: item.backdropId ?? item.Id, width: min(Int(w * 2), 2560))
+                    .frame(width: w, height: bannerH)
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
+                                                 .init(color: .black, location: Glass3DTokens.HeroFit.fadeFraction)],
+                                         startPoint: .leading, endPoint: .trailing))
+            }
+            .frame(maxWidth: .infinity).frame(height: bannerH).clipped()
+        } else {
+            Color.clear.frame(maxWidth: .infinity).frame(height: bannerH)
+                .overlay(alignment: cropAnchor) { Backdrop(id: item.backdropId ?? item.Id, width: min(Int(width * 2), 2560)).kenBurns(seed: item.id) }.clipped()   // Retina-sharp; slow zoom per slide
         }
     }
 

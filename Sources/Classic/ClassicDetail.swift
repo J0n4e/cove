@@ -548,7 +548,7 @@ struct ClassicDetailView: View {
                 .classicGlassPill(size: DetailInfoPanel.buttonHeight).glass3DRoundOutline()
             }.buttonStyle(HoverButton()).helpLabel(fav ? "Remove from Favorites" : "Add to Favorites")
             // Admins: the ⋯ tools right after ♡, with the other actions (owner), before the divider and ★
-            ItemAdminButton(item: item) { Task { await model.load() } }
+            ItemAdminButton(item: item) { Task { await model.reloadKeepingChoices() } }
             // v1.18.4: information after the actions: your ★ rating at the END, set apart by a thin divider
             if RatingButton.isShown(item: item, full: model.full) { DetailRatingTail(item: item, full: model.full) }
         }
@@ -828,10 +828,11 @@ struct ClassicDetailView: View {
     @ViewBuilder var aboutSection: some View {
         if let f = model.full {
             let added = classicParseDate(f.DateCreated)
-            let links: [(String, URL)] = (f.ExternalUrls ?? []).compactMap { l in
+            let tctx = traktContext(f)
+            let links: [(String, URL)] = TraktLink.withTrakt((f.ExternalUrls ?? []).compactMap { l in
                 guard let n = l.Name, let u = SafeLink.url(l.Url) else { return nil }
                 return (n, u)
-            }
+            }, ids: tctx.ids, kind: tctx.kind)   // Jellyfin sends no Trakt link: add one (owner)
             let s = model.src
             let streams = s?.MediaStreams ?? []
             let facts = AboutCard.keyFacts(video: streams.first { $0.`Type` == "Video" },
@@ -843,7 +844,7 @@ struct ClassicDetailView: View {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                     Glass3DRowHeading(title: "About")
                     AboutCardContent(facts: facts, rows: rows, links: links, path: s?.Path,
-                                     trakt: traktContext(f), seriesIds: { [emby, item] in
+                                     trakt: tctx, seriesIds: { [emby, item] in
                                          guard let sid = item.SeriesId else { return nil }
                                          return await emby.full(sid)?.ProviderIds })
                         // Frosted glass over the film's own blurred backdrop (owner), on the level-2 card

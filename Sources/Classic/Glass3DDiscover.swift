@@ -15,6 +15,13 @@ enum DiscoverCardLayout {
     static let hideY: CGFloat = posterHeight - PosterBadges.size - PosterBadges.inset
     /// Tonight's pick banner height (Home's banner, shorter: the rows follow right below).
     static let heroHeight: CGFloat = 460
+    /// Tonight's pick grows with the window so the 16:9 backdrop isn't a thin strip (heads cut off, owner).
+    static let heroMinHeight: CGFloat = 420
+    static let heroMaxHeight: CGFloat = 620
+    static let heroWidthRatio: CGFloat = 0.42
+    static func heroHeight(forWidth w: CGFloat) -> CGFloat {
+        min(max(w * heroWidthRatio, heroMinHeight), heroMaxHeight)
+    }
     /// The Undo toast stays this long.
     static let undoSeconds: UInt64 = 8
     static let pickTitle = "Tonight's pick"
@@ -64,7 +71,7 @@ struct ClassicDiscoverView: View {
         .background(bg)
         .overlay(alignment: .bottom) { undoToast }
         .modifier(DiscoverLifecycle(model: model, session: session, hidden: hidden, length: length, undo: $undo))
-        .onAppear { lengthRaw = DiscoverLength.migrated(lengthRaw) }   // the retired "Under 1h30" → Any length
+        .onAppear { lengthRaw = DiscoverLength.migrated(lengthRaw) }   // the retired "Under 1h30" → New for you
     }
 
     /// Loading, error or nothing to suggest.
@@ -142,7 +149,7 @@ private struct DiscoverLifecycle: ViewModifier {
 }
 
 /// The page title (the section's name from Settings → Libraries), a grey line under it, and the chips
-/// (Any length · Rewatch · An episode or two). Drawn above Tonight's pick (zIndex) so the chips always take clicks.
+/// (New for you · Rewatch · Episodes). Drawn above Tonight's pick (zIndex) so the chips always take clicks.
 struct DiscoverHeader: View {
     let title: String
     @Binding var length: String
@@ -180,7 +187,8 @@ struct DiscoverPickSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
             Glass3DRowHeading(title: DiscoverCardLayout.pickTitle).padding(.horizontal, Glass3DTokens.Space.page)
-            ClassicHero(items: [item], pageH: DiscoverCardLayout.heroHeight)
+            ClassicHero(items: [item], pageH: DiscoverCardLayout.heroHeight,
+                        heightForWidth: DiscoverCardLayout.heroHeight(forWidth:), cropAnchor: .top, backdropFit: .fitRight)
                 .clipped().contentShape(Rectangle())   // clicks only inside the banner's own frame (see DiscoverHeader)
                 .id(item.id).transition(.opacity)
             HStack(spacing: Glass3DTokens.Space.m) {

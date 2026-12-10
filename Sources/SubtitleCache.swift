@@ -69,6 +69,23 @@ struct SubtitleCache {
         }
     }
 
+    /// Deletes every saved track of these items on this server (all sources, all tracks, any identity), so the next
+    /// playback downloads them again: Look for new subtitles after a subtitle file was edited or re-synced (its
+    /// key doesn't change when only the file's content does). Returns how many files were deleted.
+    @discardableResult
+    func removeItems(server: String, itemIds: Set<String>) -> Int {
+        guard !itemIds.isEmpty else { return 0 }
+        let s = server.lowercased()
+        var n = 0
+        for f in files() {
+            guard let k = Self.key(ofFile: f.lastPathComponent) else { continue }
+            let parts = k.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count >= 2, parts[0].lowercased() == s, itemIds.contains(String(parts[1])) else { continue }
+            try? FileManager.default.removeItem(at: f); n += 1
+        }
+        return n
+    }
+
     /// Deletes the tracks saved from this server (on sign out or when it's removed).
     func removeServer(_ server: String) {
         let prefix = server.lowercased() + "|"

@@ -796,6 +796,7 @@ final class Emby: ObservableObject {
         resetSession()
         token = ""; userId = ""
         d.removeObject(forKey: "token"); d.removeObject(forKey: "uid")
+        BazarrLive.shared.stop("signed out")   // Bazarr's live connection is for signed-in admins only
     }
 
     /// Turns a server answer into Cove's data away from the main thread: a big answer (a library page,
@@ -1741,6 +1742,16 @@ final class Emby: ObservableObject {
         guard let sourceId else { return }
         for s in streams where s.`Type` == "Subtitle" {
             subtitleFingerprints[Self.subKey(itemId, sourceId, s.Index)] = Self.subtitleFingerprint(s)
+        }
+    }
+
+    /// Look for new subtitles: forget everything kept about these items' subtitles, the downloaded cues on disk
+    /// (all sources and tracks; cachedCues has no memory layer) and the noted track identities, so the next
+    /// playback reads the edited or re-synced file again.
+    func forgetSubtitles(_ itemIds: Set<String>) {
+        SubtitleCache.shared.removeItems(server: server, itemIds: itemIds)
+        for k in subtitleFingerprints.keys {
+            if let id = k.split(separator: "|").first, itemIds.contains(String(id)) { subtitleFingerprints[k] = nil }
         }
     }
 

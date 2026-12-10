@@ -322,14 +322,77 @@ enum ItemAdminAPI {
         return date + "|" + tags.joined(separator: ";")
     }
 
+    // MARK: Look for new subtitles
+
+    /// One subtitle track as the server lists it, without its Index: a new file renumbers the tracks after it, and
+    /// a renumbered track is not a new one. Source + external/embedded + codec + language + path + title.
+    nonisolated static func subtitleIdentity(source: String, _ s: [String: Any]) -> String {
+        let ext = (s["IsExternal"] as? Bool) == true ? "ext" : "emb"
+        return [source, ext, s["Codec"] as? String ?? "", (s["Language"] as? String ?? "").lowercased(),
+                s["Path"] as? String ?? "", s["DisplayTitle"] as? String ?? "", s["Title"] as? String ?? ""]
+            .joined(separator: "~")
+    }
+
+    /// The subtitle tracks of every item in `items` (raw records with MediaSources), as identities.
+    /// Emby and Jellyfin both send MediaSources[].MediaStreams[] with Type "Subtitle".
+    nonisolated static func subtitleSet(_ items: [[String: Any]]) -> [String] {
+        var out: [String] = []
+        for it in items {
+            let owner = it["Id"] as? String ?? ""
+            for src in it["MediaSources"] as? [[String: Any]] ?? [] {
+                let sid = owner + "/" + (src["Id"] as? String ?? "")
+                for s in src["MediaStreams"] as? [[String: Any]] ?? [] where s["Type"] as? String == "Subtitle" {
+                    out.append(subtitleIdentity(source: sid, s))
+                }
+            }
+        }
+        return out.sorted()
+    }
+
+    /// How many tracks `after` has that `before` didn't (counted per identity, so two equal new files count twice).
+    nonisolated static func newSubtitleCount(before: [String], after: [String]) -> Int {
+        var left: [String: Int] = [:]
+        for b in before { left[b, default: 0] += 1 }
+        var n = 0
+        for a in after {
+            if let c = left[a], c > 0 { left[a] = c - 1 } else { n += 1 }
+        }
+        return n
+    }
+
+    /// The scan is finished for our purposes when the set changed at all (new, removed or renamed tracks).
+    nonisolated static func subtitlesChanged(before: [String], after: [String]) -> Bool { before != after }
+
+    /// The toast after the scan. Always "reloaded": an edited or re-synced file is the same track, so "no new
+    /// subtitles" would mislead.
+    nonisolated static func subtitleScanMessage(found: Int, name: String) -> String {
+        "Subtitles reloaded for \u{201C}\(name)\u{201D}" + (found > 0 ? " \u{00B7} \(found) new" : "")
+    }
+
+    /// What tells that the scan touched the items: their subtitle tracks plus each item's DateModified / Etag.
+    nonisolated static func scanSignature(_ items: [[String: Any]]) -> String {
+        let stamps = items.map { "\($0["Id"] as? String ?? ""):\($0["DateModified"] as? String ?? ""):\($0["Etag"] as? String ?? "")" }
+        return (stamps.sorted() + subtitleSet(items)).joined(separator: "\n")
+    }
+
+    /// The records whose subtitles are watched: the item itself, or a show's / season's episodes.
+    nonisolated static func subtitleWatchPath(itemId: String, userId: String, folder: Bool) -> String {
+        if folder {
+            return "/Users/\(p(userId))/Items?ParentId=\(p(itemId))&Recursive=true&IncludeItemTypes=Episode"
+                + "&Fields=MediaSources,MediaStreams,DateModified,Etag&Limit=500"
+        }
+        return "/Users/\(p(userId))/Items/\(p(itemId))?Fields=MediaSources,MediaStreams,DateModified,Etag"
+    }
+
     // MARK: Menu + messages
 
-    enum Action: String, CaseIterable { case editMetadata, refresh, subtitles, identify, images, web, missingPosters, missingBackdrops
+    enum Action: String, CaseIterable { case editMetadata, refresh, subtitles, bazarr, identify, images, web, missingPosters, missingBackdrops
         var title: String {
             switch self {
             case .editMetadata: return "Edit metadata…"
             case .refresh: return "Refresh metadata…"
             case .subtitles: return "Look for new subtitles"
+            case .bazarr: return "Subtitles (Bazarr)\u{2026}"
             case .identify: return "Identify…"
             case .images: return "Edit images…"
             case .web: return "Open in web dashboard"
@@ -342,11 +405,13 @@ enum ItemAdminAPI {
     static let detailTypes: Set<String> = ["Movie", "Series", "Season", "Episode", "BoxSet"]
 
     /// The ⋯ menu on a detail page: nothing for non-admins (or unknown role) and other item kinds.
-    nonisolated static func detailMenu(type: String?, admin: Bool?) -> [Action] {
+    /// `bazarr`: Bazarr is connected (Settings → Connect → Bazarr); adds Subtitles (Bazarr)… on movies and episodes.
+    nonisolated static func detailMenu(type: String?, admin: Bool?, bazarr: Bool = false) -> [Action] {
         guard admin == true, let type, detailTypes.contains(type) else { return [] }
         // Look for new subtitles: a one-click "Scan for new and updated files" (subtitle files added by hand), only
         // where there are video files: movies, episodes, seasons and series (owner)
-        let subs: [Action] = type == "BoxSet" ? [] : [.subtitles]
+        var subs: [Action] = type == "BoxSet" ? [] : [.subtitles]
+        if bazarr && (type == "Movie" || type == "Episode") { subs.append(.bazarr) }
         return searchKind(type) != nil ? [.editMetadata, .refresh] + subs + [.identify, .images, .web]
                                        : [.editMetadata, .refresh] + subs + [.images, .web]
     }

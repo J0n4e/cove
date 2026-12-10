@@ -81,7 +81,7 @@ enum DiscoverScorer {
     nonisolated static func clamp(_ v: Double) -> Double { min(1, max(0, v)) }
 }
 
-/// The chips at the top of Discover: Any length · Rewatch · An episode or two. Length is applied on the Mac: both
+/// The chips at the top of Discover: New for you · Rewatch · Episodes. Length is applied on the Mac: both
 /// servers ignore MaxRunTimeTicks on /Items (measured read-only: same TotalRecordCount with and without it).
 /// Rewatch is a mode, not a length: the page shows titles the user finished and liked instead of unwatched ones.
 enum DiscoverLength: String, CaseIterable, Sendable {
@@ -95,9 +95,9 @@ enum DiscoverLength: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .any: return "Any length"
+        case .any: return "New for you"
         case .rewatch: return "Rewatch"
-        case .episodes: return "An episode or two"
+        case .episodes: return "Episodes"
         }
     }
 

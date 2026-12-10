@@ -107,6 +107,59 @@ enum ItemAdminService {
         return false
     }
 
+    /// The raw records whose subtitles are watched (the item, or a show's / season's episodes), read fresh from
+    /// the server (Net.session ignores the URL cache). nil when the server can't be read.
+    static func subtitleRecords(_ item: Item, emby: Emby) async -> [[String: Any]]? {
+        let folder = item.isSeries || item.`Type` == "Season"
+        var out: [[String: Any]]?
+        let path = ItemAdminAPI.subtitleWatchPath(itemId: item.id, userId: emby.userId, folder: folder)
+        _ = await send(.init(method: "GET", path: path), emby: emby, action: "read the subtitles", timeout: 20) { d in
+            let j = try? JSONSerialization.jsonObject(with: d)
+            out = folder ? (j as? [String: Any])?["Items"] as? [[String: Any]] : (j as? [String: Any]).map { [$0] }
+        }
+        return out
+    }
+
+    /// Look for new subtitles, which also reloads subtitle files that were edited or re-synced. The server's
+    /// Refresh answers at once and scans afterwards, so: read the tracks (+ DateModified / Etag), start the scan,
+    /// read again every 2 s until something changed (+2 s to settle) or ~10 s passed with no visible change (a
+    /// re-synced file is the same track). Then ALWAYS forget what Cove keeps about these items' subtitles (cue
+    /// files on disk, noted track identities), reload the cues of a player drawing one of them, and tell the pages.
+    /// Returns an error sentence, or how many new tracks appeared.
+    static func scanSubtitles(_ item: Item, emby: Emby, quietSeconds: Int = 10, maxSeconds: Int = 60) async -> (error: String?, found: Int) {
+        let before = await subtitleRecords(item, emby: emby)
+        if let err = await send(ItemAdminAPI.refresh(itemId: item.id, mode: .scan, replaceImages: false),
+                                emby: emby, action: "look for new subtitles") { return (err, 0) }
+        var after = before
+        var waited = 0
+        while waited < maxSeconds {
+            try? await Task.sleep(for: .seconds(2)); waited += 2
+            if Task.isCancelled { break }
+            if let now = await subtitleRecords(item, emby: emby) {
+                after = now
+                if let before, ItemAdminAPI.scanSignature(before) != ItemAdminAPI.scanSignature(now) {
+                    try? await Task.sleep(for: .seconds(2))   // more files may land in the same scan
+                    if let again = await subtitleRecords(item, emby: emby) { after = again }
+                    break
+                }
+            }
+            if waited >= quietSeconds { break }   // nothing observable changed: the scan is done by now
+        }
+        var ids: Set<String> = [item.id]
+        for r in (before ?? []) + (after ?? []) { if let id = r["Id"] as? String { ids.insert(id) } }
+        emby.forgetSubtitles(ids)
+        for p in PlayerModel.live.allObjects {
+            guard let r = p.currentRequest, ids.contains(r.item.id) else { continue }
+            let fresh = await emby.full(r.item.id)
+            let streams = fresh?.MediaSources?.first { $0.Id == r.sourceId }?.MediaStreams ?? fresh?.MediaSources?.first?.MediaStreams
+            p.reloadSubtitles(emby, itemIds: ids, streams: streams)
+        }
+        await reloadItem(item.id, emby: emby)
+        let found = ItemAdminAPI.newSubtitleCount(before: ItemAdminAPI.subtitleSet(before ?? []),
+                                                  after: ItemAdminAPI.subtitleSet(after ?? []))
+        return (nil, found)
+    }
+
     static func openWeb(_ id: String, emby: Emby) {
         let sid = UserDefaults.standard.string(forKey: "serverId-" + emby.server.lowercased())
         if let u = ItemAdminAPI.webURL(server: emby.server, itemId: id, jellyfin: emby.isJellyfin, serverId: sid) {
