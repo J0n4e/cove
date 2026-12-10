@@ -220,5 +220,11 @@ enum BazarrReload {
         default: return "Subtitles reloaded for \(q)"
         }
     }
+    /// While Bazarr's job runs (Translate can take minutes with an AI translator).
+    nonisolated static func workingMessage(_ a: BazarrAPI.Action, name: String, to language: String) -> String {
+        let q = "\u{201C}\(name)\u{201D}"
+        return a == .translate ? "Translating \(q) to \(language) in Bazarr\u{2026} this can take a few minutes"
+                               : "Syncing the subtitle for \(q) in Bazarr\u{2026}"
+    }
     nonisolated static func liveMessage(name: String) -> String { "Subtitles changed in Bazarr for \u{201C}\(name)\u{201D}" }
 }
