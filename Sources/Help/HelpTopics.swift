@@ -658,7 +658,7 @@ enum HelpTopics {
                         .text("Cove finds the title in Bazarr by its IMDb id (shows: TVDB, then IMDb; episodes by season and number). When Bazarr has no such title, the window says Not in Bazarr with the reason: Bazarr only knows the titles its Radarr / Sonarr source hands it."),
                     ]),
                     HelpSection(heading: "Files in other folders", blocks: [
-                        .text("Bazarr sometimes lists subtitle files of other titles. Cove only shows and changes the title's own files: in the video's folder and named after the video, so in a folder shared by several films or by a season's episodes the other titles' files stay out. The others are counted but hidden, and can never be deleted or used as a Sync reference from Cove."),
+                        .text("Bazarr sometimes lists subtitle files of other titles. Cove only shows and changes the title's own files: in its own folder and named after the video, so in a folder shared by several films or by a season's episodes the other titles' files stay out. The others are counted but hidden, and can never be deleted or used as a Sync reference from Cove."),
                     ]),
                   ]),
         HelpTopic(id: "server-alerts", group: .admin, title: "Server alerts", symbol: "exclamationmark.triangle",
