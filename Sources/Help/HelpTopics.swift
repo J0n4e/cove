@@ -458,12 +458,13 @@ enum HelpTopics {
                         .bullets(["Cove checks for updates when it starts, if Check for updates automatically is on.",
                                   "Check now from the Cove menu or the profile menu.",
                                   "Keep Cove in your Applications folder, so the update can replace it.",
+                                  "Updates are only downloaded from GitHub and only installed when they carry Cove's update signature and are signed with the same certificate as the Cove you run.",
                                   "Turn on Get beta versions to get new versions first. Betas may have rough edges.",
                                   "Turning betas off while you run a beta opens Switch to the official version: Install puts the latest official release back (signed like every update, your settings stay); Stay on this beta keeps the beta until the next official release. Settings → About → Updates also shows Switch to official version while you are on a beta with betas off."]),
                         .place("Cove → Check for Updates…, or Settings → About → Updates"),
                     ]),
                     HelpSection(heading: "Report an issue", blocks: [
-                        .text("Describe what happened. You can attach the debug log: tokens, addresses and IDs are removed first."),
+                        .text("Describe what happened. You can attach the debug log: tokens, passwords, addresses, e-mail addresses, IDs and your Mac user name are removed first."),
                         .place("Help → Report an Issue…, or About Cove → Report an issue"),
                     ]),
                     HelpSection(heading: "Debug log", blocks: [
@@ -471,7 +472,7 @@ enum HelpTopics {
                         .place("Settings → Playback → Troubleshooting"),
                     ]),
                     HelpSection(heading: "Sign out", blocks: [
-                        .text("Sign out removes your sign-in for this server from this Mac."),
+                        .text("Sign out removes your sign-in for this server from this Mac and ends it on the server. If the server can't be reached, Cove says so: the sign-in may still be valid there, so remove this Mac in the server's Devices page."),
                         .place("Profile circle → Sign out"),
                     ]),
                   ]),

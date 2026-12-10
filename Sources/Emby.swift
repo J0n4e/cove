@@ -638,15 +638,38 @@ final class Emby: ObservableObject {
     }
 
     /// Ends the session on the server too, so the token stops working there (and leaves its Devices list).
-    /// Best effort and in the background: signing out must still work when the server can't be reached.
+    /// In the background: signing out must still work when the server can't be reached. When the server doesn't
+    /// confirm it (offline, error), a short message says so, because the sign-in may still be valid there.
     private func revoke(server s: String, token t: String) {
         guard !t.isEmpty, let url = URL(string: s + "/Sessions/Logout") else { return }
         var r = URLRequest(url: url, timeoutInterval: 10)
         r.httpMethod = "POST"
         authorize(&r, token: t)
         let req = r
-        Task.detached { _ = try? await Net.session.data(for: req) }
+        Task.detached {
+            let status = await Emby.revokeStatus(req)
+            guard !Emby.revokeConfirmed(status: status) else { return }
+            DebugLog.write("sign-out: the server didn't confirm the sign-out (\(status.map(String.init) ?? "no answer"))")
+            await MainActor.run { GlassMessage.show(Emby.signOutUnconfirmedTitle, Emby.signOutUnconfirmedText) }
+        }
     }
+
+    /// HTTP status of the sign-out call, nil when the server couldn't be reached.
+    nonisolated static func revokeStatus(_ r: URLRequest) async -> Int? {
+        guard let (_, resp) = try? await Net.session.data(for: r) else { return nil }
+        return (resp as? HTTPURLResponse)?.statusCode
+    }
+
+    /// The server ended the session (Emby answers 204/200, Jellyfin 204).
+    nonisolated static func revokeConfirmed(status: Int?) -> Bool {
+        guard let status else { return false }
+        return (200..<300).contains(status)
+    }
+
+    nonisolated static let signOutUnconfirmedTitle = "Signed out"
+    nonisolated static let signOutUnconfirmedText =
+        "Signed out on this Mac; the server didn't confirm the sign-out. To be sure, remove this Mac in the server's Devices page."
+
 
     static func hasScheme(_ s: String) -> Bool {
         let l = s.lowercased()
@@ -821,7 +844,8 @@ final class Emby: ObservableObject {
         authorize(&r)
         let v: T
         do {
-            let (data, resp) = try await Net.session.data(for: r)
+            // Capped (ResponseCap.json): an endless body from a broken server is stopped, not buffered
+            let (data, resp) = try await ResponseCap.data(for: r, session: Net.session, limit: ResponseCap.json, what: "GET")
             // Errors used to be decoded as if they were answers, so screens just stayed empty
             switch (resp as? HTTPURLResponse)?.statusCode ?? 200 {
             case 200..<300: break
@@ -1712,7 +1736,8 @@ final class Emby: ObservableObject {
         var r = URLRequest(url: u)
         authorize(&r)
         r.timeoutInterval = 600
-        guard let (data, resp) = try? await Net.session.data(for: r),
+        guard let (data, resp) = try? await ResponseCap.data(for: r, session: Net.session, limit: ResponseCap.subtitles,
+                                                             what: "subtitle"),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
         let cues = Cue.parseSRT(text)

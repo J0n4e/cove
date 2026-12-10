@@ -85,6 +85,16 @@ enum ReportIssue {
         return lines.suffix(max(0, n)).joined(separator: "\n")
     }
 
+    /// Names whose value is a secret or identifies the user, server or Mac (query, header, JSON, text).
+    /// ServerId / DeviceId are hidden by name only: Jellyfin item ids are GUIDs too and stay readable.
+    static let secretKeys = ["api[_-]?key", "apikey", "x-api-key", "(?:access|refresh|id)_?token", "x-emby-token",
+                             "x-mediabrowser-token", "token", "client_?secret", "secret", "password", "passwd", "pw",
+                             "playsessionid", "play_session_id", "device_?id", "user_?id", "session_?id",
+                             "server_?id"].joined(separator: "|")
+    /// Percent-encoded characters of key names and separators, decoded before matching.
+    static let percentDecodes: [(String, String)] = [("%5F", "_"), ("%2D", "-"), ("%3D", "="), ("%3A", ":"),
+                                                     ("%22", "\""), ("%27", "'")]
+
     /// Removes secrets and private details from log text: tokens and keys (query parameters, headers, JSON),
     /// PlaySessionId / DeviceId / UserId values, IP addresses and host names (server address passed in, and any
     /// other URL host). Item ids and normal text stay.
@@ -98,15 +108,26 @@ enum ReportIssue {
         if let server, let h = URL(string: server)?.host, !h.isEmpty {
             s = s.replacingOccurrences(of: h, with: "<server>", options: .caseInsensitive)
         }
-        let secret = "api_?key|apikey|access_?token|x-emby-token|x-mediabrowser-token|token|password|pw|playsessionid|play_session_id|deviceid|device_?id|userid|user_?id|sessionid"
+        // Percent-encoded key names and separators (api%5Fkey%3D…, %22Token%22) are read like plain ones
+        for (enc, dec) in Self.percentDecodes { s = s.replacingOccurrences(of: enc, with: dec, options: .caseInsensitive) }
+        let secret = Self.secretKeys
         // Authorization: MediaBrowser Client="Cove", Device="…", DeviceId="…", Version="1", Token="…" → whole value
         sub(#"(\b(?:x-emby-)?authorization\b["']?\s*[:=]\s*)[^\n]*"#, "$1<redacted>")
-        // key=value in query strings / text, key: value in headers, "key":"value" in JSON
-        sub(#"(\b(?:"# + secret + #")["']?\s*[=:]\s*["']?)[^\s&"',;}\]]+"#, "$1<redacted>")
-        // /Users/<32 hex or GUID>/ in paths
-        sub(#"(/Users/)[0-9a-f-]{32,36}"#, "$1<user>")
+        // Bearer tokens anywhere (also without the Authorization header in front)
+        sub(#"\bbearer\s+[^\s"',;]+"#, "Bearer <redacted>")
+        // key="quoted value with spaces" / key='…' (whole quoted value, quotes kept); a key name preceded by
+        // "_" counts too (refresh_token, client_secret), unlike \b
+        let key = #"((?<![a-z0-9])(?:"# + secret + #")["']?\s*[=:]\s*)"#
+        sub(key + #""[^"\n]*""#, "$1\"<redacted>\"")
+        sub(key + #"'[^'\n]*'"#, "$1'<redacted>'")
+        // key=value in query strings / text, key: value in headers, "key":value in JSON
+        sub(key + #"[^\s&"',;}\]]+"#, "$1<redacted>")
+        // /Users/<anything>/ in paths: the Mac's user name (/Users/jonas/Library/…) or a server user id
+        sub(#"(/Users/)[^/\s"'<>]+"#, "$1<user>")
         // Other hosts in URLs (http(s)://, ws(s)://), keeping scheme and port
         sub(#"(\b(?:https?|wss?)://)(?:[^@/\s]+@)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)"#, "$1<server>")
+        // E-mail addresses (after the URL rule, which already dropped user:password@ in links)
+        sub(#"[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}"#, "<email>")
         // IPv4 and IPv6 anywhere else
         sub(#"\b(?:\d{1,3}\.){3}\d{1,3}\b"#, "<ip>")
         // IPv6: needs "::" or all eight groups, so times like 12:34:56 stay
