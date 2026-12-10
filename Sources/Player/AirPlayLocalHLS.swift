@@ -77,9 +77,17 @@ enum AirPlayHLS {
         return nil
     }
 
-    /// The local master: the server's variants (absolute, keyed) with SUBTITLES="subs" and Cove's WebVTT rendition.
-    /// The server's own subtitle renditions are dropped. nil: not a master playlist (no EXT-X-STREAM-INF).
-    nonisolated static func master(_ server: String, serverURL: URL, subsURI: String, name: String, lang: String?) -> String? {
+    /// The local master: the server's variants with SUBTITLES="subs" and Cove's WebVTT rendition. The server's own
+    /// subtitle renditions are dropped. `link`: every server link goes through Cove's relay (AirPlayRelay.swift), so
+    /// no token reaches the TV; nil keeps absolute keyed links (only for tests of the old shape).
+    /// nil: not a master playlist (no EXT-X-STREAM-INF).
+    nonisolated static func master(_ server: String, serverURL: URL, subsURI: String, name: String, lang: String?,
+                                   link: ((URL) -> String)? = nil) -> String? {
+        func absolute(_ uri: String, base: URL) -> String {
+            guard let link else { return AirPlayHLS.absolute(uri, base: base) }
+            guard let u = URL(string: uri, relativeTo: base)?.absoluteURL else { return uri }
+            return link(u)
+        }
         let lines = server.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
         guard lines.contains(where: { $0.hasPrefix("#EXT-X-STREAM-INF") }) else { return nil }
         var media = "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\(quoted(name.isEmpty ? "Subtitles" : name))"

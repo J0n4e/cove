@@ -107,7 +107,7 @@ extension PlayerModel {
         if on { airPlayDevice = AirPlayRoute.deviceName() ?? "AirPlay device" }
         dlog("airplay: \(on ? "route picked, external playback active=true on '\(airPlayDevice)'" : "ended, back on the Mac (external playback active=false)")")
         if on { AirPlayMenu.closed("menu closed (route active)") }
-        Task { await applyAirPlaySubs() }
+        Task { await applyAirPlaySubs(); await applyAirPlayRelay() }
     }
 
     /// Brings the current subtitle onto the right path for AirPlay on/off (one restart at the position at most).
