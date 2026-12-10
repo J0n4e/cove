@@ -47,6 +47,11 @@ Everything lives in Cove's preferences file, `~/Library/Preferences/eu.jonae.cov
   text in `servers` (and before 1.15 under `token`); Cove moves them over on first launch and removes the
   plain-text copy only after the sealed one reads back correctly.
 - `traktClientId`, `traktAccess`, `traktRefresh`: the Trakt Client ID and tokens, sealed the same way.
+- `serverUserTokens`, `nexcrateKey`, `nexviewToken`, `bazarrApiKey`: other users' sign-ins and the admin
+  integrations' keys, sealed the same way.
+
+Settings → About → Backup → Save… never writes any of these (nor the server list, the integration addresses or
+`sealedSeed`) to the settings file, and Load / Reset All Settings never overwrite or remove them.
 
 "Sealed" means AES-GCM with a key derived from this Mac's hardware id. This protects against casual reading
 of the file and against copying it (or a backup of it) to another Mac. It does **not** protect against other

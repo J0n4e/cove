@@ -57,6 +57,8 @@ final class BazarrWindowModel: ObservableObject {
     @Published var searching = false
     @Published var searchError: String?
     private var searchTask: Task<Void, Never>?
+    /// Running actions (Translate / Sync wait for Bazarr's job): cancelled when the window closes.
+    private var actionTasks: [String: Task<Void, Never>] = [:]
 
     init(item: Item, emby: Emby, onChange: @escaping () -> Void) {
         self.item = item; self.emby = emby; self.onChange = onChange
@@ -117,19 +119,27 @@ final class BazarrWindowModel: ObservableObject {
     // MARK: Actions
 
     /// Every action: busy row, Bazarr's call, plain error — or the reload pipeline + toast.
-    private func perform(_ key: String, _ action: BazarrAPI.Action, _ req: BazarrAPI.Request?, deleted: BazarrSubtitle? = nil) {
+    /// `job` names the subtitle (and the languages for Translate) so the wait finds Bazarr's job for THIS file.
+    private func perform(_ key: String, _ action: BazarrAPI.Action, _ req: BazarrAPI.Request?, deleted: BazarrSubtitle? = nil,
+                         job: (path: String?, from: String?, to: String?) = (nil, nil, nil)) {
         guard let req else { rowError[key] = "This subtitle can't be changed from Cove."; return }
         busy.insert(key); rowError[key] = nil; notice = nil
-        Task { @MainActor in
-            defer { busy.remove(key) }
+        let toName = translateName
+        actionTasks[key] = Task { @MainActor in
+            defer { busy.remove(key); actionTasks[key] = nil }
             // Translate / Sync run as a background job in Bazarr: note the queue first, then wait for that job
             let lastJob = BazarrJobs.waits(action) ? await conn.lastJobId() : 0
+            if Task.isCancelled { return }
             if let err = await conn.run(req, action) { rowError[key] = err; return }
+            if Task.isCancelled { return }
             open = nil
             if BazarrJobs.waits(action) {
-                emby.toast = Emby.Toast(text: BazarrReload.workingMessage(action, name: item.Name, to: translateName),
+                emby.toast = Emby.Toast(text: BazarrReload.workingMessage(action, name: item.Name, to: toName),
                                         icon: "captions.bubble")
-                if let err = await conn.waitForJobs(after: lastJob, action: action) {
+                let err = await conn.waitForJobs(after: lastJob, action: action, subtitlePath: job.path, from: job.from, to: job.to)
+                // Window closed while waiting: stop quietly (no toast, no rescan)
+                if Task.isCancelled { return }
+                if let err {
                     rowError[key] = err
                     emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
                     return
@@ -168,7 +178,7 @@ final class BazarrWindowModel: ObservableObject {
         guard let t = target else { return }
         var o = syncOptions
         o.reference = syncRef.isEmpty ? nil : syncRef
-        perform(s.id, .sync, BazarrAPI.sync(t, s, o))
+        perform(s.id, .sync, BazarrAPI.sync(t, s, o), job: (s.path, nil, nil))
     }
 
     /// "Romanian" for the toast while Bazarr translates.
@@ -176,7 +186,7 @@ final class BazarrWindowModel: ObservableObject {
 
     func translate(_ s: BazarrSubtitle) {
         guard let t = target else { return }
-        perform(s.id, .translate, BazarrAPI.translate(t, s, to: translateTo))
+        perform(s.id, .translate, BazarrAPI.translate(t, s, to: translateTo), job: (s.path, s.code2, translateTo))
     }
 
     /// Only after the confirmation; the request is nil (nothing sent) for a file outside the title's folder.
@@ -205,6 +215,12 @@ final class BazarrWindowModel: ObservableObject {
             if let m = BazarrAPI.message(status: c, action: .search, body: BazarrDecode.errorText(d)) { searchError = m; return }
             candidates = BazarrDecode.candidates(d)
         }
+    }
+
+    /// The window closed: stop waiting for Bazarr's jobs (Bazarr itself carries on).
+    func cancelActions() {
+        for t in actionTasks.values { t.cancel() }
+        actionTasks = [:]
     }
 
     func cancelSearch() {
@@ -253,7 +269,7 @@ private struct BazarrWindowLifecycle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear { BazarrPages.shared.windowsOpen += 1 }
-            .onDisappear { BazarrPages.shared.windowsOpen = max(0, BazarrPages.shared.windowsOpen - 1); model.cancelSearch() }
+            .onDisappear { BazarrPages.shared.windowsOpen = max(0, BazarrPages.shared.windowsOpen - 1); model.cancelSearch(); model.cancelActions() }
             .onReceive(NotificationCenter.default.publisher(for: BazarrLive.changed)) { _ in
                 Task { @MainActor in await model.reloadTitle() }
             }

@@ -124,13 +124,20 @@ enum BazarrMatcher {
         return !a.isEmpty && a == b
     }
 
-    /// The list the window shows: external files in the title's own folder only (embedded tracks and files in
-    /// other folders are left out), plus how many were hidden for being elsewhere.
+    /// The title's own file: in the video's folder AND named after the video (its name starts with the video's
+    /// file name without extension). Flat movie folders and season folders hold other titles' files too.
+    nonisolated static func isOwnFile(_ s: BazarrSubtitle, mediaPath: String) -> Bool {
+        guard let p = s.path else { return false }
+        return inOwnFolder(s, mediaPath: mediaPath) && BazarrPaths.namedAfterVideo(p, video: mediaPath)
+    }
+
+    /// The list the window shows: the title's own external files only (embedded tracks and other titles' files
+    /// are left out), plus how many were hidden for belonging elsewhere.
     nonisolated static func ownSubtitles(_ subs: [BazarrSubtitle], mediaPath: String) -> (shown: [BazarrSubtitle], foreign: Int) {
         var shown: [BazarrSubtitle] = [], foreign = 0
         var seen = Set<String>()
         for s in subs where s.isExternal {
-            if inOwnFolder(s, mediaPath: mediaPath) {
+            if isOwnFile(s, mediaPath: mediaPath) {
                 if seen.insert(s.id).inserted { shown.append(s) }
             } else { foreign += 1 }
         }
@@ -138,10 +145,11 @@ enum BazarrMatcher {
         return (shown, foreign)
     }
 
-    /// Delete is only ever offered (and only ever sent) for an external subtitle FILE in the video's own folder.
+    /// Delete is only ever offered (and only ever sent) for an external subtitle FILE of the title itself: in the
+    /// video's own folder and named after the video.
     nonisolated static func canDelete(_ s: BazarrSubtitle, mediaPath: String) -> Bool {
         guard s.isExternal, let p = s.path else { return false }
-        return BazarrPaths.isSubtitleFile(p) && inOwnFolder(s, mediaPath: mediaPath)
+        return BazarrPaths.isSubtitleFile(p) && isOwnFile(s, mediaPath: mediaPath)
     }
 
     // MARK: The player's current subtitle
