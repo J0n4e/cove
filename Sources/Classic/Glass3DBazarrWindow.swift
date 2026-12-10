@@ -122,8 +122,19 @@ final class BazarrWindowModel: ObservableObject {
         busy.insert(key); rowError[key] = nil; notice = nil
         Task { @MainActor in
             defer { busy.remove(key) }
+            // Translate / Sync run as a background job in Bazarr: note the queue first, then wait for that job
+            let lastJob = BazarrJobs.waits(action) ? await conn.lastJobId() : 0
             if let err = await conn.run(req, action) { rowError[key] = err; return }
             open = nil
+            if BazarrJobs.waits(action) {
+                emby.toast = Emby.Toast(text: BazarrReload.workingMessage(action, name: item.Name, to: translateName),
+                                        icon: "captions.bubble")
+                if let err = await conn.waitForJobs(after: lastJob, action: action) {
+                    rowError[key] = err
+                    emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
+                    return
+                }
+            }
             await reloadTitle()
             await BazarrReload.run(item, emby: emby, deleted: deleted, toast: BazarrReload.message(action, name: item.Name),
                                    onChange: onChange)
@@ -159,6 +170,9 @@ final class BazarrWindowModel: ObservableObject {
         o.reference = syncRef.isEmpty ? nil : syncRef
         perform(s.id, .sync, BazarrAPI.sync(t, s, o))
     }
+
+    /// "Romanian" for the toast while Bazarr translates.
+    var translateName: String { languages.first { $0.code2 == translateTo }?.name ?? translateTo }
 
     func translate(_ s: BazarrSubtitle) {
         guard let t = target else { return }

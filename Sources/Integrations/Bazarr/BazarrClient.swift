@@ -53,6 +53,8 @@ enum BazarrAPI {
     nonisolated static func status() -> Request { Request(method: "GET", path: "/api/system/status", timeout: 15) }
     nonisolated static func settings() -> Request { Request(method: "GET", path: "/api/system/settings", timeout: 20) }
     nonisolated static func languages() -> Request { Request(method: "GET", path: "/api/system/languages", timeout: 20) }
+    /// Bazarr's job queue (Translate and Sync run there in the background; the PATCH returns 204 at once).
+    nonisolated static func jobs() -> Request { Request(method: "GET", path: "/api/system/jobs", timeout: 15) }
 
     nonisolated static func moviesPage(start: Int, length: Int) -> Request {
         Request(method: "GET", path: "/api/movies?start=\(start)&length=\(length)", timeout: 60)
@@ -264,6 +266,40 @@ final class BazarrConnection: ObservableObject {
         let (c, d) = await send(req)
         if Task.isCancelled { return nil }
         return BazarrAPI.message(status: c, action: action, body: BazarrDecode.errorText(d))
+    }
+
+    /// The newest job id in Bazarr's queue (0 when unknown): taken before an action, so the jobs it starts are found.
+    func lastJobId() async -> Int {
+        let (c, d) = await send(BazarrAPI.jobs())
+        guard (200..<300).contains(c) else { return 0 }
+        return BazarrDecode.jobs(d).map(\.id).max() ?? 0
+    }
+
+    /// Translate / Sync: wait until the background job they started in Bazarr has finished.
+    /// nil = done (or no job seen: Bazarr ran it inline); a message = the job failed or did not finish in time.
+    func waitForJobs(after lastId: Int, action: BazarrAPI.Action, limit: TimeInterval = 15 * 60) async -> String? {
+        let start = Date()
+        var seen = false
+        while Date().timeIntervalSince(start) < limit {
+            try? await Task.sleep(for: .seconds(seen ? 4 : 2))
+            if Task.isCancelled { return nil }
+            let (c, d) = await send(BazarrAPI.jobs())
+            guard (200..<300).contains(c) else { continue }
+            let mine = BazarrJobs.started(BazarrDecode.jobs(d), after: lastId, action: action)
+            if mine.isEmpty {
+                // No job after ~20 s: nothing queued for it (finished inline) -> carry on
+                if !seen && Date().timeIntervalSince(start) > 20 { return nil }
+                continue
+            }
+            seen = true
+            switch BazarrJobs.state(mine) {
+            case .running: continue
+            case .done: DebugLog.write("bazarr: \(action) job finished"); return nil
+            case .failed: DebugLog.write("bazarr: \(action) job failed"); return BazarrJobs.failedMessage(action)
+            }
+        }
+        DebugLog.write("bazarr: \(action) job still running after \(Int(limit)) s")
+        return "Bazarr is still working on it. The subtitle appears by itself when it's ready."
     }
 
     /// GET /api/system/status → "Connected · Bazarr 1.6.2".

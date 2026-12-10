@@ -191,7 +191,55 @@ enum BazarrPaths {
 }
 
 /// Decoding of Bazarr's answers.
+/// One entry of GET /api/system/jobs.
+struct BazarrJob: Equatable, Sendable {
+    var id: Int
+    var name: String       // "Translating from EN to RO using …", "Syncing /movies/…/x.ro.srt", "Synced …"
+    var status: String     // pending, running, failed, completed
+}
+
+/// Which jobs an action started, and whether they are done (Bazarr's job names: subtitles/tools/translate/main.py,
+/// subtitles/sync.py).
+enum BazarrJobs {
+    enum State: Equatable { case running, done, failed }
+
+    nonisolated static func started(_ jobs: [BazarrJob], after lastId: Int, action: BazarrAPI.Action) -> [BazarrJob] {
+        jobs.filter { j in
+            guard j.id > lastId else { return false }
+            let n = j.name.lowercased()
+            switch action {
+            case .translate: return n.contains("translat")
+            case .sync: return n.hasPrefix("sync") && !n.contains("with radarr") && !n.contains("with sonarr")
+            default: return false
+            }
+        }
+    }
+
+    nonisolated static func state(_ jobs: [BazarrJob]) -> State {
+        if jobs.contains(where: { $0.status == "failed" }) { return .failed }
+        if jobs.allSatisfy({ $0.status == "completed" }) { return .done }
+        return .running
+    }
+
+    nonisolated static func failedMessage(_ a: BazarrAPI.Action) -> String {
+        a == .translate ? "Bazarr couldn't translate this subtitle. Its log (System → Logs) says why."
+                        : "Bazarr couldn't sync this subtitle. Its log (System → Logs) says why."
+    }
+
+    /// Only these two run as background jobs in Bazarr.
+    nonisolated static func waits(_ a: BazarrAPI.Action) -> Bool { a == .translate || a == .sync }
+}
+
 enum BazarrDecode {
+    nonisolated static func jobs(_ d: Data) -> [BazarrJob] {
+        guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let arr = o["data"] as? [[String: Any]] else { return [] }
+        return arr.compactMap { j in
+            guard let id = (j["job_id"] as? Int) ?? (j["job_id"] as? NSNumber)?.intValue else { return nil }
+            return BazarrJob(id: id, name: j["job_name"] as? String ?? "", status: (j["status"] as? String ?? "").lowercased())
+        }
+    }
+
     nonisolated static func json(_ d: Data) -> Any? { try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]) }
     nonisolated static func int(_ v: Any?) -> Int? {
         if let i = v as? Int { return i }
