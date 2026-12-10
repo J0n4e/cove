@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 final class NexviewConnection: ObservableObject {
     static let shared = NexviewConnection()
-    private static let addressKey = "nexviewAddress", keyName = "nexviewToken"
+    static let addressKey = "nexviewAddress", keyName = "nexviewToken"
 
     struct Failure: Error { let message: String }
 

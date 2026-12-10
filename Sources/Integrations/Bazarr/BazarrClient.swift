@@ -210,6 +210,16 @@ enum BazarrAPI {
     }
 }
 
+extension BazarrAPI {
+    /// A plain http address is only allowed on the home network (same rule as the server sign-in warning,
+    /// ConnectionSecurity.isPrivate): over the internet the API key would travel unencrypted. nil = fine.
+    nonisolated static func addressProblem(_ address: String) -> String? {
+        guard let n = normalizedAddress(address), let u = URL(string: n), u.scheme?.lowercased() == "http" else { return nil }
+        if ConnectionSecurity.isPrivate(u.host ?? "") { return nil }
+        return "This address uses plain http and isn't on your home network, so the API key could be read on the way. Use Bazarr's https address."
+    }
+}
+
 /// The address + key of this Mac's Bazarr (one per Mac, not per media server; admins only).
 @MainActor
 final class BazarrConnection: ObservableObject {
@@ -221,13 +231,17 @@ final class BazarrConnection: ObservableObject {
     @Published var status: String?
     @Published var version: String?
 
-    var configured: Bool { hasKey && BazarrAPI.normalizedAddress(address) != nil }
+    var configured: Bool { hasKey && BazarrAPI.normalizedAddress(address) != nil && BazarrAPI.addressProblem(address) == nil }
 
-    func saveAddress(_ a: String) {
+    /// Refused (returns the reason, nothing saved) for a public plain-http address.
+    @discardableResult
+    func saveAddress(_ a: String) -> String? {
+        if let problem = BazarrAPI.addressProblem(a) { status = problem; return problem }
         let n = BazarrAPI.normalizedAddress(a) ?? a.trimmingCharacters(in: .whitespaces)
-        guard n != address else { return }
+        guard n != address else { return nil }
         address = n; UserDefaults.standard.set(n, forKey: Self.addressKey)
         BazarrStore.shared.reset()
+        return nil
     }
     func setKey(_ k: String?) {
         let t = k?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -240,7 +254,9 @@ final class BazarrConnection: ObservableObject {
 
     /// One call. Returns (status, body); status 0 = not reachable, -1 = timed out.
     func send(_ req: BazarrAPI.Request) async -> (Int, Data) {
-        guard let base = BazarrAPI.normalizedAddress(address), let u = URL(string: base + req.path) else { return (0, Data()) }
+        // Never send the key over plain http on the internet (an address saved before this rule)
+        guard BazarrAPI.addressProblem(address) == nil,
+              let base = BazarrAPI.normalizedAddress(address), let u = URL(string: base + req.path) else { return (0, Data()) }
         var r = URLRequest(url: u, timeoutInterval: req.timeout)
         r.httpMethod = req.method
         r.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -277,15 +293,19 @@ final class BazarrConnection: ObservableObject {
 
     /// Translate / Sync: wait until the background job they started in Bazarr has finished.
     /// nil = done (or no job seen: Bazarr ran it inline); a message = the job failed or did not finish in time.
-    func waitForJobs(after lastId: Int, action: BazarrAPI.Action, limit: TimeInterval = 15 * 60) async -> String? {
+    /// Cancelled (window closed) = returns nil at once; the caller checks Task.isCancelled.
+    func waitForJobs(after lastId: Int, action: BazarrAPI.Action, subtitlePath: String? = nil, from: String? = nil,
+                     to: String? = nil, limit: TimeInterval = 15 * 60) async -> String? {
         let start = Date()
         var seen = false
         while Date().timeIntervalSince(start) < limit {
             try? await Task.sleep(for: .seconds(seen ? 4 : 2))
             if Task.isCancelled { return nil }
             let (c, d) = await send(BazarrAPI.jobs())
+            if Task.isCancelled { return nil }
             guard (200..<300).contains(c) else { continue }
-            let mine = BazarrJobs.started(BazarrDecode.jobs(d), after: lastId, action: action)
+            let mine = BazarrJobs.mine(BazarrDecode.jobs(d), after: lastId, action: action, subtitlePath: subtitlePath,
+                                       from: from, to: to)
             if mine.isEmpty {
                 // No job after ~20 s: nothing queued for it (finished inline) -> carry on
                 if !seen && Date().timeIntervalSince(start) > 20 { return nil }

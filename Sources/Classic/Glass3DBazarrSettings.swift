@@ -12,6 +12,7 @@ struct BazarrSettingsSection: View {
     @State private var addressDraft = BazarrConnection.shared.address
     @State private var keyDraft = ""
     @State private var testing = false
+    @State private var addressError: String?
 
     var body: some View {
         Group { content }
@@ -22,8 +23,14 @@ struct BazarrSettingsSection: View {
         if profile.admin == true {
             PrefSection(title: "Bazarr") {
                 PrefRow(label: "Address") {
-                    TextField("https://bazarr.example.com", text: $addressDraft).textFieldStyle(.roundedBorder).frame(width: 260)
-                        .onSubmit { conn.saveAddress(addressDraft) }
+                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                        TextField("https://bazarr.example.com", text: $addressDraft).textFieldStyle(.roundedBorder).frame(width: 260)
+                            .onSubmit { addressError = conn.saveAddress(addressDraft) }
+                        if let addressError {
+                            Text(addressError).cvFont(12).foregroundColor(Glass3DTokens.Status.warning)
+                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
+                        }
+                    }
                 }
                 PrefRow(label: "API key") {
                     HStack(spacing: Glass3DTokens.Space.s) {
@@ -41,14 +48,17 @@ struct BazarrSettingsSection: View {
                         Text(live.statusLine).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
                     }
                 }
-                PrefNote("Admins: a movie's or episode's \u{22EF} \u{2192} Subtitles (Bazarr)\u{2026} opens Bazarr's subtitles for it: manual search, Sync, Translate, Search missing, Scan disk and Delete. The API key is in Bazarr under Settings \u{2192} General \u{2192} Security; it is kept sealed on this Mac. With Follow Bazarr changes live on, changes made in Bazarr's own page show in Cove within seconds.")
+                PrefNote("Admins: a movie's or episode's \u{22EF} \u{2192} Subtitles (Bazarr)\u{2026} opens Bazarr's subtitles for it: manual search, Sync, Translate, Search missing, Scan disk and Delete. The API key is in Bazarr under Settings \u{2192} General \u{2192} Security; it is kept sealed on this Mac and never saved in a settings file. An http address only works on your home network; over the internet use https. With Follow Bazarr changes live on, changes made in Bazarr's own page show in Cove within seconds.")
             }
             .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
         }
     }
 
+    /// Refused for a public plain-http address (the key would travel unencrypted): nothing is saved.
     private func save() {
-        conn.saveAddress(addressDraft); conn.setKey(keyDraft); keyDraft = ""
+        addressError = conn.saveAddress(addressDraft)
+        if addressError != nil { return }
+        conn.setKey(keyDraft); keyDraft = ""
         addressDraft = conn.address
         testing = true
         Task { await conn.test(); testing = false; BazarrLive.shared.evaluate() }
@@ -68,7 +78,7 @@ private struct BazarrStatusRow: View {
                 if conn.configured {
                     HStack(spacing: Glass3DTokens.Space.s) {
                         Button(testing ? "Testing\u{2026}" : "Test connection") {
-                            conn.saveAddress(addressDraft)
+                            if conn.saveAddress(addressDraft) != nil { return }
                             testing = true; Task { await conn.test(); testing = false }
                         }.disabled(testing)
                         Button("Disconnect") { conn.disconnect() }
