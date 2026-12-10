@@ -106,6 +106,8 @@ final class PlayerModel: ObservableObject {
     var airPlayLocalSub: Int?
     var airPlayLocalName = ""
     var airPlayLocalAt = Date.distantPast
+    /// The stream goes to the TV through Cove's relay (Player/AirPlayRelay.swift), never with the token in its links
+    var airPlayRelayed = false
     // ↑ AirPlay
     /// The file's video is HEVC (typically 4K / HDR): ask for fMP4 segments so it can be passed through.
     var sourceIsHEVC: Bool {
@@ -378,6 +380,16 @@ final class PlayerModel: ObservableObject {
                 if let lsub = self.req?.item.id, method != "DirectPlay" { Self.airPlayLocalFailedItems.insert(lsub) }
                 airPlayBurnPending = true
                 Task { @MainActor [weak self] in await self?.restartKeepingPosition { $0.sub = s; $0.burnIn = true } }
+            }
+        }
+        if playURL != u { airPlayRelayed = true }
+        // AirPlay: the TV gets the stream through this Mac (a local link without the token), never the server link
+        if airPlayActive, playURL == u, current() {
+            if let ru = await airPlayRelayURL(emby, server: u) {
+                playURL = ru; airPlayRelayed = true
+                dlog("airplay: stream relayed through this Mac (\(method)) at \(ru.host ?? "?"):\(ru.port ?? 0)")
+            } else {
+                dlog("airplay: relay couldn't start (no LAN address?): the TV gets the server's link")
             }
         }
         let ps = Emby.PlaySession(itemId: req.item.id, sourceId: req.sourceId, method: method, url: u,

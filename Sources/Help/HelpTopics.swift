@@ -300,6 +300,7 @@ enum HelpTopics {
                     ]),
                     HelpSection(heading: "AirPlay", blocks: [
                         .text("While AirPlay is on, the picture is on the TV. The player shows \u{201C}Playing on\u{201D} with the device name."),
+                        .text("During AirPlay the video goes from the server through this Mac to the TV, so your sign-in never travels to the TV. Keep the Mac awake and on the same network as the TV while you watch."),
                     ]),
                     HelpSection(heading: "Shortcuts", blocks: [
                         .keys([HelpKey(keys: ["Space"], what: "Play or pause"),
