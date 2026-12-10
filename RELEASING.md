@@ -7,17 +7,35 @@ zip whose app has a different bundle id, a `CoveVersion` other than the tag, or 
 always release with `VERSION` equal to the tag.
 
 The signing secrets live in the GitHub **Environment `release`**, which only `v*` tags may use, and a **tag
-ruleset** lets only the repository owner create `v*` tags. So a pull request, a branch, or someone with write
-access (or a stolen write-access account) cannot get a build signed. Pull requests, pushes to `main`/`Development` and
+ruleset** lets only the repository owner create `v*` tags. Pull requests, pushes to `main`/`Development` and
 *Run workflow* run the unit tests and build without any secrets (ad-hoc signature).
+
+A tag run has two jobs:
+- **`build-release`** checks out the tag and runs the unit tests, `make-app.sh` and the smoke test with **no
+  secrets** and a read-only token. It uploads the ad-hoc signed `Cove.app` as an artifact.
+- **`sign`** is the only job in the `release` environment. It does **not** check out or run any repository code
+  (no `swift`, no `make-app.sh`, no `scripts/`): it refuses tags whose commit isn't on an allowed branch (below),
+  checks the artifact's bundle id and `CoveVersion` = tag, re-signs the app with the certificate (same `codesign`
+  flags as `make-app.sh`), zips it, signs `Cove.zip` with `openssl` (raw 64-byte Ed25519 signature, the format the
+  updater checks), checks the key against the one installed apps trust (read as text through the API), attests
+  it and creates the draft. A lint step in the `build` job fails CI if the `sign` job mentions `swift `,
+  `make-app.sh` or `./scripts/`.
+
+What this does **not** do: whatever is merged into `Development` (betas) or `main` (releases) is what gets built
+and signed. There is no required reviewer on the environment; the protection is the owner-only tag ruleset, the
+branch check and review of pull requests before merging. Code from a merged PR can no longer read the signing
+secrets, but it can still make the app itself do something bad, which the owner then signs by tagging it.
+
+**Branch check:** `vX.Y.Z-beta.N` tags must point at a commit on `Development` or `main`, all other `v*` tags at a
+commit on `main` (GitHub compare API); otherwise the `sign` job stops before touching a secret.
 
 ## One-time setup (repository owner)
 
 1. **Environment** (Settings → Environments → New environment → `release`):
    - *Deployment branches and tags* → **Selected branches and tags** → *Add deployment branch or tag rule* →
      Ref type **Tag**, pattern `v*`. Do not add any branch rule.
-   - Optional, recommended: *Required reviewers* → yourself. Each release then waits for one click
-     (*Review deployments → Approve*) before the secrets are used.
+   - *Required reviewers*: not used (the owner tags releases through the API). Adding yourself is possible and
+     makes each release wait for *Review deployments → Approve*.
 2. **Update-signing key** (Ed25519), stored in the environment:
    ```sh
    swift scripts/make-update-key.swift
@@ -60,10 +78,10 @@ Only the repository owner can add environments, secrets and rulesets.
    git checkout main && git pull
    git tag v1.18.5 && git push origin v1.18.5
    ```
-6. The `release` job runs the unit tests (a failure stops the release), builds the app, signs it with the
-   certificate, signs `Cove.zip` with the Ed25519 update key, adds a build attestation and creates a **draft**
-   release with `Cove.zip` and `Cove.zip.sig`. With required reviewers on, approve the deployment first
-   (Actions → the run → *Review deployments*).
+6. `build-release` runs the unit tests (a failure stops the release), builds and smoke-tests the app without
+   secrets. Then `sign` signs it with the certificate, signs `Cove.zip` with the Ed25519 update key, adds a build
+   attestation (a failure stops the release; re-run the job) and creates a **draft** release with `Cove.zip`
+   and `Cove.zip.sig`.
 7. **Verify** the draft: the job already checks `Cove.zip.sig` against the key installed apps trust; download both
    files and check the attestation (below) before publishing.
 8. Write the release notes and **Publish**. Pre-releases are only offered to apps with *Get beta versions* on. The notes (Markdown) are what
@@ -84,7 +102,7 @@ Betas let testers (Settings → About → Updates → *Get beta versions*) get t
    ```sh
    git fetch origin && git tag v1.19.9-beta.1 origin/Development && git push origin v1.19.9-beta.1
    ```
-3. The `release` job runs exactly as for a release (tests, signing, update signature) and builds with
+3. `build-release` and `sign` run exactly as for a release (tests, signing, update signature) and builds with
    `CoveVersion` = the tag. For a `-beta.` tag it creates the draft as a **pre-release** titled
    `Cove vX.Y.Z-beta.N (beta)`.
 4. Write the notes and publish it **as a pre-release; never tick "Set as the latest release"**. GitHub's
@@ -97,7 +115,7 @@ toggle off on a beta offers nothing until an official release of that number or 
 
 ## Changing the update key (lost or leaked key)
 
-The release job always verifies the signature against the public key in the **latest published release**
+The `sign` job always verifies the signature against the public key in the **latest published release**
 (the key installed apps trust), not the one in the commit being built. A rotation therefore takes one release:
 
 1. On a Mac: `swift scripts/make-update-key.swift`. Save `update-key.private` in your password manager.

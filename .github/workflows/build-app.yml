@@ -2,13 +2,13 @@ name: Build Cove.app
 
 # Pull requests (to Development or main) and pushes to Development/main: unit tests + build check, no secrets.
 # Run workflow (Actions tab): builds an ad-hoc signed test app as a downloadable artifact. No secrets.
-# Push a version tag (git tag v1.16.0 && git push origin v1.16.0): the "release" job builds, signs and attests the
-# release and creates it as a DRAFT on GitHub. Write the notes and publish it there; the in-app updater only sees
-# published releases.
+# Push a version tag (git tag v1.16.0 && git push origin v1.16.0): "build-release" tests and builds the app WITHOUT
+# secrets and hands it over as an artifact; "sign" signs it, signs the update zip, attests it and creates a DRAFT
+# release. Write the notes and publish it there; the in-app updater only sees published releases.
 #
 # The signing secrets (CODESIGN_P12, CODESIGN_P12_PASSWORD, COVE_UPDATE_KEY) live in the GitHub Environment
-# "release", which only v* tags may use, and a tag ruleset lets only the owner create v* tags. No other job, branch
-# or pull request can read them. See RELEASING.md.
+# "release", which only v* tags may use, and a tag ruleset lets only the owner create v* tags. Only the "sign" job
+# uses that environment, and it never checks out or runs repository code (the build job lints this). See RELEASING.md.
 on:
   pull_request:
     branches: [Development, main]
@@ -39,6 +39,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0   # tags, for the version shown in the app
+          persist-credentials: false
+
+      # The job that holds the signing secrets must never run repository code (audit A1)
+      - name: Lint (sign job runs no repo code)
+        run: |
+          JOB=$(awk '/^  sign:/{f=1} f' .github/workflows/build-app.yml)
+          [ -n "$JOB" ] || { echo "::error::sign job not found"; exit 1; }
+          if printf '%s\n' "$JOB" | grep -nE 'swift |make-app\.sh|\./scripts/'; then
+            echo "::error::The sign job must not run swift, make-app.sh or ./scripts/ (it holds the signing secrets)"; exit 1
+          fi
 
       # The Glass3D theme uses the macOS 26 glass and scroll-edge APIs, which need the Xcode 26 SDK
       - name: Select Xcode 26
@@ -81,23 +91,18 @@ jobs:
           path: dist/Cove.zip
           if-no-files-found: error
 
-  # Signed release: v* tags only. What keeps the secrets away from everything else is the environment's deployment
-  # rule (v* tags only) plus the tag ruleset; the `if` below just skips the job for other events.
-  release:
+  # Release build: v* tags only. Tests, builds and smoke-tests the app with NO secrets and a read-only token; the
+  # (ad-hoc signed) app goes to the sign job as an artifact.
+  build-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
-    environment: release
     permissions:
-      contents: write        # create the draft release
-      id-token: write        # build provenance attestation
-      attestations: write
-    env:
-      HAS_CERT: ${{ secrets.CODESIGN_P12 != '' }}
-      HAS_UPDATE_KEY: ${{ secrets.COVE_UPDATE_KEY != '' }}
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # The Glass3D theme uses the macOS 26 glass and scroll-edge APIs, which need the Xcode 26 SDK
       - name: Select Xcode 26
@@ -110,28 +115,21 @@ jobs:
       - name: Show Swift version
         run: swift --version
 
-      # A failing test blocks the release. No secrets in this step's env.
+      # A failing test blocks the release
       - name: Unit tests
         run: swift test
 
       - name: Check release setup
         run: |
           grep -q 'static let publicKey = ""' Sources/Updater.swift && { echo "::error::Updater.publicKey is empty (see RELEASING.md)"; exit 1; }
-          [ "$HAS_UPDATE_KEY" = true ] || { echo "::error::Secret COVE_UPDATE_KEY is missing from the 'release' environment (see RELEASING.md)"; exit 1; }
-          [ "$HAS_CERT" = true ] || { echo "::error::Secret CODESIGN_P12 is missing from the 'release' environment (see RELEASING.md)"; exit 1; }
+          true
 
-      - name: Import signing certificate
-        env:
-          CODESIGN_P12: ${{ secrets.CODESIGN_P12 }}
-          CODESIGN_P12_PASSWORD: ${{ secrets.CODESIGN_P12_PASSWORD }}
-        run: echo "CODESIGN_IDENTITY=$(scripts/ci-import-cert.sh)" >> "$GITHUB_ENV"
-
-      - name: Build app bundle
+      - name: Build app bundle (ad-hoc signature; the sign job re-signs it)
         env:
           VERSION: ${{ github.ref_name }}
         run: |
           ./make-app.sh
-          codesign -dv dist/Cove.app 2>&1 | grep -E 'Identifier|Authority|Signature|flags'
+          codesign -dv dist/Cove.app 2>&1 | grep -E 'Identifier|Signature|flags'
 
       - name: Smoke test (the app starts and keeps running)
         run: |
@@ -141,37 +139,138 @@ jobs:
           kill $PID
 
       - name: Zip app
+        run: cd dist && ditto -c -k --keepParent Cove.app Cove-unsigned.zip
+
+      - name: Upload unsigned app
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Cove-unsigned
+          path: dist/Cove-unsigned.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  # Signing: the only job with the "release" environment (and so the secrets). It NEVER checks out or runs
+  # repository code: everything below is inline, and repository files are only read as data through the API.
+  # Keep it that way; the build job's lint step fails if this job mentions the toolchain or repository scripts.
+  # Keep this the LAST job in the file (the lint reads from here to the end).
+  sign:
+    needs: build-release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    environment: release
+    permissions:
+      contents: write        # create the draft release
+      id-token: write        # build provenance attestation
+      attestations: write
+    env:
+      HAS_CERT: ${{ secrets.CODESIGN_P12 != '' }}
+      HAS_UPDATE_KEY: ${{ secrets.COVE_UPDATE_KEY != '' }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check release setup
+        run: |
+          [ "$HAS_UPDATE_KEY" = true ] || { echo "::error::Secret COVE_UPDATE_KEY is missing from the 'release' environment (see RELEASING.md)"; exit 1; }
+          [ "$HAS_CERT" = true ] || { echo "::error::Secret CODESIGN_P12 is missing from the 'release' environment (see RELEASING.md)"; exit 1; }
+
+      # Betas (vX.Y.Z-beta.N) must be on Development or main, releases on main (compare API: "behind" or
+      # "identical" means the tag's commit is an ancestor of the branch head).
+      - name: Check the tag's commit is on an allowed branch
+        run: |
+          if [[ "$TAG" == *-beta.* ]]; then BRANCHES="main Development"; else BRANCHES="main"; fi
+          for B in $BRANCHES; do
+            ST=$(gh api "repos/$GITHUB_REPOSITORY/compare/$B...$GITHUB_SHA" -q .status) || continue
+            if [ "$ST" = behind ] || [ "$ST" = identical ]; then echo "$TAG ($GITHUB_SHA) is on $B"; exit 0; fi
+          done
+          echo "::error::$TAG ($GITHUB_SHA) is not on: $BRANCHES. Refusing to sign."; exit 1
+
+      - name: Download unsigned app
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Cove-unsigned
+          path: in
+
+      - name: Unpack and check version
+        run: |
+          mkdir dist
+          ditto -x -k in/Cove-unsigned.zip dist
+          P=dist/Cove.app/Contents/Info.plist
+          ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$P")
+          V=$(/usr/libexec/PlistBuddy -c 'Print :CoveVersion' "$P")
+          [ "$ID" = eu.jonae.cove ] || { echo "::error::Bundle id is '$ID', expected eu.jonae.cove"; exit 1; }
+          [ "$V" = "$TAG" ] || { echo "::error::CoveVersion '$V' != tag '$TAG'"; exit 1; }
+
+      # Same as the former scripts/ci-import-cert.sh, inline
+      - name: Import signing certificate
+        env:
+          CODESIGN_P12: ${{ secrets.CODESIGN_P12 }}
+          CODESIGN_P12_PASSWORD: ${{ secrets.CODESIGN_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/cove-signing.keychain-db"
+          KP=$(uuidgen)
+          printf '%s' "$CODESIGN_P12" | base64 --decode > "$RUNNER_TEMP/cove.p12"
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          security import "$RUNNER_TEMP/cove.p12" -k "$KC" -P "$CODESIGN_P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/cove.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID=$(security find-identity -p codesigning "$KC" | awk '/^ *[0-9]+\)/ {print $2; exit}')
+          [ -n "$ID" ] || { echo "::error::No code-signing identity found in CODESIGN_P12"; exit 1; }
+          echo "CODESIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
+
+      # Exactly the codesign flags of the local build script (hardened runtime, no entitlements)
+      - name: Sign app
+        run: |
+          codesign --force --deep --options runtime --sign "$CODESIGN_IDENTITY" dist/Cove.app
+          codesign --verify --strict dist/Cove.app
+          codesign -dv dist/Cove.app 2>&1 | grep -E 'Identifier|Authority|Signature|flags'
+
+      - name: Zip app
         run: cd dist && ditto -c -k --keepParent Cove.app Cove.zip
 
       - name: Sign update
         # The signature must verify with the key that INSTALLED apps trust, i.e. the public key in the latest
         # published release, not the one in this commit. They differ only in a key-rotation release, which is
         # signed with the old key and ships the new public key (see RELEASING.md).
+        # Output: dist/Cove.zip.sig = the raw 64-byte Ed25519 signature (what the updater verifies). Ed25519 is
+        # standard, so CryptoKit (the app) verifies it exactly like the signatures of the former CryptoKit script.
         env:
           COVE_UPDATE_KEY: ${{ secrets.COVE_UPDATE_KEY }}
-          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          OSSL="$(brew --prefix openssl@3)/bin/openssl"
+          "$OSSL" version
           key() { sed -n 's/.*static let publicKey = "\(.*\)".*/\1/p'; }
-          NEW=$(key < Sources/Updater.swift)
+          src() { gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/Sources/Updater.swift?ref=$1"; }
+          NEW=$(src "$GITHUB_SHA" | key)
           PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name 2>/dev/null || true)
-          if [ -n "$PREV" ]; then
-            TRUSTED=$(git show "$PREV:Sources/Updater.swift" | key)
-          else
-            TRUSTED=$NEW
-          fi
+          if [ -n "$PREV" ]; then TRUSTED=$(src "$PREV" | key); else TRUSTED=$NEW; fi
           [ -n "$TRUSTED" ] || { echo "::error::No public key found in $PREV:Sources/Updater.swift"; exit 1; }
           if [ "$TRUSTED" != "$NEW" ]; then
             echo "::notice::Key rotation: signing with the key trusted by $PREV; this release ships a new public key."
           fi
-          swift scripts/sign-update.swift dist/Cove.zip "$TRUSTED" || {
+          W=$(mktemp -d "$RUNNER_TEMP/k.XXXXXX")
+          trap 'rm -rf "$W"' EXIT
+          # Raw 32-byte private key (base64) -> PKCS#8 DER; raw public key -> SubjectPublicKeyInfo DER
+          { printf MC4CAQAwBQYDK2VwBCIEIA== | base64 --decode; printf '%s' "$COVE_UPDATE_KEY" | tr -d ' \r\n' | base64 --decode; } > "$W/priv.der"
+          [ "$(wc -c < "$W/priv.der")" -eq 48 ] || { echo "::error::COVE_UPDATE_KEY is missing or not a base64 Ed25519 private key"; exit 1; }
+          { printf MCowBQYDK2VwAyEA | base64 --decode; printf '%s' "$TRUSTED" | base64 --decode; } > "$W/pub.der"
+          [ "$(wc -c < "$W/pub.der")" -eq 44 ] || { echo "::error::Trusted public key is not valid base64 Ed25519"; exit 1; }
+          MINE=$("$OSSL" pkey -inform DER -in "$W/priv.der" -pubout -outform DER | tail -c 32 | base64)
+          [ "$MINE" = "$TRUSTED" ] || {
             echo "::error::COVE_UPDATE_KEY doesn't match the key installed apps trust ($PREV). During a key rotation the" \
                  "new private key goes into the 'release' environment only AFTER the rotation release is published."
             exit 1; }
+          "$OSSL" pkeyutl -sign -inkey "$W/priv.der" -keyform DER -rawin -in dist/Cove.zip -out dist/Cove.zip.sig
+          [ "$(wc -c < dist/Cove.zip.sig)" -eq 64 ] || { echo "::error::Signature is not 64 bytes"; exit 1; }
+          "$OSSL" pkeyutl -verify -pubin -inkey "$W/pub.der" -keyform DER -rawin -in dist/Cove.zip -sigfile dist/Cove.zip.sig
+          echo "Signature verified against the key installed apps trust."
 
       - name: Attest build provenance
-        # Public proof of how the build was made (Sigstore). Best effort: when Sigstore is down the release still
-        # goes out; updates stay protected by the update signature (Cove.zip.sig)
-        continue-on-error: true
+        # Public proof of how the build was made (Sigstore). A failure stops the release; re-run the job.
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: dist/Cove.zip
@@ -186,13 +285,10 @@ jobs:
           if-no-files-found: error
 
       - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
           # Beta tags (vX.Y.Z-beta.N) become GitHub pre-releases: releases/latest skips them, so only apps with
           # "Get beta versions" on are offered them.
           EXTRA=(); TITLE="Cove $TAG"
           if [[ "$TAG" == *-beta.* ]]; then EXTRA=(--prerelease); TITLE="Cove $TAG (beta)"; fi
-          gh release create "$TAG" dist/Cove.zip dist/Cove.zip.sig --draft "${EXTRA[@]}" --title "$TITLE" \
-            --notes "Built by GitHub Actions from $(git rev-parse --short HEAD). Write the release notes here, then publish."
+          gh release create "$TAG" dist/Cove.zip dist/Cove.zip.sig --repo "$GITHUB_REPOSITORY" --draft "${EXTRA[@]}" \
+            --title "$TITLE" --notes "Built by GitHub Actions from ${GITHUB_SHA:0:7}. Write the release notes here, then publish."
