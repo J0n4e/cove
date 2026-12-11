@@ -334,7 +334,8 @@ struct ClassicDetailView: View {
             if item.isBox && !model.boxMovies.isEmpty {
                 // A collection's movies as a deck, oldest first, the year under the front one
                 let movies = model.boxMovies
-                SeasonDeck(numbers: Array(movies.indices), selected: deckStart(movies),
+                let start = deckStart(movies)
+                SeasonDeck(numbers: Array(movies.indices), selected: start,
                            title: { movies[$0].Name },
                            image: { emby.image(movies[$0].posterId, width: 500) },
                            select: { _ in },
@@ -345,6 +346,10 @@ struct ClassicDetailView: View {
                            link: { movies[$0] },
                            watched: { emby.isPlayed(movies[$0]) },
                            noun: "movie")
+                    // A new front card (resume/watched data arrived after the first draw) rebuilds the deck on it,
+                    // so it never stays on the first film (owner)
+                    .id("deck-\(item.id)-\(start)")
+                    .onAppear { DebugLog.write("collection deck: front \(start + 1) of \(movies.count) (\(movies.indices.contains(start) ? movies[start].Name : "-"))") }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(.trailing, 44).padding(.bottom, Glass3DTokens.Space.xxl)
                     .transition(.opacity)
@@ -481,8 +486,10 @@ struct ClassicDetailView: View {
     /// "1h 4m remaining" (for a show: the episode Play/Resume starts).
     /// The collection deck's front card: the film Resume continues, else the first unwatched (CollectionPlay.deckStart).
     func deckStart(_ movies: [Item]) -> Int {
+        // Same rule as the Resume button and its progress line (resumeProgress)
         let r = CollectionPlay.resumeIndex(films: model.kids, position: { emby.showsResume($0) ? emby.resumeAt($0) : 0 },
                                            played: { _ in false }).map { model.kids[$0].id }
+            ?? model.kids.first { emby.resumeAt($0) > 0 && emby.progressFraction($0) < 1 }?.id
         return CollectionPlay.deckStart(movies: movies, resumeId: r, played: { emby.isPlayed($0) })
     }
 
