@@ -84,6 +84,8 @@ enum Romanian {
 struct RepairDetection: Equatable, Sendable {
     var noDiacritics = false
     var broken = false
+    /// The file isn't UTF-8 (e.g. Windows-1250); Repair saves it as UTF-8.
+    var legacyEncoding: String?
     var badge: String? {
         if broken { return "\u{26A0} Broken characters" }
         if noDiacritics { return "\u{26A0} No diacritics" }
@@ -120,8 +122,40 @@ enum RepairDetect {
             letters += 1
             if Romanian.diacritics.contains(c) { marked += 1 }
         }
-        let broken = brokenCount(text) >= minBroken
+        // a single U+FFFD means letters were already lost somewhere: always "Broken characters"
+        let broken = brokenCount(text) >= minBroken || replacementCount(text) > 0
         let none = !broken && letters >= minLetters && Double(marked) / Double(letters) < maxRatio
         return RepairDetection(noDiacritics: none, broken: broken)
+    }
+
+    /// The file as read: a non-UTF-8 file counts as "Broken characters" (players that expect UTF-8 show ?).
+    nonisolated static func analyze(_ d: RepairEncoding.Decoded) -> RepairDetection {
+        var r = analyze(d.text)
+        if let e = d.legacyEncoding { r.broken = true; r.noDiacritics = false; r.legacyEncoding = e }
+        return r
+    }
+
+    nonisolated static func replacementCount(_ text: String) -> Int {
+        text.unicodeScalars.reduce(0) { $0 + ($1 == "\u{FFFD}" ? 1 : 0) }
+    }
+    nonisolated static func letterCount(_ text: String) -> Int { text.reduce(0) { $0 + ($1.isLetter ? 1 : 0) } }
+}
+
+/// Never write damaged text.
+enum RepairGuard {
+    nonisolated static let unreadable = "The server can't read this file's characters \u{2014} Cove won't save it."
+    nonisolated static let lostLetters = "The repaired text has fewer letters than the original \u{2014} Cove won't save it."
+
+    /// What Repair does with the text it read: go on, or stop because letters are already lost (U+FFFD).
+    enum Step: Equatable { case proceed, stop(String) }
+    nonisolated static func afterRead(_ text: String) -> Step {
+        RepairDetect.replacementCount(text) > 0 ? .stop(unreadable) : .proceed
+    }
+
+    /// nil = may be saved; else the reason it may not.
+    nonisolated static func saveProblem(original: String, new: String) -> String? {
+        if RepairDetect.replacementCount(new) > 0 { return unreadable }
+        if RepairDetect.letterCount(new) < RepairDetect.letterCount(original) { return lostLetters }
+        return nil
     }
 }

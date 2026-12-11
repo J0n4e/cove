@@ -673,7 +673,9 @@ enum HelpTopics {
                   sections: [
                     HelpSection(heading: "Where", blocks: [
                         .place("A movie's or episode's page → ⋯ → Subtitles (Bazarr)… → Repair… on a subtitle file"),
-                        .text("Romanian files show ⚠ No diacritics (almost no ă â î ș ț) or ⚠ Broken characters (letters like Ã¢, º or þ from a file saved or read with the wrong encoding). Cove reads the file through the media server when the window opens."),
+                        .text("Romanian files show ⚠ No diacritics (almost no ă â î ș ț) or ⚠ Broken characters (letters like Ã¢, º or þ from a file saved or read with the wrong encoding, or a file that isn't UTF-8, such as an old Windows-1250 file). Cove reads the file through the media server when the window opens."),
+                        .text("A file that isn't UTF-8 (Windows-1250, ISO-8859-2) is read with its real encoding, so no letters are lost, and Save writes it back as UTF-8 through Bazarr; the summary then starts with \"The file was Windows-1250; it will be saved as UTF-8\". Bazarr's own fixes don't change a file's encoding (they write it back in the encoding it had), so they aren't needed for this."),
+                        .text("Cove never saves damaged text: if the text it read already has lost letters (shown as �), Repair stops with \"The server can't read this file's characters — Cove won't save it\", and Save is refused when the result has fewer letters than the original."),
                     ]),
                     HelpSection(heading: "What each fix does", blocks: [
                         .bullets(["Common fixes: spacing, punctuation and line breaks (Bazarr).",
@@ -685,7 +687,7 @@ enum HelpTopics {
                         .text("Bazarr's fixes run first and change the file straight away. Then Cove shows the diacritics result: a summary and up to 5 changed lines. Save uploads the repaired file through Bazarr for the same language, forced and HI marks, so Bazarr and the media server pick it up; Cancel leaves the file as Bazarr's fixes left it. Timings are never changed."),
                     ]),
                     HelpSection(heading: "AI or the built-in word list", blocks: [
-                        .bullets(["With a Gemini API key (Settings → Connect → Bazarr → Gemini), Cove asks Google's Gemini to add the diacritics: \"Using AI (Gemini)\". The subtitle's text (never its timings) is sent to Google in batches of about 150 lines. Every answer is checked: a word is only taken when it is the same word with other diacritics, so the AI can't change the wording.",
+                        .bullets(["With a Gemini API key (Settings → Connect → Bazarr → Gemini), Cove asks Google's Gemini to add the diacritics: \"Using AI (Gemini)\". The subtitle's text (never its timings) is sent to Google in batches of about 80 lines, one after the other (\"Gemini: batch 3 of 19\"), with Gemini's slow \"thinking\" switched off. A batch that times out or fails is tried once more; if it still fails, only that part uses the built-in word list and the result line says how many parts did. Every answer is checked: a word is only taken when it is the same word with other diacritics, so the AI can't change the wording.",
                                   "Without a key, or when Gemini fails, Cove uses its built-in word list: \"Using the built-in word list\". It only changes words with exactly one possible spelling (dupa → după, cand → când). Words with several readings (fata: fata / fața / fată, si, sa, ca) stay as they are; the summary says \"N words fixed, M unclear left\".",
                                   "The key is kept sealed on this Mac, never saved in a settings file and never written to the log. Get one at aistudio.google.com.",
                                   "The word list comes from the Romanian spelling dictionary of the rospell project (ro_RO, © Rospell Team, GPL 2.0 / LGPL 2.1 / MPL 1.1)."]),

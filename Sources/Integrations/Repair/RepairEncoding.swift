@@ -57,6 +57,36 @@ enum RepairEncoding {
         return out
     }
 
+    // MARK: Reading the file's bytes
+
+    /// A subtitle file's text and, when it wasn't UTF-8, the 8-bit encoding it was really written in.
+    struct Decoded: Equatable, Sendable {
+        var text: String
+        /// nil = UTF-8 (or UTF-16 with a BOM); else e.g. "Windows-1250". Saving through Bazarr writes UTF-8.
+        var legacyEncoding: String?
+    }
+
+    nonisolated static let legacyCandidates: [(String, String.Encoding)] = [
+        ("Windows-1250", .windowsCP1250), ("ISO-8859-2", .isoLatin2), ("ISO-8859-16", latin10), ("Windows-1252", .windowsCP1252),
+    ]
+
+    /// The file's bytes as text WITHOUT losing letters: strict UTF-8 first; otherwise the 8-bit encoding whose
+    /// reading looks most like Romanian (Jellyfin sends an external .srt's bytes unchanged, so a Windows-1250
+    /// file arrives as Windows-1250 — decoding it as lossy UTF-8 turned every ă ș ț into U+FFFD).
+    nonisolated static func decode(_ data: Data) -> Decoded {
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]), let t = String(data: data, encoding: .utf16) {
+            return Decoded(text: t, legacyEncoding: nil)
+        }
+        if let t = String(data: data, encoding: .utf8) { return Decoded(text: t, legacyEncoding: nil) }
+        var best: Decoded?, bestScore = Int.min
+        for (name, enc) in legacyCandidates {
+            guard let t = String(data: data, encoding: enc), !t.contains("\u{FFFD}") else { continue }
+            let sc = score(t)
+            if sc > bestScore { best = Decoded(text: t, legacyEncoding: name); bestScore = sc }
+        }
+        return best ?? Decoded(text: String(decoding: data, as: UTF8.self), legacyEncoding: nil)
+    }
+
     struct Result: Equatable, Sendable {
         var cues: [RepairCue]
         var brokenLines = 0

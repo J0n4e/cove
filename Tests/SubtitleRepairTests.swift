@@ -287,4 +287,68 @@ final class SubtitleRepairTests: XCTestCase {
         XCTAssertEqual(p[0].before, "linia 2")
         XCTAssertEqual(p[0].after, "schimbată 1")
     }
+
+    // MARK: Encoding, save guard, Gemini batches (fix/repair-encoding)
+
+    func testWindows1250BytesDecodeWithoutReplacementChars() throws {
+        let srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\nDacă nu găseşti al patrulea şofer,\r\nîţi spun\r\n"
+        let bytes = try XCTUnwrap(srt.data(using: .windowsCP1250))
+        XCTAssertNil(String(data: bytes, encoding: .utf8))          // not UTF-8: a lossy read would give U+FFFD
+        let d = RepairEncoding.decode(bytes)
+        XCTAssertNotNil(d.legacyEncoding)
+        XCTAssertEqual(RepairDetect.replacementCount(d.text), 0)
+        XCTAssertEqual(Romanian.strip(d.text), Romanian.strip(srt))
+        XCTAssertTrue(d.text.contains("Dacă nu găs"))
+        XCTAssertTrue(RepairDetect.analyze(d).broken)
+        XCTAssertEqual(RepairDetect.analyze(d).badge, "\u{26A0} Broken characters")
+        let utf = RepairEncoding.decode(Data(srt.utf8))
+        XCTAssertNil(utf.legacyEncoding)
+        XCTAssertEqual(utf.text, srt)
+    }
+
+    func testReplacementCharCountsAsBroken() {
+        XCTAssertEqual(RepairDetect.replacementCount("Dac\u{FFFD} nu g\u{FFFD}se"), 2)
+        XCTAssertTrue(RepairDetect.analyze("Dac\u{FFFD} nu gase").broken)
+        XCTAssertFalse(RepairDetect.analyze("Dacă nu găsești").broken)
+    }
+
+    func testRepairStopsOnReplacementCharsBeforeAnything() {
+        XCTAssertEqual(RepairGuard.afterRead("Dac\u{FFFD} nu"), .stop(RepairGuard.unreadable))
+        XCTAssertEqual(RepairGuard.afterRead("Dacă nu"), .proceed)
+    }
+
+    func testSaveGuardRefusesDamagedText() {
+        XCTAssertNil(RepairGuard.saveProblem(original: "Daca nu gasesti", new: "Dacă nu găsești"))
+        XCTAssertEqual(RepairGuard.saveProblem(original: "Daca nu", new: "Dac\u{FFFD} nu"), RepairGuard.unreadable)
+        XCTAssertEqual(RepairGuard.saveProblem(original: "Daca nu gasesti", new: "Dac nu gasesti"), RepairGuard.lostLetters)
+    }
+
+    func testGeminiRequestTurnsThinkingOffWithoutTimings() throws {
+        let batch = [(1, cue(1, ["Dupa ce"]))]
+        let r = GeminiAPI.generateRequest(model: "gemini-2.5-flash", key: "K", prompt: GeminiAPI.prompt(batch))
+        XCTAssertEqual(r.timeoutInterval, 90)
+        let o = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(r.httpBody)) as? [String: Any])
+        let cfg = try XCTUnwrap(o["generationConfig"] as? [String: Any])
+        let thinking = try XCTUnwrap(cfg["thinkingConfig"] as? [String: Any])
+        XCTAssertEqual(thinking["thinkingBudget"] as? Int, 0)
+        let body = String(decoding: try XCTUnwrap(r.httpBody), as: UTF8.self)
+        XCTAssertFalse(body.contains("-->"))
+        XCTAssertFalse(body.contains("00:00:0"))
+        XCTAssertNil(GeminiAPI.thinkingConfig(model: "gemini-2.5-pro"))
+    }
+
+    func testGeminiBatchSplittingAndRetry() {
+        XCTAssertEqual(GeminiAPI.batchSize, 80)
+        XCTAssertEqual(GeminiAPI.batches(count: 0), [])
+        XCTAssertEqual(GeminiAPI.batches(count: 80), [0..<80])
+        let b = GeminiAPI.batches(count: 1500)
+        XCTAssertEqual(b.count, 19)
+        XCTAssertEqual(b.first, 0..<80)
+        XCTAssertEqual(b.last, 1440..<1500)
+        XCTAssertEqual(b.map(\.count).reduce(0, +), 1500)
+        XCTAssertTrue(GeminiAPI.shouldRetry(status: -1))
+        XCTAssertTrue(GeminiAPI.shouldRetry(status: 503))
+        XCTAssertFalse(GeminiAPI.shouldRetry(status: 429))
+        XCTAssertFalse(GeminiAPI.shouldRetry(status: 200))
+    }
 }

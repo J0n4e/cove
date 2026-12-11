@@ -13,6 +13,11 @@ struct RepairPlan: Equatable, Sendable {
     var summary: String
     var preview: [RepairPreviewLine]
     var method: String
+    /// The text the diacritics step started from (after broken characters were fixed): Save refuses a result
+    /// with fewer letters than this, or with any U+FFFD.
+    var baseline: String = ""
+    /// Set when the file wasn't UTF-8: saving converts it ("Windows-1250").
+    var convertedFrom: String?
 }
 
 struct RepairPreviewLine: Equatable, Sendable, Identifiable {
@@ -40,6 +45,11 @@ enum RepairPipeline {
         if let unclear { parts.append("\(unclear) unclear left") }
         if ai && kept > 0 { parts.append("\(kept) line\(kept == 1 ? "" : "s") kept as they were") }
         return parts.joined(separator: ", ")
+    }
+
+    /// "Saved as UTF-8 (the file was Windows-1250)" leads the summary when the file was 8-bit.
+    nonisolated static func encodingNote(_ legacy: String?) -> String? {
+        legacy.map { "The file was \($0); it will be saved as UTF-8" }
     }
 
     nonisolated static let methodAI = "Using AI (Gemini)"
@@ -98,7 +108,7 @@ final class SubtitleRepairModel: ObservableObject {
     // MARK: Reading the file (the media server's copy of the external subtitle)
 
     /// The server's track for this Bazarr file: external, same language and marks; exactly one, or nil.
-    private func text(of s: BazarrSubtitle) async -> Result<String, RepairFailure> {
+    private func text(of s: BazarrSubtitle) async -> Result<RepairEncoding.Decoded, RepairFailure> {
         guard let h = host else { return .failure(.message("The window closed.")) }
         let emby = h.emby
         guard let src = await emby.full(h.item.id)?.MediaSources?.first else { return .failure(.message("The media server didn't answer.")) }
@@ -118,7 +128,10 @@ final class SubtitleRepairModel: ObservableObject {
         do {
             let (d, resp) = try await Net.session.data(for: r)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return .failure(.message("The media server couldn't send the subtitle.")) }
-            return .success(String(data: d, encoding: .utf8) ?? String(decoding: d, as: UTF8.self))
+            // Never a lossy UTF-8 read: an 8-bit (Windows-1250) file would lose every ă ș ț to U+FFFD.
+            let decoded = RepairEncoding.decode(d)
+            if let e = decoded.legacyEncoding { DebugLog.write("repair: file is \(e), not UTF-8") }
+            return .success(decoded)
         } catch {
             return .failure(.message("Couldn't read the subtitle from the media server."))
         }
@@ -135,7 +148,7 @@ final class SubtitleRepairModel: ObservableObject {
             if let d = Self.detectCache[k] { detections[s.id] = d; continue }
             if Task.isCancelled { return }
             if case .success(let t) = await text(of: s) {
-                let d = RepairDetect.analyze(t)
+                let d = RepairDetect.analyze(t)   // Decoded: an 8-bit file counts as broken characters
                 Self.detectCache[k] = d
                 detections[s.id] = d
             }
@@ -155,10 +168,13 @@ final class SubtitleRepairModel: ObservableObject {
             // 1. The original, kept BEFORE anything changes
             stage[s.id] = .working("Reading the subtitle\u{2026}")
             let read = await text(of: s)
-            guard case .success(let original) = read else {
+            guard case .success(let decoded) = read else {
                 if case .failure(.message(let m)) = read { fail(s, m) }
                 return
             }
+            let original = decoded.text
+            // Letters already lost (U+FFFD) can't be brought back: stop before anything changes or is backed up.
+            if case .stop(let m) = RepairGuard.afterRead(original) { fail(s, m); return }
             guard RepairSRT.parse(original) != nil else { fail(s, "This doesn't look like an SRT subtitle."); return }
             let b = RepairBackup(server: server, itemId: h.item.id, itemName: h.item.Name, code2: s.code2, forced: s.forced,
                                  hi: s.hi, fileName: s.fileName, created: Date(), text: original)
@@ -174,17 +190,20 @@ final class SubtitleRepairModel: ObservableObject {
             if Task.isCancelled { return }
             guard fixDiacritics else { await finished(s, toast: "Subtitle repaired for \u{201C}\(h.item.Name)\u{201D}"); return }
             // 3. Diacritics on the text as it is now
-            var current = original
+            var current = decoded
             if !chosenMods.isEmpty {
                 stage[s.id] = .working("Reading the fixed subtitle\u{2026}")
                 _ = await ItemAdminService.scanSubtitles(h.item, emby: h.emby)
                 guard case .success(let fresh) = await text(of: s) else { fail(s, "Couldn't read the subtitle after Bazarr's fixes."); return }
+                if case .stop(let m) = RepairGuard.afterRead(fresh.text) { fail(s, m); return }
                 current = fresh
             }
             stage[s.id] = .working(GeminiKey.isSet ? "Gemini is adding diacritics\u{2026}" : "Adding diacritics\u{2026}")
-            guard let plan = await Self.plan(current) else { fail(s, "This doesn't look like an SRT subtitle."); return }
+            let sid = s.id
+            guard let plan = await Self.plan(current.text, convertedFrom: current.legacyEncoding,
+                                             progress: { [weak self] line in self?.stage[sid] = .working(line) }) else { fail(s, "This doesn't look like an SRT subtitle."); return }
             if Task.isCancelled { return }
-            if plan.preview.isEmpty {
+            if plan.preview.isEmpty && plan.convertedFrom == nil {
                 if modsRan.contains(s.id) { await finished(s, toast: "Subtitle repaired for \u{201C}\(h.item.Name)\u{201D}") }
                 else { dropOwnBackup(s); stage[s.id] = .done("Nothing to fix: " + plan.summary + ".") }
                 return
@@ -193,31 +212,52 @@ final class SubtitleRepairModel: ObservableObject {
         }
     }
 
-    /// Levels 1–3 on a text (off the main thread where it counts).
-    static func plan(_ text: String) async -> RepairPlan? {
+    /// Levels 1–3 on a text (off the main thread where it counts). Gemini batches that fail are done by the
+    /// word list; only when every batch fails does the method line say Gemini didn't work.
+    static func plan(_ text: String, convertedFrom: String? = nil,
+                     progress: @escaping @MainActor (String) -> Void = { _ in }) async -> RepairPlan? {
         guard let cues = RepairSRT.parse(text) else { return nil }
         let enc = RepairEncoding.repair(cues)
+        var p: RepairPlan
         if let key = GeminiKey.value {
-            let ai = await GeminiClient.restore(enc.cues, key: key)
+            let ai = await GeminiClient.restore(enc.cues, key: key, progress: progress)
             if ai.error == nil {
-                return RepairPlan(text: RepairSRT.serialize(ai.cues),
-                                  summary: RepairPipeline.summary(encoding: enc, words: ai.fixed, unclear: nil, kept: ai.keptLines, ai: true),
-                                  preview: RepairPipeline.preview(cues, ai.cues), method: RepairPipeline.methodAI)
+                var merged = ai.cues, words = ai.fixed, unclear: Int?
+                if !ai.failed.isEmpty {
+                    let idx = ai.failed.flatMap { Array($0) }
+                    let part = await wordList(idx.map { enc.cues[$0] })
+                    for (k, i) in idx.enumerated() { merged[i] = part.cues[k] }
+                    words += part.fixed; unclear = part.unclear
+                }
+                p = RepairPlan(text: RepairSRT.serialize(merged),
+                               summary: RepairPipeline.summary(encoding: enc, words: words, unclear: unclear, kept: ai.keptLines, ai: true),
+                               preview: RepairPipeline.preview(cues, merged), method: RepairPipeline.methodAI)
+                if !ai.failed.isEmpty {
+                    p.method += " \u{00B7} \(ai.failed.count) of \(ai.batchCount) parts with the built-in word list (\(ai.lastError ?? "no answer"))"
+                }
+            } else {
+                p = await listPlan(cues, enc)
+                p.method = "Gemini didn't work (\(ai.error ?? "no answer")). " + RepairPipeline.methodList + " instead."
             }
-            var p = await listPlan(cues, enc)
-            p.method = "Gemini didn't work (\(ai.error ?? "no answer")). " + RepairPipeline.methodList + " instead."
-            return p
+        } else {
+            p = await listPlan(cues, enc)
         }
-        return await listPlan(cues, enc)
+        p.baseline = RepairSRT.serialize(enc.cues)
+        p.convertedFrom = convertedFrom
+        if let note = RepairPipeline.encodingNote(convertedFrom) { p.summary = note + ". " + p.summary }
+        return p
+    }
+
+    private static func wordList(_ cues: [RepairCue]) async -> RoWordList.Result {
+        await Task.detached(priority: .userInitiated) {
+            let wanted = RoWordList.wanted(cues)
+            let list = RoWordList.bundledData().flatMap { RoWordList.load($0, wanted: wanted) } ?? RoWordList()
+            return RoWordList.restore(cues, list: list)
+        }.value
     }
 
     private static func listPlan(_ cues: [RepairCue], _ enc: RepairEncoding.Result) async -> RepairPlan {
-        let fixedCues = enc.cues
-        let r: RoWordList.Result = await Task.detached(priority: .userInitiated) {
-            let wanted = RoWordList.wanted(fixedCues)
-            let list = RoWordList.bundledData().flatMap { RoWordList.load($0, wanted: wanted) } ?? RoWordList()
-            return RoWordList.restore(fixedCues, list: list)
-        }.value
+        let r = await wordList(enc.cues)
         return RepairPlan(text: RepairSRT.serialize(r.cues),
                           summary: RepairPipeline.summary(encoding: enc, words: r.fixed, unclear: r.unclear, kept: 0, ai: false),
                           preview: RepairPipeline.preview(cues, r.cues), method: RepairPipeline.methodList)
@@ -226,6 +266,12 @@ final class SubtitleRepairModel: ObservableObject {
     /// Save: upload the repaired text in place of the file (same language, forced, HI).
     func save(_ s: BazarrSubtitle, _ plan: RepairPlan) {
         guard let h = host, let t = h.target else { return }
+        // Hard guard: never write damaged text (U+FFFD, or fewer letters than before the diacritics step).
+        if let problem = RepairGuard.saveProblem(original: plan.baseline, new: plan.text) {
+            DebugLog.write("repair: save refused (damaged text)")
+            fail(s, problem)
+            return
+        }
         tasks[s.id] = Task { @MainActor in
             defer { tasks[s.id] = nil }
             stage[s.id] = .working("Saving through Bazarr\u{2026}")
@@ -324,7 +370,8 @@ struct SubtitleRepairRowBadges: View {
             if let badge = repair.detections[sub.id]?.badge {
                 Text(badge).cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Status.warning)
                     .help(repair.detections[sub.id]?.broken == true
-                          ? "Letters like Ã¢ º þ: the file was saved or read with the wrong encoding. Repair can fix it."
+                          ? (repair.detections[sub.id]?.legacyEncoding.map { "The file is \($0), not UTF-8. Repair saves it as UTF-8." }
+                             ?? "Letters like Ã¢ º þ: the file was saved or read with the wrong encoding. Repair can fix it.")
                           : "Almost no ă â î ș ț in this Romanian subtitle. Repair can add them.")
             }
             if repair.backup(for: sub) != nil {
