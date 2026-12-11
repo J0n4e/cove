@@ -21,7 +21,9 @@ enum GeminiAPI {
     nonisolated static let base = "https://generativelanguage.googleapis.com/v1beta"
     /// Used until the models list says otherwise (a retired model answers 404 → the newest flash is picked).
     nonisolated static let defaultModel = "gemini-2.5-flash"
-    nonisolated static let batchSize = 150
+    nonisolated static let batchSize = 80
+    /// Per batch; one retry on a timeout / no connection / 5xx.
+    nonisolated static let batchTimeout: TimeInterval = 90
     /// Marks a line break inside a cue.
     nonisolated static let lineBreak = "<br>"
 
@@ -33,17 +35,36 @@ enum GeminiAPI {
     }
 
     nonisolated static func generateRequest(model: String, key: String, prompt: String) -> URLRequest {
-        var r = URLRequest(url: URL(string: base + "/models/" + model + ":generateContent")!, timeoutInterval: 120)
+        var r = URLRequest(url: URL(string: base + "/models/" + model + ":generateContent")!, timeoutInterval: batchTimeout)
         r.httpMethod = "POST"
         r.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var config: [String: Any] = ["temperature": 0]
+        if let t = thinkingConfig(model: model) { config["thinkingConfig"] = t }
         let body: [String: Any] = [
             "contents": [["role": "user", "parts": [["text": prompt]]]],
-            "generationConfig": ["temperature": 0],
+            "generationConfig": config,
         ]
         r.httpBody = try? JSONSerialization.data(withJSONObject: body)
         return r
     }
+
+    /// Thinking off: 2.5 flash models think by default, which made a 150-line batch take minutes (timeouts).
+    /// Only 2.5 flash accepts a budget of 0 (2.5 pro rejects it); 3.x uses thinkingLevel "low" (its minimum).
+    nonisolated static func thinkingConfig(model: String) -> [String: Any]? {
+        if model.hasPrefix("gemini-2.5-flash") { return ["thinkingBudget": 0] }
+        if model.hasPrefix("gemini-3") { return ["thinkingLevel": "low"] }
+        return nil
+    }
+
+    /// Cue indices in batches of `size`, in order.
+    nonisolated static func batches(count: Int, size: Int = batchSize) -> [Range<Int>] {
+        guard count > 0, size > 0 else { return [] }
+        return stride(from: 0, to: count, by: size).map { $0..<min($0 + size, count) }
+    }
+
+    /// Worth one more try: timed out (-1), no connection (0) or a server error.
+    nonisolated static func shouldRetry(status: Int) -> Bool { status == -1 || status == 0 || (500..<600).contains(status) }
 
     /// The text of one cue on one line (line breaks as <br>).
     nonisolated static func cueText(_ c: RepairCue) -> String { c.lines.joined(separator: lineBreak) }
@@ -195,18 +216,28 @@ enum GeminiClient {
         var cues: [RepairCue]
         var fixed = 0
         var keptLines = 0
+        /// Set when NO batch worked (nothing changed then).
         var error: String?
+        /// Cue ranges Gemini couldn't do; the word list takes them.
+        var failed: [Range<Int>] = []
+        var lastError: String?
+        var batchCount = 0
     }
 
-    /// All cues in batches of ~150. Stops at the first failed call (error set; nothing is changed then).
-    static func restore(_ cues: [RepairCue], key: String) async -> Outcome {
+    /// All cues in batches of ~80, one after the other (progress: "Gemini: batch 3 of 19"). A batch that fails
+    /// twice is left for the word list; the others keep Gemini's result. Logs model, batch count and timings only.
+    static func restore(_ cues: [RepairCue], key: String, progress: @escaping @MainActor (String) -> Void = { _ in }) async -> Outcome {
         var out = Outcome(cues: cues)
         var model = GeminiAPI.defaultModel
-        var start = 0
-        while start < cues.count {
+        let ranges = GeminiAPI.batches(count: cues.count)
+        out.batchCount = ranges.count
+        let started = Date()
+        DebugLog.write("gemini: model \(model), \(cues.count) cues in \(ranges.count) batches")
+        for (bi, range) in ranges.enumerated() {
             if Task.isCancelled { out.error = "Cancelled."; return out }
-            let end = min(start + GeminiAPI.batchSize, cues.count)
-            let batch = (start..<end).map { ($0 + 1, cues[$0]) }
+            await progress("Gemini: batch \(bi + 1) of \(ranges.count)\u{2026}")
+            let batch = range.map { ($0 + 1, cues[$0]) }
+            let t0 = Date()
             var (c, d) = await send(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
             if c == 404 {   // model retired: ask which flash model is current, once
                 let (mc, md) = await send(GeminiAPI.modelsRequest(key: key))
@@ -216,18 +247,33 @@ enum GeminiClient {
                     (c, d) = await send(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
                 }
             }
-            DebugLog.write("gemini: batch \(start / GeminiAPI.batchSize + 1) HTTP \(c)")
+            if GeminiAPI.shouldRetry(status: c), !Task.isCancelled {
+                DebugLog.write("gemini: batch \(bi + 1) HTTP \(c), retrying once")
+                (c, d) = await send(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
+            }
+            let secs = String(format: "%.1f", Date().timeIntervalSince(t0))
+            DebugLog.write("gemini: batch \(bi + 1)/\(ranges.count) HTTP \(c) in \(secs) s")
             guard (200..<300).contains(c), let text = GeminiAPI.responseText(d) else {
-                out.cues = cues; out.fixed = 0; out.keptLines = 0
-                out.error = (200..<300).contains(c) ? "Gemini sent an empty answer." : GeminiAPI.message(status: c, body: d)
-                return out
+                out.failed.append(range)
+                out.lastError = (200..<300).contains(c) ? "Gemini sent an empty answer." : GeminiAPI.message(status: c, body: d)
+                DebugLog.write("gemini: batch \(bi + 1) failed, word list takes cues \(range.lowerBound + 1)-\(range.upperBound)")
+                // a refused key or a used-up limit won't get better for the next batches
+                if [400, 401, 403, 429].contains(c) {
+                    for r in ranges[(bi + 1)...] { out.failed.append(r) }
+                    break
+                }
+                continue
             }
             let r = GeminiAPI.validate(batch, answer: GeminiAPI.parseLines(text))
-            if r.rejected { DebugLog.write("gemini: batch answer did not match, kept as it was") }
-            for (k, cue) in r.cues.enumerated() { out.cues[start + k] = cue }
+            if r.rejected { DebugLog.write("gemini: batch \(bi + 1) answer did not match, kept as it was") }
+            for (k, cue) in r.cues.enumerated() { out.cues[range.lowerBound + k] = cue }
             out.fixed += r.fixed
             out.keptLines += r.rejected ? batch.count : r.keptLines
-            start = end
+        }
+        DebugLog.write("gemini: done in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(out.failed.count) of \(ranges.count) batches failed")
+        if !ranges.isEmpty, out.failed.count == ranges.count {
+            out.cues = cues; out.fixed = 0; out.keptLines = 0
+            out.error = out.lastError ?? "no answer"
         }
         return out
     }
