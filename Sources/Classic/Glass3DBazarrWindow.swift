@@ -26,7 +26,7 @@ enum BazarrWindow {
 @MainActor
 final class BazarrWindowModel: ObservableObject {
     enum Phase: Equatable { case loading, notFound(String), ready }
-    enum Open: Equatable { case sync(String), translate(String), delete(String) }
+    enum Open: Equatable { case sync(String), translate(String), delete(String), repair(String) }
 
     let item: Item
     let emby: Emby
@@ -59,6 +59,8 @@ final class BazarrWindowModel: ObservableObject {
     private var searchTask: Task<Void, Never>?
     /// Running actions (Translate / Sync wait for Bazarr's job): cancelled when the window closes.
     private var actionTasks: [String: Task<Void, Never>] = [:]
+    /// Repair… (Glass3DSubtitleRepair.swift)
+    lazy var repair = SubtitleRepairModel(host: self)
 
     init(item: Item, emby: Emby, onChange: @escaping () -> Void) {
         self.item = item; self.emby = emby; self.onChange = onChange
@@ -248,6 +250,7 @@ struct BazarrWindowView: View {
                     EmptyState(symbol: "questionmark.folder", title: "Not in Bazarr", message: why, compact: true)
                         .frame(maxWidth: .infinity)
                 case .ready:
+                    SubtitleRepairBackupsSection(model: model, repair: model.repair)
                     BazarrFilesSection(model: model)
                     BazarrTitleActions(model: model)
                     BazarrManualSearchSection(model: model)
@@ -269,7 +272,8 @@ private struct BazarrWindowLifecycle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear { BazarrPages.shared.windowsOpen += 1 }
-            .onDisappear { BazarrPages.shared.windowsOpen = max(0, BazarrPages.shared.windowsOpen - 1); model.cancelSearch(); model.cancelActions() }
+            .onDisappear { BazarrPages.shared.windowsOpen = max(0, BazarrPages.shared.windowsOpen - 1); model.cancelSearch(); model.cancelActions(); model.repair.cancelAll() }
+            .task { await model.repair.detectAll() }
             .onReceive(NotificationCenter.default.publisher(for: BazarrLive.changed)) { _ in
                 Task { @MainActor in await model.reloadTitle() }
             }
@@ -336,11 +340,13 @@ private struct BazarrSubtitleRow: View {
                     }
                     Text(sub.fileName).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
                         .help(sub.fileName)
+                    SubtitleRepairRowBadges(repair: model.repair, sub: sub)
                 }
                 Spacer(minLength: Glass3DTokens.Space.s)
                 if model.busy.contains(sub.id) { Spinner().controlSize(.small) }
                 Button("Sync\u{2026}") { model.toggle(.sync(sub.id), sub: sub) }
                 Button("Translate\u{2026}") { model.toggle(.translate(sub.id), sub: sub) }.disabled(model.languages.isEmpty)
+                if SubtitleRepairModel.canRepair(sub) { Button("Repair\u{2026}") { model.toggle(.repair(sub.id), sub: sub) } }
                 if BazarrMatcher.canDelete(sub, mediaPath: model.mediaPath) {
                     Button { model.toggle(.delete(sub.id), sub: sub) } label: { Image(systemName: "trash") }
                         .help("Delete this subtitle file")
@@ -367,6 +373,7 @@ private struct BazarrRowPanel: View {
         case .sync(let id)? where id == sub.id: BazarrSyncPanel(model: model, sub: sub)
         case .translate(let id)? where id == sub.id: BazarrTranslatePanel(model: model, sub: sub)
         case .delete(let id)? where id == sub.id: BazarrDeleteConfirm(model: model, sub: sub)
+        case .repair(let id)? where id == sub.id: SubtitleRepairPanel(model: model, repair: model.repair, sub: sub)
         default: EmptyView()
         }
     }

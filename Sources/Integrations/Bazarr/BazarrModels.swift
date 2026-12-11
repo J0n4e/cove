@@ -226,6 +226,7 @@ enum BazarrJobs {
             switch action {
             case .translate: return n.contains("translat")
             case .sync: return n.hasPrefix("sync") && !n.contains("with radarr") && !n.contains("with sonarr")
+            case .upload: return n.hasPrefix("upload")   // "Uploading cove-repair.ro.srt" (Subtitle Repair)
             default: return false
             }
         }
@@ -257,7 +258,8 @@ enum BazarrJobs {
     }
 
     nonisolated static func failedMessage(_ a: BazarrAPI.Action) -> String {
-        a == .translate ? "Bazarr couldn't translate this subtitle. Its log (System → Logs) says why."
+        if a == .upload { return "Bazarr couldn't save the subtitle. Its log (System → Logs) says why." }
+        return a == .translate ? "Bazarr couldn't translate this subtitle. Its log (System → Logs) says why."
                         : "Bazarr couldn't sync this subtitle. Its log (System → Logs) says why."
     }
 
