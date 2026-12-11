@@ -386,7 +386,7 @@ enum InternalPrefs {
                                           "traktClientId", "traktAccess", "traktRefresh", "traktExpires", "traktUser",
                                           "nexcrateKey", "nexcrateAddress", "nexcrateScopes",
                                           "nexviewToken", "nexviewAddress",
-                                          "bazarrApiKey", "bazarrAddress",
+                                          "bazarrApiKey", "bazarrAddress", "geminiApiKey",
                                           "sealedSeed"]
     static let keys: Set<String> = Set(["server", "token", "uid", "servers", "did", "importedEmbyFlix",
                                         "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key,
@@ -525,7 +525,7 @@ struct AboutSettings: View {
                     Button("Load…") { loadSettings() }
                 }
             }
-            PrefNote("Saves every setting to a file, to load later or on another Mac. Servers, sign-ins and keys (Trakt, nexcrate, Nexview, Bazarr) are never included, and Load keeps the ones on this Mac.")
+            PrefNote("Saves every setting to a file, to load later or on another Mac. Servers, sign-ins and keys (Trakt, nexcrate, Nexview, Bazarr, Gemini) are never included, and Load keeps the ones on this Mac.")
         }
         .alert(backupMessage ?? "", isPresented: Binding(get: { backupMessage != nil }, set: { if !$0 { backupMessage = nil } })) {
             Button("OK", role: .cancel) {}

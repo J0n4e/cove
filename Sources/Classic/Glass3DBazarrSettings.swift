@@ -13,6 +13,7 @@ struct BazarrSettingsSection: View {
     @State private var keyDraft = ""
     @State private var testing = false
     @State private var addressError: String?
+    @State private var geminiDraft = ""
 
     var body: some View {
         Group { content }
@@ -48,9 +49,10 @@ struct BazarrSettingsSection: View {
                         Text(live.statusLine).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
                     }
                 }
+                BazarrGeminiRow(draft: $geminiDraft)
                 PrefNote("Admins: a movie's or episode's \u{22EF} \u{2192} Subtitles (Bazarr)\u{2026} opens Bazarr's subtitles for it: manual search, Sync, Translate, Search missing, Scan disk and Delete. The API key is in Bazarr under Settings \u{2192} General \u{2192} Security; it is kept sealed on this Mac and never saved in a settings file. An http address only works on your home network; over the internet use https. With Follow Bazarr changes live on, changes made in Bazarr's own page show in Cove within seconds.")
             }
-            .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
+            .keepsWindowOpen(testing || !keyDraft.isEmpty || !geminiDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
         }
     }
 
@@ -87,4 +89,58 @@ private struct BazarrStatusRow: View {
             }
         }
     }
+}
+
+/// "Gemini API key (optional)": only Subtitle Repair uses it (missing Romanian diacritics with AI). Sealed on
+/// this Mac (GeminiKey), never in a settings file (InternalPrefs.secretKeys), never logged; Test asks Google's
+/// models list with the key in the x-goog-api-key header.
+private struct BazarrGeminiRow: View {
+    @Binding var draft: String
+    @State private var isSet = GeminiKey.isSet
+    @State private var status: String?
+    @State private var testing = false
+
+    var body: some View {
+        PrefRow(label: "Gemini") {
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    SecureField(isSet ? "Saved \u{2014} paste a new one to replace it" : "Gemini API key (optional)", text: $draft)
+                        .textFieldStyle(.roundedBorder).frame(width: 260)
+                    Button("Save") { save() }.disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Button(testing ? "Testing\u{2026}" : "Test") { test() }.disabled(testing || (!isSet && draft.isEmpty))
+                    if isSet { Button("Remove") { GeminiKey.set(nil); isSet = false; status = "Removed." } }
+                }
+                .buttonStyle(GlassButtonStyle(.secondary))
+                if let status {
+                    Text(status).cvFont(12).foregroundColor(.white.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
+                }
+                Text(GeminiSettingsText.note).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
+            }
+        }
+        .keepsWindowOpen(testing)
+    }
+
+    private func save() {
+        GeminiKey.set(draft); draft = ""
+        isSet = GeminiKey.isSet
+        test()
+    }
+
+    private func test() {
+        guard let key = draft.isEmpty ? GeminiKey.value : draft.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        testing = true; status = nil
+        Task { @MainActor in
+            let err = await GeminiClient.test(key: key)
+            status = err ?? "The key works."
+            testing = false
+        }
+    }
+}
+
+enum GeminiSettingsText {
+    static let note = "Used only by Repair to add missing diacritics with AI. Without it, Cove uses its built-in word list. Get a key at aistudio.google.com."
 }

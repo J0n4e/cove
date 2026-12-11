@@ -164,6 +164,81 @@ enum BazarrAPI {
         return Request(method: "DELETE", path: path, form: form, timeout: 60)
     }
 
+    // MARK: Repair (Bazarr's own fixes + manual upload; Cove side: Integrations/Repair)
+
+    /// Bazarr's subtitle fixes (custom_libs/subzero/modification/mods: the `identifier` of each mod).
+    enum Mod: String, CaseIterable, Sendable {
+        case common, ocr = "OCR_fixes", removeHI = "remove_HI", removeTags = "remove_tags", fixUppercase = "fix_uppercase"
+        var label: String {
+            switch self {
+            case .common: return "Common fixes"
+            case .ocr: return "OCR fixes"
+            case .removeHI: return "Remove hearing-impaired"
+            case .removeTags: return "Remove tags"
+            case .fixUppercase: return "Fix uppercase"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .common: return "Spacing, punctuation and line breaks"
+            case .ocr: return "Letters a text scanner misread (l for I, 0 for O)"
+            case .removeHI: return "Sound descriptions like [door slams] and speaker names"
+            case .removeTags: return "Font, colour and style tags"
+            case .fixUppercase: return "A subtitle written all in capitals"
+            }
+        }
+    }
+
+    /// PATCH /api/subtitles action=<mod>: Bazarr changes the file in place (inline, no background job).
+    /// nil (nothing sent) unless it is an external .srt (Bazarr refuses mods on other formats with 409).
+    nonisolated static func mod(_ t: Target, _ s: BazarrSubtitle, _ m: Mod) -> Request? {
+        guard s.isExternal, let p = s.path, p.lowercased().hasSuffix(".srt") else { return nil }
+        return Request(method: "PATCH", path: "/api/subtitles",
+                       form: [("action", m.rawValue), ("language", s.code2), ("path", p), ("type", t.mediaType),
+                              ("id", "\(t.mediaId)"), ("forced", tf(s.forced)), ("hi", tf(s.hi))], timeout: 120)
+    }
+
+    /// A multipart upload (Bazarr's manual upload).
+    struct Upload {
+        let path: String
+        let fields: [(String, String)]
+        let fileName: String
+        let boundary: String
+        let body: Data
+        var contentType: String { "multipart/form-data; boundary=" + boundary }
+    }
+
+    /// The file name sent with an upload: Bazarr only reads its extension (it must be .srt) and names its job
+    /// "Uploading <name>"; the saved file gets Bazarr's own name (video name + .ro[.hi|.forced].srt).
+    nonisolated static func uploadFileName(code2: String) -> String {
+        "cove-repair." + code2.lowercased().filter { $0.isLetter || $0 == "-" } + ".srt"
+    }
+
+    /// POST /api/movies/subtitles (radarrid) | /api/episodes/subtitles (seriesid, episodeid) with language, forced,
+    /// hi and file (bazarr/api/movies/movies_subtitles.py post_request_parser). Bazarr compares forced / hi with
+    /// the LOWERCASE "true" here (unlike the other calls' "True"), so they are sent lowercase.
+    nonisolated static func upload(_ t: Target, code2: String, forced: Bool, hi: Bool, text: String,
+                                   boundary: String = "CoveBoundary" + UUID().uuidString.replacingOccurrences(of: "-", with: "")) -> Upload {
+        var fields: [(String, String)]
+        let path: String
+        switch t {
+        case .movie(let r): path = "/api/movies/subtitles"; fields = [("radarrid", "\(r)")]
+        case .episode(let s, let e): path = "/api/episodes/subtitles"; fields = [("seriesid", "\(s)"), ("episodeid", "\(e)")]
+        }
+        fields += [("language", code2), ("forced", forced ? "true" : "false"), ("hi", hi ? "true" : "false")]
+        let name = uploadFileName(code2: code2)
+        var body = Data()
+        func add(_ s: String) { body.append(Data(s.utf8)) }
+        for (k, v) in fields {
+            add("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n")
+        }
+        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\n")
+        add("Content-Type: application/x-subrip\r\n\r\n")
+        add(text)
+        add("\r\n--\(boundary)--\r\n")
+        return Upload(path: path, fields: fields, fileName: name, boundary: boundary, body: body)
+    }
+
     // MARK: Search missing / scan disk
 
     enum TitleAction: String { case searchMissing = "search-missing", scanDisk = "scan-disk" }
@@ -181,7 +256,7 @@ enum BazarrAPI {
 
     // MARK: Errors
 
-    enum Action: String { case test, load, search, download, sync, translate, delete, searchMissing, scanDisk }
+    enum Action: String { case test, load, search, download, sync, translate, delete, searchMissing, scanDisk, repair, upload }
 
     /// nil = success; else a plain sentence (Bazarr's codes per bazarr/api/*).
     nonisolated static func message(status: Int, action: Action, body: String? = nil) -> String? {
@@ -254,16 +329,25 @@ final class BazarrConnection: ObservableObject {
 
     /// One call. Returns (status, body); status 0 = not reachable, -1 = timed out.
     func send(_ req: BazarrAPI.Request) async -> (Int, Data) {
+        await send(method: req.method, path: req.path, timeout: req.timeout, body: req.body, contentType: req.contentType)
+    }
+
+    /// A manual upload (Subtitle Repair's Save and Undo).
+    func send(_ up: BazarrAPI.Upload) async -> (Int, Data) {
+        await send(method: "POST", path: up.path, timeout: 120, body: up.body, contentType: up.contentType)
+    }
+
+    private func send(method: String, path: String, timeout: TimeInterval, body: Data?, contentType: String?) async -> (Int, Data) {
         // Never send the key over plain http on the internet (an address saved before this rule)
         guard BazarrAPI.addressProblem(address) == nil,
-              let base = BazarrAPI.normalizedAddress(address), let u = URL(string: base + req.path) else { return (0, Data()) }
-        var r = URLRequest(url: u, timeoutInterval: req.timeout)
-        r.httpMethod = req.method
+              let base = BazarrAPI.normalizedAddress(address), let u = URL(string: base + path) else { return (0, Data()) }
+        var r = URLRequest(url: u, timeoutInterval: timeout)
+        r.httpMethod = method
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         if let k = SealedPrefs.get(Self.keyName) { r.setValue(k, forHTTPHeaderField: "X-API-KEY") }
-        if let ct = req.contentType { r.setValue(ct, forHTTPHeaderField: "Content-Type") }
-        r.httpBody = req.body
-        let label = req.method + " " + (req.path.split(separator: "?").first.map(String.init) ?? "")
+        if let ct = contentType { r.setValue(ct, forHTTPHeaderField: "Content-Type") }
+        r.httpBody = body
+        let label = method + " " + (path.split(separator: "?").first.map(String.init) ?? "")
         do {
             let (d, resp) = try await Net.session.data(for: r)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
