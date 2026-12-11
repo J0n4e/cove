@@ -405,15 +405,21 @@ enum ItemAdminAPI {
     static let detailTypes: Set<String> = ["Movie", "Series", "Season", "Episode", "BoxSet"]
 
     /// The ⋯ menu on a detail page: nothing for non-admins (or unknown role) and other item kinds.
-    /// `bazarr`: Bazarr is connected (Settings → Connect → Bazarr); adds Subtitles (Bazarr)… on movies and episodes.
+    /// Movies and episodes always get the subtitle window (.bazarr): named Subtitles (Bazarr)… when Bazarr is
+    /// connected (Settings → Connect → Bazarr), Subtitles… when it isn't (menuTitle). Delete works without Bazarr.
     nonisolated static func detailMenu(type: String?, admin: Bool?, bazarr: Bool = false) -> [Action] {
         guard admin == true, let type, detailTypes.contains(type) else { return [] }
         // Look for new subtitles: a one-click "Scan for new and updated files" (subtitle files added by hand), only
         // where there are video files: movies, episodes, seasons and series (owner)
         var subs: [Action] = type == "BoxSet" ? [] : [.subtitles]
-        if bazarr && (type == "Movie" || type == "Episode") { subs.append(.bazarr) }
+        if type == "Movie" || type == "Episode" { subs.append(.bazarr) }
         return searchKind(type) != nil ? [.editMetadata, .refresh] + subs + [.identify, .images, .web]
                                        : [.editMetadata, .refresh] + subs + [.images, .web]
+    }
+
+    /// The name shown in the ⋯ menu: the subtitle window's name says whether Bazarr is connected.
+    nonisolated static func menuTitle(_ a: Action, bazarr: Bool) -> String {
+        a == .bazarr ? SubtitleFilesAPI.menuTitle(bazarr: bazarr) : a.title
     }
 
     /// The ⋯ menu on a library page: only admins, only movie / TV / mixed libraries.

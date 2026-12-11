@@ -168,8 +168,9 @@ extension PlayerModel {
             if let g, let k = Self.pickLegible(self.legibleOptions, title: st?.DisplayTitle, lang: st?.Language, requested: true,
                                                trackTitle: st?.Title, defaultIndex: g.defaultOption.flatMap { g.options.firstIndex(of: $0) },
                                                usable: self.legibleUsable) {
-                item.select(g.options[k], in: g)
-                self.dlog("subs: in-stream (HLS) track \(idx): \(g.options.count) rendition(s), selected '\(g.options[k].displayName)'")
+                // Selected once the video runs: the start never waits for subtitle segments (Player/StartWaits.swift)
+                self.selectLegibleWhenStarted(item, g.options[k], in: g, idx: idx, gen: gen)
+                self.dlog("subs: in-stream (HLS) track \(idx): \(g.options.count) rendition(s), chose '\(g.options[k].displayName)'")
                 if let emby = self.embyRef { Self.hlsSubsMissing.remove(emby.server) }   // this server does carry them
             } else {
                 self.inStreamFallback(idx, why: g == nil ? "no subtitle group in the stream" : "track not among \(g?.options.count ?? 0) rendition(s)")
