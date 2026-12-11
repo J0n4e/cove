@@ -150,7 +150,7 @@ enum AirPlayHLS {
     /// player's subtitle offset), with the X-TIMESTAMP-MAP header.
     nonisolated static func segment(_ cues: [Cue], index i: Int, length: Double = segmentLength, mpegts: Int = 0, offsetMs: Int = 0) -> String {
         let a = Double(i) * length, b = a + length, off = Double(offsetMs) / 1000
-        var out = "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:\(mpegts),LOCAL:00:00:00.000\n\n"
+        var out = "WEBVTT\n" + timestampMap(mpegts: mpegts) + "\n\n"
         for c in cues {
             let s = c.start + off, e = c.end + off
             guard e > s, e > a, s < b, e > 0 else { continue }
@@ -159,6 +159,93 @@ enum AirPlayHLS {
             out += "\(CastVTT.stamp(s)) --> \(CastVTT.stamp(e))\n\(text)\n\n"
         }
         return out
+    }
+
+    // MARK: Subtitle timing (X-TIMESTAMP-MAP)
+    // The server's TS segments don't start at PTS 0: Jellyfin with the video copied measured PTS = playlist time
+    // + 10 s (segment 0: first video PTS 907470; segment 50 after a seek restart: PTS − playlist time = 900000).
+    // A WebVTT segment mapped to MPEGTS:0 then shows every cue 10 s off on the TV. Cove reads the first video PTS
+    // of the segment the player starts in and maps LOCAL 0 (the film's start) to PTS − that segment's start.
+
+    /// The WebVTT header line mapping LOCAL 00:00:00.000 (the film's start) to `mpegts` (90 kHz).
+    nonisolated static func timestampMap(mpegts: Int) -> String {
+        "X-TIMESTAMP-MAP=MPEGTS:\(max(0, mpegts)),LOCAL:00:00:00.000"
+    }
+
+    /// The MPEGTS value for LOCAL 0 from a segment's first PTS and where that segment starts in the playlist.
+    nonisolated static func timestampOffset(pts: Int, segmentStart: Double) -> Int {
+        max(0, pts - Int((max(0, segmentStart) * 90_000).rounded()))
+    }
+
+    /// The media-playlist segment that holds `time` (its URI and start); the first one for 0, the last past the end.
+    nonisolated static func segmentAt(_ media: String, time: Double) -> (uri: String, start: Double, index: Int)? {
+        var t = 0.0, pending: Double?, i = 0
+        var last: (uri: String, start: Double, index: Int)?
+        for raw in media.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n") {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("#EXTINF:") {
+                pending = Double(l.dropFirst(8).split(separator: ",").first.map(String.init)?
+                    .trimmingCharacters(in: .whitespaces) ?? "") ?? 0
+                continue
+            }
+            guard let d = pending, !l.isEmpty, !l.hasPrefix("#") else { continue }
+            pending = nil
+            last = (l, t, i)
+            if time < t + d { return last }
+            t += d; i += 1
+        }
+        return last
+    }
+
+    /// The first video PES PTS (90 kHz) in an MPEG-TS buffer (PAT → PMT → H.264/HEVC/MPEG-2 video PID).
+    /// nil: not TS (fMP4), or no video PES start with a PTS in `d`.
+    nonisolated static func firstVideoPTS(_ d: Data) -> Int? {
+        let b = [UInt8](d)
+        guard let start = (0..<min(b.count, 188)).first(where: { b[$0] == 0x47 && ($0 + 188 >= b.count || b[$0 + 188] == 0x47) })
+        else { return nil }
+        var pmt = Set<Int>(), video = Set<Int>()
+        var off = start
+        while off + 188 <= b.count {
+            defer { off += 188 }
+            guard b[off] == 0x47 else { continue }
+            let p = Array(b[off..<(off + 188)])
+            if let pts = tsPacket(p, pmt: &pmt, video: &video) { return pts }
+        }
+        return nil
+    }
+
+    /// One 188-byte TS packet: learns PMT / video PIDs, returns a video PES start's PTS.
+    private nonisolated static func tsPacket(_ p: [UInt8], pmt: inout Set<Int>, video: inout Set<Int>) -> Int? {
+        let pusi = p[1] & 0x40 != 0, pid = (Int(p[1] & 0x1f) << 8) | Int(p[2]), afc = (p[3] >> 4) & 3
+        var i = 4
+        if afc == 2 || afc == 0 { return nil }
+        if afc == 3 { i += 1 + Int(p[4]) }
+        guard pusi, i < 184 else { return nil }
+        if pid == 0 || pmt.contains(pid) {
+            i += 1 + Int(p[i])                                     // pointer field
+            guard i + 12 < 188 else { return nil }
+            let end = min(188, i + 3 + ((Int(p[i + 1] & 0x0f) << 8) | Int(p[i + 2])) - 4)
+            if pid == 0 {                                          // PAT: program → PMT PID
+                var j = i + 8
+                while j + 4 <= end {
+                    if (Int(p[j]) << 8 | Int(p[j + 1])) != 0 { pmt.insert((Int(p[j + 2] & 0x1f) << 8) | Int(p[j + 3])) }
+                    j += 4
+                }
+            } else {                                               // PMT: elementary streams
+                var j = i + 12 + ((Int(p[i + 10] & 0x0f) << 8) | Int(p[i + 11]))
+                while j + 5 <= end {
+                    let type = p[j], es = (Int(p[j + 1] & 0x1f) << 8) | Int(p[j + 2])
+                    if [0x1b, 0x24, 0x02].contains(type) { video.insert(es) }
+                    j += 5 + ((Int(p[j + 3] & 0x0f) << 8) | Int(p[j + 4]))
+                }
+            }
+            return nil
+        }
+        guard video.contains(pid), i + 14 <= 188, p[i] == 0, p[i + 1] == 0, p[i + 2] == 1, p[i + 7] & 0x80 != 0 else { return nil }
+        let q = Array(p[(i + 9)..<(i + 14)])
+        let a = Int((q[0] >> 1) & 0x07) << 30
+        let c = Int(q[1]) << 22 | Int(q[2] >> 1) << 15
+        return a | c | Int(q[3]) << 7 | Int(q[4] >> 1)
     }
 
     /// The routes under /hls/<token>/ (path without query) → (content type, body); nil: not ours.

@@ -373,7 +373,7 @@ final class PlayerModel: ObservableObject {
         streamContainer = emby.lastStreamContainer
         var playURL = u
         if let s = localSub {
-            if method != "DirectPlay", let lu = await airPlayLocalURL(emby, server: u, track: s, req: req, gen: gen) {
+            if method != "DirectPlay", let lu = await airPlayLocalURL(emby, server: u, track: s, req: req, gen: gen, start: pendingSeek) {
                 playURL = lu
             } else if current() {
                 dlog("airplay: local HLS not possible\(method == "DirectPlay" ? " (Direct Play)" : ""): restarting with track \(s) burned in")
@@ -611,6 +611,9 @@ final class PlayerModel: ObservableObject {
     func restartKeepingPosition(_ change: (inout PlayRequest) -> Void) async {
         guard let emby = embyRef else { return }
         guard airPlayActive else { await restart(emby, change); return }
+        // The hand-off timer must not close the AirPlaying AVPlayer while this restart is still preparing
+        Self.airPlayHandoffHeld += 1
+        defer { Self.airPlayHandoffHeld = max(0, Self.airPlayHandoffHeld - 1) }
         airPlayRestartInProgress = true
         airPlayRestartToken += 1
         let tok = airPlayRestartToken
@@ -717,9 +720,16 @@ final class PlayerModel: ObservableObject {
             if inStreamSub != nil, legibleGroup != nil, !wasBurned, cancelCues(), switchInStream(idx) {
                 legible?.setNative(true); dlog("airplay: subtitle track \(idx) switched in the stream"); return
             }
-            dlog("airplay: subtitle track \(idx) chosen: restarting for the TV")
-            await restart(emby) { $0.sub = idx; $0.burnIn = false }
+            // Same path as AirPlay's first subtitle restart: the AVPlayer (and so the route) stays on the TV. A plain
+            // restart() paused and dropped it, and a slow embedded track outlasted the hand-off (owner: AirPlay ended)
+            let how = Self.airPlayTrackSwitch(airPlay: true, switchedInStream: false)
+            dlog("airplay: subtitle track \(idx) chosen: \(how == .restartKeepingPlayer ? "restarting for the TV, keeping the same AVPlayer (no player close)" : "restarting")")
+            await restartKeepingPosition { $0.sub = idx; $0.burnIn = false }
             return
+        }
+        if airPlayActive, let idx, isImageSub(idx) {
+            dlog("airplay: picture subtitle \(idx) chosen: Cove can't send it to the TV as text (server burn-in)")
+            showInsightToast("Picture subtitles (PGS) aren't supported for AirPlay by Cove — the server has to burn them in. Choose a text subtitle for the TV.")
         }
         if let idx {
             if isImageSub(idx) {
@@ -727,7 +737,7 @@ final class PlayerModel: ObservableObject {
                     showInsightToast(t.text)
                     if !t.allowed { dlog("insight: picture subtitle \(idx) not switched (no conversion allowed)"); return }
                 }
-                await restart(emby) { $0.sub = idx; $0.burnIn = false }
+                await restartKeepingPosition { $0.sub = idx; $0.burnIn = false }   // (= restart() off AirPlay)
             } else {
                 sub = idx; req?.sub = idx
                 let path = Self.subPath(streams.first { $0.Index == idx }, burnIn: false,
@@ -759,7 +769,7 @@ final class PlayerModel: ObservableObject {
             subGen += 1
             subTask?.cancel(); subFetching = false
         cues = []; caption = ""; loadingSubs = false; sub = nil; req?.sub = nil; req?.noSub = true
-            if wasBurned { await restart(emby) { $0.sub = nil; $0.noSub = true; $0.burnIn = false } }
+            if wasBurned { await restartKeepingPosition { $0.sub = nil; $0.noSub = true; $0.burnIn = false } }
         }
     }
 
@@ -769,7 +779,7 @@ final class PlayerModel: ObservableObject {
            let l = streams.first(where: { $0.Index == idx })?.Language, !l.isEmpty {
             SeriesLang.set(sid, "audio", l)
         }
-        await restart(emby) { $0.audio = idx }
+        await restartKeepingPosition { $0.audio = idx }   // AirPlay keeps the same AVPlayer (= restart() otherwise)
     }
 
     func setQuality(_ emby: Emby, _ q: Int) async {
