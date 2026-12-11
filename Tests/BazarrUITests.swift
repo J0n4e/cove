@@ -15,7 +15,8 @@ final class BazarrUITests: XCTestCase {
         XCTAssertEqual(ItemAdminAPI.Action.bazarr.title, "Subtitles (Bazarr)\u{2026}")
         for t in ["Movie", "Episode"] {
             XCTAssertTrue(ItemAdminAPI.detailMenu(type: t, admin: true, bazarr: true).contains(.bazarr), t)
-            XCTAssertFalse(ItemAdminAPI.detailMenu(type: t, admin: true, bazarr: false).contains(.bazarr), t)
+            // Always there for admins: its name says whether Bazarr is connected (delete works without it)
+            XCTAssertTrue(ItemAdminAPI.detailMenu(type: t, admin: true, bazarr: false).contains(.bazarr), t)
             XCTAssertEqual(ItemAdminAPI.detailMenu(type: t, admin: false, bazarr: true), [], t)
             XCTAssertEqual(ItemAdminAPI.detailMenu(type: t, admin: nil, bazarr: true), [], t)
         }
@@ -30,7 +31,9 @@ final class BazarrUITests: XCTestCase {
     func testMenuIsWired() throws {
         let s = try source("Sources/Classic/Glass3DItemAdminMenu.swift")
         XCTAssertTrue(s.contains("bazarr: bazarr.configured"))
-        XCTAssertTrue(s.contains("case .bazarr: BazarrWindow.open(item, emby: emby, onChange: onChange)"))
+        XCTAssertTrue(s.contains("BazarrWindow.open(item, emby: emby, onChange: onChange)"))
+        XCTAssertTrue(s.contains("SubtitleFilesWindow.open(item, emby: emby, onChange: onChange)"))
+        XCTAssertTrue(s.contains("ItemAdminAPI.menuTitle($0, bazarr: bazarr.configured)"))
         XCTAssertTrue(s.contains("BazarrPageWatch(item: item, onChange: onChange)"))
     }
 
