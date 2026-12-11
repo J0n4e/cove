@@ -21,8 +21,8 @@ final class StartWaitsTests: XCTestCase {
 
     func testStartIsNotGatedOnTheRendition() throws {
         let l = try source("Sources/Player/LegibleSubtitles.swift")
-        XCTAssertFalse(l.contains("item.select(g.options[k], in: g)"), "selected only once the video runs")
-        XCTAssertTrue(l.contains("selectLegibleWhenStarted("))
+        // At the start the rendition is selected only once the video runs (switches mid-film select at once)
+        XCTAssertTrue(l.contains("self.selectLegibleWhenStarted(item, g.options[k], in: g, idx: idx, gen: gen)"))
         let p = try source("Sources/PlayerModel.swift")
         XCTAssertTrue(p.contains("holdBackLegible(it, gen: gen)"))
         XCTAssertTrue(p.contains("watchStartWaits(p, gen: gen)"))
