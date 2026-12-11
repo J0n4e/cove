@@ -14,7 +14,10 @@ enum BazarrWindow {
         let model = BazarrWindowModel(item: item, emby: emby, onChange: onChange)
         emby.toast = Emby.Toast(text: "Looking up \u{201C}\(item.Name)\u{201D} in Bazarr\u{2026}", icon: "captions.bubble")
         Task { @MainActor in
+            let sf = model.serverFiles   // the server's list, in parallel (Glass3DSubtitleFiles.swift)
+            async let files: Void = sf.load()
             await model.load()
+            await files
             emby.toast = nil
             ItemAdminWindows.show(id(item), title: "Subtitles \u{2014} \(item.Name)",
                                   size: NSSize(width: 640, height: model.preferredHeight), emby: emby,
@@ -32,6 +35,8 @@ final class BazarrWindowModel: ObservableObject {
     let emby: Emby
     let onChange: () -> Void
     private var conn: BazarrConnection { .shared }
+    /// The server's own external files that Bazarr doesn't list (Glass3DSubtitleFiles.swift)
+    lazy var serverFiles = ServerSubtitleFilesModel(item: item, emby: emby, onChange: onChange)
 
     @Published var phase: Phase = .loading
     @Published var target: BazarrAPI.Target?
@@ -69,7 +74,9 @@ final class BazarrWindowModel: ObservableObject {
     /// Compact: sized to what is listed (the window clamps it to the screen).
     var preferredHeight: CGFloat {
         if case .notFound = phase { return 300 }
-        return CGFloat(330 + 52 * max(1, subs.count) + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0))
+        let base: Int = 330 + 52 * max(1, subs.count) + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0)
+        let others: Int = 52 * serverFiles.files.count   // Other subtitle files (Glass3DSubtitleFiles.swift)
+        return CGFloat(base + others)
     }
 
     func load() async {
@@ -247,8 +254,10 @@ struct BazarrWindowView: View {
                 case .notFound(let why):
                     EmptyState(symbol: "questionmark.folder", title: "Not in Bazarr", message: why, compact: true)
                         .frame(maxWidth: .infinity)
+                    ServerSubtitleFilesSection(files: model.serverFiles, bazarrPaths: [])
                 case .ready:
                     BazarrFilesSection(model: model)
+                    ServerSubtitleFilesSection(files: model.serverFiles, bazarrPaths: model.subs.compactMap(\.path))
                     BazarrTitleActions(model: model)
                     BazarrManualSearchSection(model: model)
                 }
@@ -258,7 +267,7 @@ struct BazarrWindowView: View {
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
         .dropdownLayer()
-        .keepsWindowOpen(model.anyBusy || model.open != nil)
+        .keepsWindowOpen(model.anyBusy || model.open != nil || !model.serverFiles.busy.isEmpty || model.serverFiles.confirm != nil)
         .modifier(BazarrWindowLifecycle(model: model))
     }
 }

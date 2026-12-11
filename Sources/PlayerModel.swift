@@ -89,6 +89,13 @@ final class PlayerModel: ObservableObject {
         return true
     }
     var currentRequest: PlayRequest? { req }
+    // Start waits + restart position (Player/StartWaits.swift)
+    var startWaitObs: NSKeyValueObservation?
+    var playT0 = Date()
+    /// The in-stream rendition was selected (after the video started): don't deselect it again
+    var inStreamSelected = false
+    /// The last real playback position (a clock reading ~0 during an AirPlay route change doesn't count)
+    var lastGoodTime: Double = 0
     // ↑ in-stream subtitles
     // AirPlay video (Player/AirPlay.swift) ↓
     @Published var airPlayActive = false
@@ -196,6 +203,7 @@ final class PlayerModel: ObservableObject {
         self.emby = emby
         Self.active = self
         self.req = req
+        playT0 = Date(); lastGoodTime = pendingSeek; inStreamSelected = false
         dlog("play: \(req.item.Name) (\(req.item.Id))\(pendingSeek > 0 ? " from \(fmt(pendingSeek))" : "")\(req.collection.map { " · collection film \($0.index + 1) of \($0.items.count)" } ?? "")")
         sub = req.sub; quality = req.maxBitrate ?? 0
         // Playback Insight: asked in parallel with the usual work, waited for at most 1.5 s (never blocks playback)
@@ -411,6 +419,7 @@ final class PlayerModel: ObservableObject {
                 loadCues(emby, req.item.id, req.sourceId, s, from: pendingSeek)
             } else {
                 attachInStream(it, s, gen: gen)
+                holdBackLegible(it, gen: gen)   // the start never waits for subtitle segments (StartWaits.swift)
             }
         }
         // Start at the resume point right away. Loading from 0 and seeking afterwards makes the server restart
@@ -432,6 +441,7 @@ final class PlayerModel: ObservableObject {
                     // A stale event from a stream that was restarted meanwhile must not mark the new one ready
                     guard let self, gen == self.startGen, self.player?.currentItem === i else { return }
                     self.isReady = true
+                    self.dlog("start: stream ready \(String(format: "%.1f", Date().timeIntervalSince(self.playT0)))s after play")
                     self.selectInStream(i, gen: gen); self.selectAirPlayLocal(i, gen: gen)
                     if self.resumeTarget <= 0 { self.syncPreroll() }   // SyncPlay timing
                     if self.resumeTarget > 0 {
@@ -479,10 +489,14 @@ final class PlayerModel: ObservableObject {
             }
         }
         player = p
+        watchStartWaits(p, gen: gen)   // logs every wait until the video runs
         p.defaultRate = speed
         syncPrerolled = false; syncSeeks = 0
         syncGroupMode = emby.syncPlay.group.isInGroup   // SyncPlay timing: exact starts while in a group
         if syncGroupMode { p.automaticallyWaitsToMinimizeStalling = false }
+        if req.startPaused { dlog("start wait: starts paused (asked by the caller)") }
+        else if AirPlayDetailStart.shared.holdsStart { dlog("start wait: paused until an AirPlay device is picked") }
+        if syncGroupMode { dlog("start wait: SyncPlay group decides when playback starts") }
         if !req.startPaused, !AirPlayDetailStart.shared.holdsStart { p.play() }   // detail AirPlay: paused until a route   // a SyncPlay group starts it once everyone is ready
         // A conversion that never starts would otherwise leave a black screen with a spinner forever
         Task { @MainActor [weak self] in
@@ -585,7 +599,7 @@ final class PlayerModel: ObservableObject {
     func retryTranscoded(_ emby: Emby) async {
         guard let r = req else { return }
         forceTranscode = true
-        let pos = player != nil && now > 1 ? now : time
+        let pos = StartWaits.currentPosition(playerNow: player != nil ? now : nil, lastGood: lastGoodTime, pending: pendingSeek)
         await start(emby, r, seek: pos > 1 ? pos : 0)
     }
 
@@ -632,8 +646,12 @@ final class PlayerModel: ObservableObject {
     private func restart(_ emby: Emby, _ change: (inout PlayRequest) -> Void) async {
         guard var r = req else { return }
         change(&r)
-        // While an earlier restart is still loading there is no player yet (`now` reads 0): keep its position
-        await start(emby, r, seek: player != nil ? now : max(pendingSeek, time))
+        // The CURRENT position: during an AirPlay route change (or while an earlier restart is still loading) the
+        // player's clock reads 0, which fell back to the item's original resume point (StartWaits.currentPosition)
+        let pos = StartWaits.currentPosition(playerNow: player != nil ? now : nil, lastGood: lastGoodTime, pending: pendingSeek)
+        dlog("restart: from \(fmt(pos)) (player clock \(player != nil ? fmt(now) : "none"), last good \(fmt(lastGoodTime)))")
+        r.start = pos
+        await start(emby, r, seek: pos)
     }
 
     /// Where a stream starts: the position a restart keeps, else the request's resume point, else 0.
@@ -797,13 +815,15 @@ final class PlayerModel: ObservableObject {
         // Published only when the shown second changes (the clock, the progress bar, Up next count in seconds):
         // setting it on every 0.2 s tick redrew the whole player 5 times a second. Seeks set it directly.
         if t.isFinite, Int(t) != Int(time) || abs(t - time) >= 1 { time = t }
+        if !airPlayRestartInProgress { lastGoodTime = StartWaits.nextLastGood(prev: lastGoodTime, tick: t) }
         if let d = player?.currentItem?.duration.seconds, d.isFinite, d > 0, d != duration { duration = d }
         let isPlaying = (player?.rate ?? 0) > 0
         if isPlaying != playing {
             playing = isPlaying
-            sendProgress(t, force: true)
+            sendProgress(StartWaits.currentPosition(playerNow: t, lastGood: lastGoodTime), force: true)
         }
-        sendProgress(t)
+        // A clock reading ~0 mid-film (route change) is never reported as the position
+        sendProgress(StartWaits.currentPosition(playerNow: t, lastGood: lastGoodTime))
         updateCaption(t)
         checkIntro(t)
     }
@@ -1057,7 +1077,7 @@ final class PlayerModel: ObservableObject {
 
     func localSeek(to t: Double) {
         let c = max(0, duration > 0 ? min(t, duration - 1) : t)
-        time = c
+        time = c; lastGoodTime = c
         player?.seek(to: CMTime(seconds: c, preferredTimescale: 600))
         updateCaption(c)
     }
@@ -1114,7 +1134,8 @@ final class PlayerModel: ObservableObject {
         subTask?.cancel(); subFetching = false
         if Self.active === self { Self.active = nil }
         if let p = player, let ps = session, reportedStart {
-            let t = p.currentTime().seconds
+            // Never 0 because the clock reads 0 during an AirPlay route change / restart (StartWaits.currentPosition)
+            let t = StartWaits.currentPosition(playerNow: p.currentTime().seconds, lastGood: lastGoodTime)
             let d = p.currentItem?.duration.seconds ?? 0
             let e = emby
             Task { await e?.reportStopped(ps, t.isFinite ? t : 0, duration: d.isFinite ? d : 0) }
@@ -1145,7 +1166,7 @@ final class PlayerModel: ObservableObject {
             } else { player?.pause() }
             player = nil
         }
-        obs = nil; caption = ""; resumeTarget = 0
+        obs = nil; caption = ""; resumeTarget = 0; startWaitObs = nil
         pendingSeek = 0                           // a start that was interrupted must not leak its position
     }
 }
