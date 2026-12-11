@@ -132,7 +132,12 @@ enum AppVersion {
 /// Closing the window quits the app. Otherwise it kept running with no window, and clicking the Dock
 /// icon didn't bring a window back.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !holdAfterWait }
+
+    /// "Quit anyway" was clicked: the next terminate goes through without asking again.
+    private var repairQuitConfirmed = false
+    /// "Wait" was just clicked: closing the question window (maybe the last one) must not quit right away.
+    private var holdAfterWait = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Going to sleep mid-video: pause, so the position is reported and the server keeps the session
@@ -152,6 +157,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// and end its conversion first. Otherwise the transcode kept running and the resume point lagged by up
     /// to 10 s. Waits 3 s at most, so a server that doesn't answer can't keep Cove from quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Subtitle repairs still running or ready but not saved: ask first (RepairQueue / RepairDecision)
+        let jobs = MainActor.assumeIsolated { RepairQueue.shared.jobs }
+        if !repairQuitConfirmed, RepairDecision.mustAskBeforeQuit(jobs) {
+            holdAfterWait = true
+            Task { @MainActor in
+                let (i, _) = await GlassMessage.choose("Subtitle repairs aren't finished",
+                                                       RepairDecision.quitList(jobs) + "\n\nQuit anyway drops them; nothing was saved on the server.",
+                                                       choices: ["Wait", "Quit anyway"], offerDontAsk: false)
+                if i == 1 {
+                    RepairQueue.shared.dropAll()
+                    self.repairQuitConfirmed = true
+                    NSApp.terminate(nil)
+                } else {
+                    try? await Task.sleep(for: .seconds(1))
+                    self.holdAfterWait = false
+                }
+            }
+            return .terminateCancel
+        }
         guard let m = MainActor.assumeIsolated({ PlayerModel.active }) else { return .terminateNow }
         Task { @MainActor in
             await withTaskGroup(of: Void.self) { g in

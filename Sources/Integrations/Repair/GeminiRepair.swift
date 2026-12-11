@@ -23,7 +23,7 @@ enum GeminiAPI {
     nonisolated static let defaultModel = "gemini-2.5-flash"
     nonisolated static let batchSize = 80
     /// Per batch; one retry on a timeout / no connection / 5xx.
-    nonisolated static let batchTimeout: TimeInterval = 90
+    nonisolated static let batchTimeout: TimeInterval = 150
     /// Marks a line break inside a cue.
     nonisolated static let lineBreak = "<br>"
 

@@ -18,6 +18,7 @@ enum BazarrWindow {
             async let files: Void = sf.load()
             await model.load()
             await files
+            model.repair.openRunningRepair()   // a repair running / ready in the background for this title
             emby.toast = nil
             ItemAdminWindows.show(id(item), title: "Subtitles \u{2014} \(item.Name)",
                                   size: NSSize(width: 640, height: model.preferredHeight), emby: emby,

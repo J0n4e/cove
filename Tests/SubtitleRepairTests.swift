@@ -326,7 +326,7 @@ final class SubtitleRepairTests: XCTestCase {
     func testGeminiRequestTurnsThinkingOffWithoutTimings() throws {
         let batch = [(1, cue(1, ["Dupa ce"]))]
         let r = GeminiAPI.generateRequest(model: "gemini-2.5-flash", key: "K", prompt: GeminiAPI.prompt(batch))
-        XCTAssertEqual(r.timeoutInterval, 90)
+        XCTAssertEqual(r.timeoutInterval, 150)
         let o = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(r.httpBody)) as? [String: Any])
         let cfg = try XCTUnwrap(o["generationConfig"] as? [String: Any])
         let thinking = try XCTUnwrap(cfg["thinkingConfig"] as? [String: Any])
