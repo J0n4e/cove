@@ -69,7 +69,8 @@ enum AirPlayRelay {
                                     link: (URL) -> String) -> String {
         func map(_ uri: String) -> String {
             if keep(uri) { return uri }
-            guard let u = URL(string: uri, relativeTo: base)?.absoluteURL else { return uri }
+            // A link that can't be resolved is never passed on raw when it carries a key (no token to the TV)
+            guard let u = URL(string: uri, relativeTo: base)?.absoluteURL else { return carriesKey(uri) ? "" : uri }
             return link(u)
         }
         let lines = playlist.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
@@ -89,6 +90,105 @@ enum AirPlayRelay {
             out.append(map(l))
         }
         return out.joined(separator: "\n")
+    }
+
+    /// True when `text` names one of the token's query parameters (`api_key=`, `ApiKey=`, …).
+    nonisolated static func carriesKey(_ text: String) -> Bool {
+        let l = text.lowercased()
+        return keyNames.contains { l.contains($0 + "=") }
+    }
+
+    // MARK: Playlist shapes
+
+    enum PlaylistKind: String, Equatable { case master = "master playlist", media = "media playlist" }
+
+    /// What an HLS text is: a master (variants, EXT-X-STREAM-INF) or a media playlist (segments); nil: not HLS.
+    nonisolated static func kind(of text: String) -> PlaylistKind? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix("#EXTM3U") else { return nil }
+        if t.contains("#EXT-X-STREAM-INF") { return .master }
+        if t.contains("#EXTINF") || t.contains("#EXT-X-TARGETDURATION") { return .media }
+        return nil
+    }
+
+    /// A playlist that won't change while it plays (a master, or a media playlist with EXT-X-ENDLIST): safe to
+    /// fetch once ahead and answer from memory. Live/EVENT playlists are always relayed fresh.
+    nonisolated static func cacheable(_ text: String) -> Bool {
+        guard let k = kind(of: text) else { return false }
+        return k == .master || text.contains("#EXT-X-ENDLIST")
+    }
+
+    /// The local master's variant must be a MEDIA playlist: a master nested in a master isn't valid HLS and
+    /// AVPlayer just waits. True when the variant's text is itself a master.
+    nonisolated static func isNestedMaster(variant text: String) -> Bool { kind(of: text) == .master }
+
+    /// Every URI in a playlist (lines and URI="…" attributes), in order.
+    nonisolated static func uris(_ playlist: String) -> [String] {
+        playlist.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n").compactMap { raw in
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            if l.isEmpty { return nil }
+            if l.hasPrefix("#") { return l.hasPrefix("#EXT") ? AirPlayHLS.attr(l, "URI") : nil }
+            return l
+        }
+    }
+
+    /// The relay ids a playlist hands out under `base` for session `code` (`playlistsOnly`: only `.m3u8` ones,
+    /// i.e. what the TV asks for right after it).
+    nonisolated static func relayIds(in playlist: String, base: String, code: String, playlistsOnly: Bool = false) -> [String] {
+        var seen = Set<String>(), out: [String] = []
+        for u in uris(playlist) where u.hasPrefix(base + "/") {
+            guard let id = relayId(String(u.dropFirst(base.count)), code: code) else { continue }
+            if playlistsOnly, !id.lowercased().hasSuffix(".m3u8") { continue }
+            if seen.insert(id).inserted { out.append(id) }
+        }
+        return out
+    }
+
+    /// Registration before advertising: the relay links in `playlist` whose id the table doesn't know (each one
+    /// would be a 404 for the TV). Empty = every link the TV can see already resolves.
+    nonisolated static func unresolved(_ playlist: String, table: Table, base: String) -> [String] {
+        uris(playlist).filter { u in
+            guard u.hasPrefix(base + "/"), u.contains("/r/") else { return false }
+            return lookup(String(u.dropFirst(base.count)), table: table) == nil
+        }
+    }
+
+    /// What a relayed link is, for the log (by its extension; no host, no query).
+    nonisolated static func requestKind(_ url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "m3u8": return "playlist"
+        case "ts", "m4s", "mp4", "m4a", "aac", "vtt", "webvtt", "mp3": return url.lastPathComponent.lowercased().hasPrefix("stream.") ? "file" : "segment"
+        default: return "file"
+        }
+    }
+
+    /// The Range sent upstream: never for playlists (a server that honours it would answer 206 with half a
+    /// playlist, which then can't be rewritten).
+    nonisolated static func upstreamRange(_ range: String?, url: URL) -> String? {
+        url.pathExtension.lowercased() == "m3u8" ? nil : range
+    }
+
+    /// Which relayed requests get a log line: every playlist and error, the first segments, then every 50th.
+    nonisolated static func shouldLog(kind: String, count: Int, failed: Bool) -> Bool {
+        failed || kind != "segment" || count <= 5 || count % 50 == 0
+    }
+
+    /// One relayed request in the log (no host, no link, no token).
+    nonisolated static func logLine(kind: String, from: String, status: Int?, bytes: Int, seconds: Double,
+                                    error: String? = nil, note: String? = nil) -> String {
+        var s = "airplay relay: \(kind) for \(from): "
+        s += status.map { "HTTP \($0)" } ?? "no answer"
+        s += ", \(bytes) bytes, \(String(format: "%.2f", seconds)) s"
+        if let note { s += ", \(note)" }
+        if let error { s += ", error \(error)" }
+        return s
+    }
+
+    /// An error as "domain code" (never its text: URL errors can contain the link).
+    nonisolated static func errorCode(_ e: Error?) -> String? {
+        guard let e else { return nil }
+        let n = e as NSError
+        return "\(n.domain) \(n.code)"
     }
 
     /// True when a response is an HLS playlist (rewritten before it is passed on, never streamed raw).
@@ -176,28 +276,36 @@ import Network
 
 /// One relayed request: downloads from the server with URLSession and writes each chunk to the TV's connection as
 /// it arrives (no full buffering), pausing the download while the TV is behind. Playlists are the exception: they
-/// are small, read whole and rewritten. All callbacks run on the server's queue.
+/// are small, read whole and rewritten (a HEAD for a playlist is answered with the REWRITTEN length). All callbacks
+/// run on the server's queue. `report(status, bytes, error)` runs once when the request ends (for the log).
 final class AirPlayRelayStream: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let conn: NWConnection
     private let queue: DispatchQueue
     private let head: Bool
     private let rewrite: (String, URL) -> String
     private let done: () -> Void
+    private let report: (Int?, Int, String?) -> Void
     private var url: URL
     private var task: URLSessionDataTask?
     private var session: URLSession?
     private var playlist: Data?
     private var playlistStatus = 200
+    private var upstreamStatus: Int?
+    private var bytesOut = 0
     private var pending = 0
     private var paused = false
     private var finished = false
+    private var sentAny = false
 
     /// `rewrite(text, playlistURL)`: the playlist with every link relayed.
     init(conn: NWConnection, queue: DispatchQueue, head: Bool, url: URL,
-         rewrite: @escaping (String, URL) -> String, done: @escaping () -> Void) {
+         rewrite: @escaping (String, URL) -> String, done: @escaping () -> Void,
+         report: @escaping (Int?, Int, String?) -> Void = { _, _, _ in }) {
         self.conn = conn; self.queue = queue; self.head = head; self.url = url
-        self.rewrite = rewrite; self.done = done
+        self.rewrite = rewrite; self.done = done; self.report = report
     }
+
+    private var isPlaylistLink: Bool { url.pathExtension.lowercased() == "m3u8" }
 
     func start(_ request: URLRequest) {
         let q = OperationQueue()
@@ -210,7 +318,8 @@ final class AirPlayRelayStream: NSObject, URLSessionDataDelegate, @unchecked Sen
         let s = URLSession(configuration: cfg, delegate: self, delegateQueue: q)
         session = s
         var r = request
-        if head { r.httpMethod = "HEAD" }
+        // A playlist HEAD is fetched whole (its rewritten length differs from the server's)
+        if head, !isPlaylistLink { r.httpMethod = "HEAD" }
         let t = s.dataTask(with: r)
         task = t
         conn.stateUpdateHandler = { [weak self] st in
@@ -229,6 +338,7 @@ final class AirPlayRelayStream: NSObject, URLSessionDataDelegate, @unchecked Sen
         task?.cancel()
         session?.invalidateAndCancel()
         conn.cancel()
+        report(upstreamStatus, bytesOut, "cancelled")
         done()
     }
 
@@ -243,17 +353,18 @@ final class AirPlayRelayStream: NSObject, URLSessionDataDelegate, @unchecked Sen
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard !finished, let http = response as? HTTPURLResponse else { completionHandler(.cancel); return }
+        upstreamStatus = http.statusCode
         var h: [String: String] = [:]
         for (k, v) in http.allHeaderFields { if let k = k as? String, let v = v as? String { h[k] = v } }
         let type = h.first { $0.key.lowercased() == "content-type" }?.value
-        if http.statusCode == 200, AirPlayRelay.isPlaylist(contentType: type, url: url), !head {
+        if http.statusCode == 200, AirPlayRelay.isPlaylist(contentType: type, url: url) {
             playlist = Data(); playlistStatus = http.statusCode
             completionHandler(.allow); return
         }
         // (a compressed body arrives decompressed: its length is unknown, so the connection close ends it)
         let encoded = h.keys.contains { $0.lowercased() == "content-encoding" }
         let len = http.expectedContentLength >= 0 && !encoded ? Int(http.expectedContentLength) : nil
-        send(AirPlayRelay.streamHead(status: http.statusCode, upstream: h, length: len))
+        send(AirPlayRelay.streamHead(status: http.statusCode, upstream: h, length: len), body: false)
         completionHandler(head ? .cancel : .allow)
         if head { finish() }
     }
@@ -265,7 +376,7 @@ final class AirPlayRelayStream: NSObject, URLSessionDataDelegate, @unchecked Sen
             if (playlist?.count ?? 0) > 16 << 20 { cancel() }   // not a real playlist
             return
         }
-        send(data)
+        send(data, body: true)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -275,20 +386,20 @@ final class AirPlayRelayStream: NSObject, URLSessionDataDelegate, @unchecked Sen
                 let body = Data(rewrite(text, url).utf8)
                 send(AirPlayRelay.streamHead(status: playlistStatus,
                                              upstream: ["Content-Type": "application/vnd.apple.mpegurl"],
-                                             length: body.count) + body)
+                                             length: body.count), body: false)
+                if !head { send(body, body: true) }
             } else {
-                send(Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
+                send(Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), body: false)
             }
         } else if error != nil, pending == 0, !sentAny {
-            send(Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
+            send(Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), body: false)
         }
-        finish()
+        finish(error: AirPlayRelay.errorCode(error))
     }
 
-    private var sentAny = false
-
-    private func send(_ d: Data) {
+    private func send(_ d: Data, body: Bool) {
         sentAny = true
+        if body { bytesOut += d.count }
         pending += d.count
         if AirPlayRelay.shouldPause(pending: pending, paused: paused), !paused { paused = true; task?.suspend() }
         conn.send(content: d, completion: .contentProcessed { [weak self] err in
@@ -303,14 +414,17 @@ final class AirPlayRelayStream: NSObject, URLSessionDataDelegate, @unchecked Sen
         })
     }
 
-    /// Everything handed to the connection: close it once sent.
-    private func finish() {
+    /// Everything handed to the connection: end the response (FIN) and close it once sent. The connection is
+    /// held strongly here: this object may be gone by then, and a connection left open keeps the TV waiting.
+    private func finish(error: String? = nil) {
         guard !finished else { return }
         finished = true
         session?.finishTasksAndInvalidate()
-        conn.send(content: nil, isComplete: true, completion: .contentProcessed { [weak self] _ in
-            self?.conn.cancel()
+        let c = conn
+        c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+            c.cancel()
         })
+        report(upstreamStatus, bytesOut, error)
         done()
     }
 }

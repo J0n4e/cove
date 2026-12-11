@@ -273,6 +273,11 @@ final class CastSubtitleServer: @unchecked Sendable {
     private var relayServer: URL?
     private var relayAuth: [String: String] = [:]
     private var relayStreams: [ObjectIdentifier: AirPlayRelayStream] = [:]
+    /// Playlists fetched ahead and rewritten (relay id → body): the TV's first requests are answered at once
+    /// from memory, exactly like Cove's own master, instead of waiting on a server round trip per request.
+    private var relayCache: [String: Data] = [:]
+    /// Relayed requests so far per kind (the log keeps every playlist and error, but only some segments).
+    private var relayCounts: [String: Int] = [:]
 
     /// Starts (or reuses) the relay session: listener on the Mac's LAN address, a new code, an empty table.
     /// Returns the base "http://<ip>:<port>" (nil: no server / no LAN address).
@@ -288,6 +293,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             for s in relayStreams.values { s.cancel() }
             relayStreams = [:]
             relay = AirPlayRelay.Table(code: code); relayBase = base; relayServer = server; relayAuth = auth
+            relayCache = [:]; relayCounts = [:]
             hlsToken = code; hlsMaster = ""; hlsSubs = ""; hlsCues = []
             fetchesLogged = []
         }
@@ -298,8 +304,62 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// returns its local link. nil: couldn't start.
     func serveRelay(_ upstream: URL, server: URL?, auth: [String: String]) async -> URL? {
         guard let base = await startRelay(server: server, auth: auth) else { return nil }
-        let link: String? = queue.sync { relay?.link(upstream, base: base) }
-        return link.flatMap(URL.init(string:))
+        let (link, code): (String?, String) = queue.sync { (relay?.link(upstream, base: base), relay?.code ?? "") }
+        guard let link, let u = URL(string: link) else { return nil }
+        // An HLS stream: its master and variants are fetched now, before the TV gets the link
+        if upstream.pathExtension.lowercased() == "m3u8" {
+            await prefetchRelayPlaylists(AirPlayRelay.relayIds(in: link, base: base, code: code), code: code)
+        }
+        return u
+    }
+
+    /// Fetches the playlists the TV asks for first (`ids`, then the variants of any master among them), rewrites
+    /// them and keeps the ones that don't change (masters, VOD media playlists) in memory. Failures only cost the
+    /// head start: the TV's request is then relayed live as before. Each fetch is logged (kind, status, size, time).
+    private func prefetchRelayPlaylists(_ ids: [String], code: String) async {
+        var todo = ids, depth = 0
+        while !todo.isEmpty, depth < 2 {
+            var next: [String] = []
+            for id in todo {
+                let got: (URL, URL?, [String: String])? = queue.sync {
+                    guard let t = relay, t.code == code, let u = t.url(for: id) else { return nil }
+                    return (u, relayServer, relayAuth)
+                }
+                guard let g = got else { continue }
+                let (url, server, auth) = g
+                let r = AirPlayRelay.upstreamRequest(url, server: server, authHeaders: auth, range: nil, timeout: 10)
+                let t0 = Date()
+                var status: Int?, bytes = 0, err: String?, note: String?
+                do {
+                    let (d, resp) = try await Net.session.data(for: r)
+                    status = (resp as? HTTPURLResponse)?.statusCode; bytes = d.count
+                    if status == 200, let text = String(data: d, encoding: .utf8), let kind = AirPlayRelay.kind(of: text) {
+                        let final = resp.url ?? url
+                        let body: String? = queue.sync {
+                            guard var t = relay, t.code == code else { return nil }
+                            let b = relayBase
+                            let out = AirPlayRelay.rewrite(text, base: final, keep: { $0.hasPrefix(b + "/") },
+                                                           link: { t.link($0, base: b) })
+                            relay = t
+                            if AirPlayRelay.cacheable(text) { relayCache[id] = Data(out.utf8) }
+                            return out
+                        }
+                        note = kind.rawValue + (AirPlayRelay.cacheable(text) ? ", kept for the TV" : ", live: relayed fresh")
+                        if depth > 0, kind == .master { note = "WARNING nested master inside a master (not valid HLS)" }
+                        if kind == .master, let body {
+                            next += AirPlayRelay.relayIds(in: body, base: queue.sync { relayBase }, code: code, playlistsOnly: true)
+                        }
+                    } else if status == 200 {
+                        note = "not an HLS playlist"
+                    }
+                } catch {
+                    err = AirPlayRelay.errorCode(error)
+                }
+                DebugLog.write(AirPlayRelay.logLine(kind: "prefetch playlist", from: "this Mac", status: status, bytes: bytes,
+                                                    seconds: Date().timeIntervalSince(t0), error: err, note: note))
+            }
+            todo = next; depth += 1
+        }
     }
 
     /// Serves an AirPlay master playlist (built by `master(subsURI, link)`) and its WebVTT rendition cut from `cues`.
@@ -312,11 +372,17 @@ final class CastSubtitleServer: @unchecked Sendable {
         var table = AirPlayRelay.Table(code: code)
         guard let m = master(base + "subs.m3u8", { table.link($0, base: root) }) else { return nil }
         let subs = AirPlayHLS.subsPlaylist(duration: duration) { base + "sub_\($0).vtt" }
+        // Registration before advertising: every relay link in the master must resolve before the TV sees it
+        let missing = AirPlayRelay.unresolved(m, table: table, base: root)
+        if !missing.isEmpty { DebugLog.write("airplay relay: \(missing.count) link(s) in the master aren't registered") }
         queue.sync {
             relay = table
             hlsMaster = m; hlsSubs = subs; hlsCues = cues; hlsMpegts = mpegts; hlsOffsetMs = offsetMs
             fetchesLogged = []
         }
+        // The variant (and audio) playlists are fetched now, so the TV's first request after the master is
+        // answered from memory like the master itself
+        await prefetchRelayPlaylists(AirPlayRelay.relayIds(in: m, base: root, code: code, playlistsOnly: true), code: code)
         return URL(string: base + "master.m3u8")
     }
 
@@ -336,6 +402,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             guard !self.hlsToken.isEmpty else { return }
             self.hlsToken = ""; self.hlsMaster = ""; self.hlsSubs = ""; self.hlsCues = []
             self.relay = nil; self.relayBase = ""; self.relayServer = nil; self.relayAuth = [:]
+            self.relayCache = [:]; self.relayCounts = [:]
             for s in self.relayStreams.values { s.cancel() }
             self.relayStreams = [:]
             DebugLog.write("airplay: relay stopped")
@@ -364,16 +431,39 @@ final class CastSubtitleServer: @unchecked Sendable {
         }
     }
 
-    /// A /<code>/r/<id> request: proxied from the server, streamed. False: not a known relay link (→ 404).
+    /// Who asked (for the log only, no address): this Mac itself or another device (the TV).
+    private func requester(_ c: NWConnection) -> String {
+        guard case .hostPort(let h, _) = c.endpoint else { return "a device" }
+        let ip = "\(h)".components(separatedBy: "%").first ?? "\(h)"
+        return ip == boundHost || CastLAN.isLoopback(ip) ? "this Mac" : "the TV"
+    }
+
+    /// A /<code>/r/<id> request: answered from memory (playlists fetched ahead) or proxied from the server,
+    /// streamed. False: not a known relay link (→ 404). Every request is logged: kind, status, bytes, time.
     private func relayRequest(_ c: NWConnection, _ req: CastHTTP.Request, head: Data) -> Bool {
-        guard req.method == "GET" || req.method == "HEAD", let upstream = AirPlayRelay.lookup(req.path, table: relay)
+        guard req.method == "GET" || req.method == "HEAD", let table = relay,
+              let id = AirPlayRelay.relayId(req.path, code: table.code), let upstream = table.url(for: id)
         else { return false }
-        let what = upstream.pathExtension.lowercased() == "m3u8" ? "playlist" : "media"
-        if fetchesLogged.insert("relay \(what)").inserted { DebugLog.write("airplay: TV fetched relayed \(what)") }
+        let kind = AirPlayRelay.requestKind(upstream)
+        let from = requester(c)
+        let n = (relayCounts[kind] ?? 0) + 1
+        relayCounts[kind] = n
+        if fetchesLogged.insert("relay \(kind) \(from)").inserted { DebugLog.write("airplay: \(from) fetched relayed \(kind)") }
+        if let body = relayCache[id] {
+            var h = CastHTTP.corsHeaders
+            h.insert(("Content-Type", "application/vnd.apple.mpegurl"), at: 0)
+            h.append(("Content-Length", String(body.count)))
+            let r = CastHTTP.Response(status: 200, headers: h, body: req.method == "HEAD" ? Data() : body)
+            DebugLog.write(AirPlayRelay.logLine(kind: kind, from: from, status: 200, bytes: r.body.count, seconds: 0,
+                                                note: "from memory"))
+            c.send(content: r.data, completion: .contentProcessed { _ in c.cancel() })
+            return true
+        }
         let r = AirPlayRelay.upstreamRequest(upstream, server: relayServer, authHeaders: relayAuth,
-                                             range: AirPlayRelay.range(head))
-        let id = ObjectIdentifier(c)
+                                             range: AirPlayRelay.upstreamRange(AirPlayRelay.range(head), url: upstream))
+        let cid = ObjectIdentifier(c)
         let base = relayBase
+        let t0 = Date()
         let s = AirPlayRelayStream(conn: c, queue: queue, head: req.method == "HEAD", url: upstream,
                                    rewrite: { [weak self] text, url in
                                        guard let self, var t = self.relay else { return "" }
@@ -383,8 +473,15 @@ final class CastSubtitleServer: @unchecked Sendable {
                                        if self.relay?.code == t.code { self.relay = t }
                                        return out
                                    },
-                                   done: { [weak self] in self?.relayStreams[id] = nil })
-        relayStreams[id] = s
+                                   done: { [weak self] in self?.relayStreams[cid] = nil },
+                                   report: { status, bytes, err in
+                                       let failed = err != nil || (status ?? 0) >= 400 || status == nil
+                                       guard AirPlayRelay.shouldLog(kind: kind, count: n, failed: failed) else { return }
+                                       DebugLog.write(AirPlayRelay.logLine(kind: kind + (kind == "segment" ? " #\(n)" : ""),
+                                                                           from: from, status: status, bytes: bytes,
+                                                                           seconds: Date().timeIntervalSince(t0), error: err))
+                                   })
+        relayStreams[cid] = s
         s.start(r)
         return true
     }
