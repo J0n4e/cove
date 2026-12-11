@@ -1132,7 +1132,7 @@ final class PlayerModel: ObservableObject {
         if subFetching { dlog("subs: download stopped (stop)") }
         subGen += 1; loadingSubs = false          // a subtitle still downloading must not restart playback later
         subTask?.cancel(); subFetching = false
-        if Self.active === self { Self.active = nil }
+        if Self.active === self { Self.active = nil; RepairAnnouncer.shared.playbackStopped() }
         if let p = player, let ps = session, reportedStart {
             // Never 0 because the clock reads 0 during an AirPlay route change / restart (StartWaits.currentPosition)
             let t = StartWaits.currentPosition(playerNow: p.currentTime().seconds, lastGood: lastGoodTime)
