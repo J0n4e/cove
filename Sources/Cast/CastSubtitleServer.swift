@@ -366,7 +366,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Every server link in the master goes through the relay. Returns the master's URL on this Mac's LAN address
     /// (nil: no server / no address).
     func serveHLS(master: (String, @escaping (URL) -> String) -> String?, cues: [Cue], duration: Double, offsetMs: Int,
-                  mpegts: Int, server: URL?, auth: [String: String]) async -> URL? {
+                  mpegts: Int, start: Double = 0, server: URL?, auth: [String: String]) async -> URL? {
         guard let root = await startRelay(server: server, auth: auth) else { return nil }
         let (code, base): (String, String) = queue.sync { (hlsToken, root + "/hls/\(hlsToken)/") }
         var table = AirPlayRelay.Table(code: code)
@@ -383,7 +383,71 @@ final class CastSubtitleServer: @unchecked Sendable {
         // The variant (and audio) playlists are fetched now, so the TV's first request after the master is
         // answered from memory like the master itself
         await prefetchRelayPlaylists(AirPlayRelay.relayIds(in: m, base: root, code: code, playlistsOnly: true), code: code)
+        await measureTimestampMap(code: code, root: root, start: start, fallback: mpegts)
         return URL(string: base + "master.m3u8")
+    }
+
+    /// The X-TIMESTAMP-MAP value the WebVTT segments use now (for the log).
+    var hlsTimestampMpegts: Int { queue.sync { hlsMpegts } }
+
+    /// Reads the first video PTS of the server segment the player starts in (`start`: the resume / seek position
+    /// in the whole-file playlist) and maps the cues to it: MPEGTS = PTS − that segment's start. The player asks
+    /// for that same segment right after, so the server's job is already running for it. Falls back to `fallback`
+    /// when the playlist or the segment can't be read (fMP4, timeout).
+    private func measureTimestampMap(code: String, root: String, start: Double, fallback: Int) async {
+        let media: String? = queue.sync {
+            relayCache.values.compactMap { String(data: $0, encoding: .utf8) }.first { AirPlayRelay.kind(of: $0) == .media }
+        }
+        guard let media, let seg = AirPlayHLS.segmentAt(media, time: start), seg.uri.hasPrefix(root + "/"),
+              let id = AirPlayRelay.relayId(String(seg.uri.dropFirst(root.count)), code: code) else {
+            DebugLog.write("airplay: subtitle timing: no media playlist to measure, X-TIMESTAMP-MAP MPEGTS:\(fallback) (fallback)")
+            return
+        }
+        let got: (URL, URL?, [String: String])? = queue.sync {
+            guard let t = relay, t.code == code, let u = t.url(for: id) else { return nil }
+            return (u, relayServer, relayAuth)
+        }
+        guard let g = got else { return }
+        let (url, server, auth) = g
+        let r = AirPlayRelay.upstreamRequest(url, server: server, authHeaders: auth, range: nil, timeout: 15)
+        let t0 = Date()
+        let pts = await Self.firstPTS(r)
+        guard let pts else {
+            DebugLog.write("airplay: subtitle timing: segment #\(seg.index) gave no TS video PTS (\(String(format: "%.1f", Date().timeIntervalSince(t0))) s), X-TIMESTAMP-MAP MPEGTS:\(fallback) (fallback)")
+            return
+        }
+        let ts = AirPlayHLS.timestampOffset(pts: pts, segmentStart: seg.start)
+        queue.sync { if hlsToken == code { hlsMpegts = ts } }
+        DebugLog.write("airplay: subtitle timing: segment #\(seg.index) (starts at \(String(format: "%.3f", seg.start)) s) first video PTS \(pts) → X-TIMESTAMP-MAP MPEGTS:\(ts) (\(String(format: "%.3f", Double(ts) / 90_000)) s), measured in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
+    }
+
+    /// The first video PTS of a TS segment, reading at most ~4 MB and 12 s (nil: none / not TS).
+    nonisolated static func firstPTS(_ r: URLRequest) async -> Int? {
+        await withTaskGroup(of: Int??.self) { g in
+            g.addTask { .some(await CastSubtitleServer.readPTS(r)) }
+            g.addTask { try? await Task.sleep(for: .seconds(12)); return .some(nil) }
+            let first = await g.next() ?? nil
+            g.cancelAll()
+            return first ?? nil
+        }
+    }
+
+    private nonisolated static func readPTS(_ r: URLRequest) async -> Int? {
+        guard let (bytes, resp) = try? await Net.session.bytes(for: r),
+              let code = (resp as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else { return nil }
+        defer { bytes.task.cancel() }
+        var buf = Data()
+        let step = 188 * 128
+        do {
+            for try await b in bytes {
+                buf.append(b)
+                if buf.count % step == 0 {
+                    if let p = AirPlayHLS.firstVideoPTS(buf) { return p }
+                    if buf.count >= 4_000_000 || Task.isCancelled { break }
+                }
+            }
+        } catch { }
+        return AirPlayHLS.firstVideoPTS(buf)
     }
 
     /// New cues for the served rendition (another text track, or the offset changed): same URLs.

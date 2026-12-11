@@ -301,6 +301,9 @@ enum HelpTopics {
                     HelpSection(heading: "AirPlay", blocks: [
                         .text("While AirPlay is on, the picture is on the TV. The player shows \u{201C}Playing on\u{201D} with the device name."),
                         .text("During AirPlay the video goes from the server through this Mac to the TV, so your sign-in never travels to the TV. Keep the Mac awake and on the same network as the TV while you watch."),
+                        .text("Subtitles on the TV: text subtitles work during AirPlay, both external files and subtitles inside the video (SubRip, ASS/SSA, mov_text, WebVTT). You can change the subtitle while AirPlay runs; the video stays on the TV. Picture subtitles (PGS, DVD) aren't sent as text: the server has to burn them in."),
+                        .text("The subtitle look on the TV (font, size, background box) is set on the Apple TV, not in Cove."),
+                        .place("Apple TV: Settings → Accessibility → Subtitles and Captioning → Style"),
                     ]),
                     HelpSection(heading: "Shortcuts", blocks: [
                         .keys([HelpKey(keys: ["Space"], what: "Play or pause"),
