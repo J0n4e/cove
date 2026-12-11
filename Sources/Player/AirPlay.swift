@@ -107,6 +107,12 @@ extension PlayerModel {
         if on { airPlayDevice = AirPlayRoute.deviceName() ?? "AirPlay device" }
         dlog("airplay: \(on ? "route picked, external playback active=true on '\(airPlayDevice)'" : "ended, back on the Mac (external playback active=false)")")
         if on { AirPlayMenu.closed("menu closed (route active)") }
+        else {
+            // Session over: no reuse of this AVPlayer for a later item, and a fresh picker for the next connect
+            let s = AirPlayReconnect.ended(AirPlayReconnect.State(handoffPresent: Self.airPlayHandoff != nil, pickerNeedsRebuild: false))
+            if !s.handoffPresent, let h = Self.airPlayHandoff { Self.airPlayHandoff = nil; Self.releaseAirPlayPlayer(h.player, why: "session ended") }
+            if s.pickerNeedsRebuild { AirPlayPicker.markForRebuild() }
+        }
         Task { await applyAirPlaySubs(); await applyAirPlayRelay() }
     }
 
@@ -183,10 +189,19 @@ extension PlayerModel {
             guard let h = airPlayHandoff, h.at == at else { return }
             // Nobody took it: the player was closed. Stop the TV and let the Mac sleep again.
             airPlayHandoff = nil
-            h.player.replaceCurrentItem(with: nil)
+            releaseAirPlayPlayer(h.player, why: "hand-off not taken")
+            AirPlayPicker.markForRebuild()
             AirPlaySleep.set(false)
             DebugLog.write("airplay: player closed, route released")
         }
+    }
+
+    /// Fully lets go of an AVPlayer that had the AirPlay route (no item, no external playback, no references).
+    static func releaseAirPlayPlayer(_ p: AVPlayer, why: String) {
+        p.pause()
+        p.replaceCurrentItem(with: nil)
+        p.allowsExternalPlayback = false
+        DebugLog.write("airplay: player \(AirPlayPicker.shortId(p)) released (\(why))")
     }
 
     static var airPlayHandoffFresh: Bool {
@@ -198,6 +213,27 @@ extension PlayerModel {
         airPlayHandoff = nil
         return h.player
     }
+}
+
+/// AirPlay session start/end bookkeeping (pure, tested): what must be cleared when a session ends so the next
+/// connect in the same launch gets a clean AVPlayer and a fresh route picker.
+enum AirPlayReconnect {
+    struct State: Equatable {
+        var handoffPresent: Bool        // an AVPlayer stashed for reuse ("reusing the AirPlay player")
+        var pickerNeedsRebuild: Bool
+    }
+    /// Session ended: drop the reusable player, rebuild the picker.
+    nonisolated static func ended(_ s: State) -> State { State(handoffPresent: false, pickerNeedsRebuild: true) }
+    /// Session started: the picker in use is the good one.
+    nonisolated static func started(_ s: State) -> State { State(handoffPresent: s.handoffPresent, pickerNeedsRebuild: false) }
+    /// Rebuild the picker now? Only when marked and never while it routes a player to the TV.
+    nonisolated static func rebuildPicker(needsRebuild: Bool, externalActive: Bool) -> Bool { needsRebuild && !externalActive }
+    /// Whether a new item may reuse the stashed player (only while that session is still on).
+    nonisolated static func reuseHandoff(handoffPresent: Bool, fresh: Bool, sessionActive: Bool) -> Bool {
+        handoffPresent && fresh && sessionActive
+    }
+    /// A dropped player (not kept for an AirPlay restart, not stashed) that was AirPlay-capable is released fully.
+    nonisolated static func releaseOnStop(stashed: Bool, keptForRestart: Bool) -> Bool { !stashed && !keptForRestart }
 }
 
 /// No idle sleep while AirPlay plays (the Mac feeds the TV); the display may sleep.

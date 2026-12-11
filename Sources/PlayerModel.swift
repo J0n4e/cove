@@ -1129,13 +1129,22 @@ final class PlayerModel: ObservableObject {
         keepAlive?.invalidate(); keepAlive = nil
         if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
         airPlayObs = nil
+        let stashed = airPlayActive && player != nil
         if airPlayActive, let p = player { Self.stashAirPlay(p) }   // next episode / restart keeps the TV
         else if !Self.airPlayHandoffFresh { AirPlaySleep.set(false) }
         legible?.detach(); legible = nil; legibleGroup = nil; inStreamSub = nil; inStreamDecided = false
         endAirPlayLocal()
         // An AirPlay subtitle restart keeps the AVPlayer playing and set (the picker keeps routing it): pausing or
         // clearing it dropped the route (owner: AirPlay started and stopped at once). start() takes it back.
-        if !(airPlayRestartInProgress && airPlayActive) { player?.pause(); player = nil }
+        let keptForRestart = airPlayRestartInProgress && airPlayActive
+        if !keptForRestart {
+            // A dropped player is fully released (item, external playback): a lingering one that once held the
+            // AirPlay route kept the next player from getting it (owner: AirPlay only once per launch)
+            if let p = player, AirPlayReconnect.releaseOnStop(stashed: stashed, keptForRestart: keptForRestart) {
+                Self.releaseAirPlayPlayer(p, why: "player stopped")
+            } else { player?.pause() }
+            player = nil
+        }
         obs = nil; caption = ""; resumeTarget = 0
         pendingSeek = 0                           // a start that was interrupted must not leak its position
     }
