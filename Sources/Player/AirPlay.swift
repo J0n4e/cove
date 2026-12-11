@@ -151,11 +151,35 @@ extension PlayerModel {
     /// the route belongs to the AVPlayer, so a new one would drop back to the Mac.
     static var airPlayHandoff: (player: AVPlayer, at: Date)?
 
+    /// Cove restarts (subtitle changes) preparing the next item for the stashed player: while > 0 the hand-off
+    /// is kept even past its 8 s (an embedded track's download can take longer), up to a minute.
+    static var airPlayHandoffHeld = 0
+
+    /// What a subtitle change during AirPlay does (pure, tested): never the close path.
+    enum AirPlayTrackSwitch: Equatable { case switchedInStream, restartKeepingPlayer, normal }
+
+    nonisolated static func airPlayTrackSwitch(airPlay: Bool, switchedInStream: Bool) -> AirPlayTrackSwitch {
+        guard airPlay else { return .normal }
+        return switchedInStream ? .switchedInStream : .restartKeepingPlayer
+    }
+
+    /// Whether the hand-off timer closes the stashed AirPlay player (pure, tested): only when nobody took it, no
+    /// Cove restart holds it, or a held one is a minute old.
+    nonisolated static func airPlayHandoffRelease(taken: Bool, held: Bool, age: TimeInterval) -> Bool {
+        if taken { return false }
+        return !held || age >= 60
+    }
+
     static func stashAirPlay(_ p: AVPlayer) {
         let at = Date()
         airPlayHandoff = (p, at)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(8))
+            while let h = airPlayHandoff, h.at == at,
+                  !airPlayHandoffRelease(taken: false, held: airPlayHandoffHeld > 0, age: Date().timeIntervalSince(at)) {
+                DebugLog.write("airplay: hand-off kept: a subtitle restart is still preparing (\(Int(Date().timeIntervalSince(at))) s)")
+                try? await Task.sleep(for: .seconds(2))
+            }
             guard let h = airPlayHandoff, h.at == at else { return }
             // Nobody took it: the player was closed. Stop the TV and let the Mac sleep again.
             airPlayHandoff = nil
@@ -166,7 +190,7 @@ extension PlayerModel {
     }
 
     static var airPlayHandoffFresh: Bool {
-        airPlayHandoff.map { Date().timeIntervalSince($0.at) < 8 } ?? false
+        airPlayHandoff.map { Date().timeIntervalSince($0.at) < 8 || airPlayHandoffHeld > 0 } ?? false
     }
 
     static func takeAirPlayHandoff() -> AVPlayer? {

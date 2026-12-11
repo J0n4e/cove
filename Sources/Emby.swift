@@ -1729,9 +1729,8 @@ final class Emby: ObservableObject {
         if sid == nil { sid = await full(itemId)?.MediaSources?.first?.Id }
         guard let sid else { return nil }
         if let c = cachedCues(itemId, sid, index) { return c }
-        let path = upTo.map { "\(server)/Videos/\(itemId)/\(sid)/Subtitles/\(index)/0/Stream.srt?EndPositionTicks=\(Int64($0 * 10_000_000))" }
-            ?? "\(server)/Videos/\(itemId)/\(sid)/Subtitles/\(index)/Stream.srt"
-        guard let u = URL(string: path) else { return nil }
+        guard let u = URL(string: Self.subtitleStreamPath(server: server, itemId: itemId, sourceId: sid, index: index, upTo: upTo))
+        else { return nil }
         // Embedded subtitles are extracted from the whole video file the first time, which can take minutes.
         var r = URLRequest(url: u)
         authorize(&r)
@@ -1751,10 +1750,27 @@ final class Emby: ObservableObject {
         // The track's identity is part of the key: adding a subtitle file renumbers the tracks, and the old
         // cue file of another track at the same number was used (owner: an added subtitle out of sync)
         let fp = subtitleFingerprints[Self.subKey(itemId, sourceId, index)] ?? ""
-        return SubtitleCache.shared.file("\(server)|\(itemId)|\(sourceId)|\(index)" + (fp.isEmpty ? "" : "|" + fp))
+        return SubtitleCache.shared.file(Self.cueCacheKey(server: server, itemId: itemId, sourceId: sourceId, index: index, fingerprint: fp))
     }
 
     nonisolated static func subKey(_ itemId: String, _ sourceId: String, _ index: Int) -> String { "\(itemId)|\(sourceId)|\(index)" }
+
+    /// Where a track's cues come from (embedded and external alike: the server converts embedded SubRip/ASS/SSA/
+    /// mov_text/WebVTT to SRT). The track index is part of the path, so track 4 never reads track 0.
+    nonisolated static func subtitleStreamPath(server: String, itemId: String, sourceId: String, index: Int, upTo: Double?) -> String {
+        if let upTo { return "\(server)/Videos/\(itemId)/\(sourceId)/Subtitles/\(index)/0/Stream.srt?EndPositionTicks=\(Int64(upTo * 10_000_000))" }
+        return "\(server)/Videos/\(itemId)/\(sourceId)/Subtitles/\(index)/Stream.srt"
+    }
+
+    /// The same, without the server (for the log).
+    nonisolated static func subtitleSourceKey(_ itemId: String, _ sourceId: String, _ index: Int) -> String {
+        "\(itemId)/\(sourceId)/Subtitles/\(index)"
+    }
+
+    /// The disk-cache key of a track's cues: server, item, source, index and the track's identity (fingerprint).
+    nonisolated static func cueCacheKey(server: String, itemId: String, sourceId: String, index: Int, fingerprint: String) -> String {
+        "\(server)|\(itemId)|\(sourceId)|\(index)" + (fingerprint.isEmpty ? "" : "|" + fingerprint)
+    }
 
     /// What a subtitle track is (external file or embedded, format, language, title): remembered from the item's
     /// streams so the cached cues of one track are never served for another.
