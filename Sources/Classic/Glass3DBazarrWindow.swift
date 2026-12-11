@@ -74,7 +74,9 @@ final class BazarrWindowModel: ObservableObject {
     /// Compact: sized to what is listed (the window clamps it to the screen).
     var preferredHeight: CGFloat {
         if case .notFound = phase { return 300 }
-        return CGFloat(330 + 52 * max(1, subs.count) + 52 * serverFiles.files.count + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0))
+        let base: Int = 330 + 52 * max(1, subs.count) + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0)
+        let others: Int = 52 * serverFiles.files.count   // Other subtitle files (Glass3DSubtitleFiles.swift)
+        return CGFloat(base + others)
     }
 
     func load() async {
