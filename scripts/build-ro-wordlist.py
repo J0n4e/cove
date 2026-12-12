@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """Expand the rospell ro_RO hunspell dictionary (simple affixes, single-char flags, no continuation classes)
 and build Cove's Romanian diacritics word list: plain form -> the ONE diacritic form, only when the plain
-form is not itself a word and exactly one diacritic variant exists. Usage: build-ro-wordlist.py ro_RO.aff ro_RO.dic Sources/Resources/ro_diacritics.bin
+form is not itself a word and exactly one diacritic variant exists, minus the plain words of the allow-list
+(Sources/Resources/ro_plain_words.txt: real words like "tati" that hunspell lacks; Cove skips them at run time too).
+Usage: build-ro-wordlist.py ro_RO.aff ro_RO.dic Sources/Resources/ro_diacritics.bin [Sources/Resources/ro_plain_words.txt]
 Source: https://github.com/LibreOffice/dictionaries/tree/master/ro (rospell, GPL 2.0 / LGPL 2.1 / MPL 1.1)."""
 import re, sys, zlib, collections
 
+import os
 aff_path, dic_path, out_path = sys.argv[1:4]
+allow_path = sys.argv[4] if len(sys.argv) > 4 else os.path.join(os.path.dirname(os.path.abspath(out_path)), 'ro_plain_words.txt')
+allow = set()
+if os.path.exists(allow_path):
+    for line in open(allow_path, encoding='utf-8'):
+        w = line.strip().lower()
+        if w and not w.startswith('#'): allow.add(w)
 rules = collections.defaultdict(list)   # flag -> [(kind, cross, strip, add, regex)]
 cross = {}
 for line in open(aff_path, encoding='utf-8'):
@@ -67,9 +76,10 @@ variants = collections.defaultdict(set)
 for w in low:
     s = strip(w)
     if s != w: variants[s].add(w)
-certain = {s: next(iter(v)) for s, v in variants.items() if len(v) == 1 and s not in plain_words}
+certain = {s: next(iter(v)) for s, v in variants.items() if len(v) == 1 and s not in plain_words and s not in allow}
+removed = sorted(s for s, v in variants.items() if len(v) == 1 and s not in plain_words and s in allow)
 ambiguous = sum(1 for s, v in variants.items() if len(v) > 1 or s in plain_words)
-unclear = sorted(s for s, v in variants.items() if len(v) > 1 or s in plain_words)
+unclear = sorted(s for s, v in variants.items() if (len(v) > 1 or s in plain_words) and s not in allow)
 
 def front(ws):
     out, prev = [], ''
@@ -83,4 +93,5 @@ text = '\n'.join(front(certain.values()) + ['#'] + front(unclear)) + '\n'
 c = zlib.compressobj(9, zlib.DEFLATED, -15)   # raw DEFLATE = Apple's COMPRESSION_ZLIB
 blob = c.compress(text.encode('utf-8')) + c.flush()
 open(out_path, 'wb').write(blob)
+print('allow-list', len(allow), 'removed from certain', removed)
 print('forms', len(words), 'lower', len(low), 'certain', len(certain), 'unclear', len(unclear), 'bytes', len(blob))

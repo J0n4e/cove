@@ -10,6 +10,32 @@ import Foundation
 // Each part is sorted and front-coded (first character = 48 + characters shared with the previous line), the
 // whole file raw-DEFLATE compressed. Only the words a subtitle contains are kept in memory.
 
+/// Real words whose plain spelling is right ("tati", "mami", interjections, common English words): never given
+/// diacritics, neither by the word list nor by Gemini (Resources/ro_plain_words.txt; the build script also leaves
+/// them out of ro_diacritics.bin).
+enum RoPlainWords {
+    nonisolated static let resourceName = "ro_plain_words"
+
+    nonisolated static func parse(_ text: String) -> Set<String> {
+        var out = Set<String>()
+        for line in text.split(whereSeparator: \.isNewline) {
+            let w = line.trimmingCharacters(in: .whitespaces).lowercased()
+            if !w.isEmpty, !w.hasPrefix("#") { out.insert(w) }
+        }
+        return out
+    }
+
+    nonisolated static let all: Set<String> = {
+        var url: URL?
+        if let res = Bundle.main.url(forResource: "Cove_Cove", withExtension: "bundle") {
+            url = Bundle(url: res)?.url(forResource: resourceName, withExtension: "txt")
+        }
+        if url == nil { url = Bundle.module.url(forResource: resourceName, withExtension: "txt") }
+        guard let u = url, let t = try? String(contentsOf: u, encoding: .utf8) else { return ["tati", "mami"] }
+        return parse(t)
+    }()
+}
+
 struct RoWordList: Equatable, Sendable {
     /// plain lowercase spelling → its one diacritic form
     var certain: [String: String] = [:]
@@ -102,18 +128,22 @@ struct RoWordList: Equatable, Sendable {
     }
 
     /// Adds the diacritics the list is sure about; counts the words it can't decide.
-    nonisolated static func restore(_ cues: [RepairCue], list: RoWordList) -> Result {
+    /// Web addresses, e-mails and user names are skipped, and so are the allow-listed plain words.
+    nonisolated static func restore(_ cues: [RepairCue], list: RoWordList, plain: Set<String> = RoPlainWords.all) -> Result {
         var r = Result(cues: cues)
         for i in r.cues.indices {
             for j in r.cues[i].lines.indices {
                 let line = r.cues[i].lines[j]
                 var out = ""
                 var last = line.startIndex
+                let protected = Romanian.protectedRanges(line)
                 for range in Romanian.words(line) {
                     out += line[last..<range.lowerBound]
                     let w = String(line[range])
                     let key = w.lowercased()
-                    if !Romanian.hasDiacritic(w), let d = list.certain[key] {
+                    if Romanian.isProtected(range, in: protected) || plain.contains(key) {
+                        out += w
+                    } else if !Romanian.hasDiacritic(w), let d = list.certain[key] {
                         out += Romanian.matchCase(d, like: w); r.fixed += 1
                     } else {
                         out += w
