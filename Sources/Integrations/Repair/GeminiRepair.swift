@@ -105,7 +105,9 @@ enum GeminiAPI {
         You restore Romanian diacritics (ă, â, î, ș, ț) in subtitle lines.
         Rules: only restore missing diacritics on letters. Never change, add, remove, reorder or translate words, \
         punctuation, spacing, numbers or the <br> marks, and never swap one word for another. Use ș and ț with \
-        a comma below. If a line needs no change, return it unchanged.
+        a comma below. If a line needs no change, return it unchanged. Never change web addresses, e-mails or \
+        user names (www.subtitrari-noi.ro, nume@mail.com, Agentuoo7): copy them exactly. Keep colloquial words \
+        such as \"tati\" and \"mami\" as they are.
         Romanian "ca" vs "că": keep "ca" in "ca ... să" (purpose: "ca să plecăm", "ca nimic din asta să nu fie \
         problema noastră") and in comparisons ("ca un", "ca o", "ca și", "ca și cum", "mai mult ca"). Write \
         "că" only for "that" after a verb ("știu că", "este că o să poți"). When unsure, leave the word as it is.
@@ -140,23 +142,30 @@ enum GeminiAPI {
     }
 
     /// The original line with each word replaced by the AI's word when it is the same word with other
-    /// diacritics; a line whose words don't line up stays as it was. Returns the line and how many words changed.
-    nonisolated static func merge(original: String, ai: String) -> (String, Int) {
+    /// diacritics; a line whose words don't line up stays as it was. Words inside web addresses, e-mails and user
+    /// names, and allow-listed plain words ("tati"), always stay as they were (a change there counts as unsure).
+    /// Returns the line, how many words changed and how many changes were put back.
+    nonisolated static func merge(original: String, ai: String, plain: Set<String> = RoPlainWords.all) -> (String, Int, Int) {
         let ow = Romanian.words(original), aw = Romanian.words(ai)
-        guard ow.count == aw.count else { return (original, 0) }
-        var out = "", last = original.startIndex, changed = 0
+        guard ow.count == aw.count else { return (original, 0, 0) }
+        let protected = Romanian.protectedRanges(original)
+        var out = "", last = original.startIndex, changed = 0, reverted = 0
         for (o, a) in zip(ow, aw) {
             out += original[last..<o.lowerBound]
             let ow1 = String(original[o]), aw1 = String(ai[a]).precomposedStringWithCanonicalMapping
             if aw1 != ow1, Romanian.strip(aw1) == Romanian.strip(ow1) {
-                out += aw1; changed += 1
+                if Romanian.isProtected(o, in: protected) || plain.contains(ow1.lowercased()) {
+                    out += ow1; reverted += 1
+                } else {
+                    out += aw1; changed += 1
+                }
             } else {
                 out += ow1
             }
             last = o.upperBound
         }
         out += original[last...]
-        return (out, changed)
+        return (out, changed, reverted)
     }
 
     struct BatchResult: Equatable, Sendable {
@@ -183,9 +192,10 @@ enum GeminiAPI {
             guard parts.count == cue.lines.count else { r.keptLines += 1; continue }
             var changedHere = 0
             for (j, line) in cue.lines.enumerated() {
-                let (merged, changed) = merge(original: line, ai: parts[j])
+                let (merged, changed, kept) = merge(original: line, ai: parts[j])
                 r.cues[i].lines[j] = merged
                 changedHere += changed
+                r.unsure += kept
             }
             let (guarded, reverted) = RomanianCa.guardCa(original: cue.lines, merged: r.cues[i].lines)
             r.cues[i].lines = guarded

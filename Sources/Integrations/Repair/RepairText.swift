@@ -72,6 +72,47 @@ enum Romanian {
         return out
     }
 
+    /// Web addresses' top-level domains (a dotted token ending in one of these is an address, never changed).
+    nonisolated static let webTLDs: Set<String> = [
+        "ro", "md", "com", "net", "org", "eu", "info", "tv", "io", "biz", "co", "uk", "de", "fr", "it", "es", "us",
+        "me", "app", "dev", "xyz", "online", "site", "club", "ws", "to", "cc", "nl", "be", "ch", "at", "hu", "bg",
+        "ru", "pl", "gov", "edu", "mobi", "name", "pro", "live", "tk", "ml", "ga", "cf", "gq", "su", "ua", "gr",
+    ]
+
+    /// The whitespace-separated tokens of a line that are web addresses, e-mails or user names ("www.x.ro",
+    /// "x@y.com", "Agentuoo7"): Repair never changes a letter inside them.
+    nonisolated static func protectedRanges(_ line: String) -> [Range<String.Index>] {
+        var out: [Range<String.Index>] = []
+        var i = line.startIndex
+        while i < line.endIndex {
+            if line[i].isWhitespace { i = line.index(after: i); continue }
+            var j = i
+            while j < line.endIndex, !line[j].isWhitespace { j = line.index(after: j) }
+            if isProtectedToken(String(line[i..<j])) { out.append(i..<j) }
+            i = j
+        }
+        return out
+    }
+
+    nonisolated static func isProtected(_ r: Range<String.Index>, in spans: [Range<String.Index>]) -> Bool {
+        spans.contains { $0.overlaps(r) }
+    }
+
+    nonisolated static func isProtectedToken(_ raw: String) -> Bool {
+        let t = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\"'„”“«»()[]{}<>.,;:!?…"))
+        guard !t.isEmpty else { return false }
+        let low = t.lowercased()
+        if low.contains("://") || low.contains("www.") || t.contains("@") { return true }
+        let labels = low.split(separator: ".", omittingEmptySubsequences: false)
+        if labels.count >= 2, let tld = labels.last, webTLDs.contains(String(tld)),
+           labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } }) {
+            return true
+        }
+        // a user name / handle: plain ASCII letters and digits (joined by - _ .) with at least one digit
+        let ascii = t.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".") }
+        return ascii && t.contains(where: { $0.isNumber }) && t.contains(where: { $0.isLetter })
+    }
+
     /// `word` written like `model`: ALL CAPS, Capitalised or as it is.
     nonisolated static func matchCase(_ word: String, like model: String) -> String {
         if model.count > 1, model == model.uppercased(), model != model.lowercased() { return word.uppercased() }

@@ -89,6 +89,61 @@ final class SubtitleRepairTests: XCTestCase {
         XCTAssertEqual(r.fixed, 1)
     }
 
+    // MARK: Addresses, e-mails, user names and allow-listed plain words are never changed
+
+    func testWebAddressesEmailsAndHandlesAreProtected() {
+        for t in ["www.subtitrari-noi.ro", "http://x.ro/a", "Subtitrari-Noi.ro", "nume@mail.com", "Agentuoo7", "Avocatul31",
+                  "(www.subs.ro)", "user_name2"] {
+            XCTAssertTrue(Romanian.isProtectedToken(t), t)
+        }
+        for t in ["Subtitrari", "Subtitrari-Noi", "dupa", "plecat.Dupa", "acasa,", "intr-o", "\"Tati\"!", "3"] {
+            XCTAssertFalse(Romanian.isProtectedToken(t), t)
+        }
+    }
+
+    func testOwnersCreditLinesKeepTheirAddresses() {
+        // '2 Guns' #1474: the address became www.subtitrări-noi.ro; only the plain-text word may change
+        let list = RoWordList(certain: ["subtitrari": "subtitrări"], unclear: [])
+        let r = RoWordList.restore([cue(1, ["Agentuoo7 / Subtitrari-Noi Team - www.subtitrari-noi.ro"]),
+                                    cue(2, ["Scrie-ne la subtitrari@subtitrari-noi.ro sau pe subtitrari-noi.ro"])], list: list)
+        XCTAssertEqual(r.cues[0].lines, ["Agentuoo7 / Subtitrări-Noi Team - www.subtitrari-noi.ro"])
+        XCTAssertEqual(r.cues[1].lines, ["Scrie-ne la subtitrari@subtitrari-noi.ro sau pe subtitrari-noi.ro"])
+        XCTAssertEqual(r.fixed, 1)
+    }
+
+    func testTatiStaysTati() {
+        // '2 Guns' #916 / #917: tati (dad) is a real word hunspell lacks; the list must not make it tați
+        let list = RoWordList(certain: ["tati": "tați", "asadar": "așadar"], unclear: [])
+        let r = RoWordList.restore([cue(916, ["Asadar, tati are probleme, nu?"]), cue(917, ["\"Tati\"!"])], list: list)
+        XCTAssertEqual(r.cues[0].lines, ["Așadar, tati are probleme, nu?"])
+        XCTAssertEqual(r.cues[1].lines, ["\"Tati\"!"])
+        XCTAssertTrue(RoPlainWords.all.contains("tati"))
+        XCTAssertTrue(RoPlainWords.all.contains("mami"))
+        XCTAssertFalse(RoPlainWords.all.contains("in"), "in → în is a real fix; it must not be allow-listed")
+    }
+
+    func testBundledListLeavesOutAllowListedWords() throws {
+        let data = try XCTUnwrap(RoWordList.bundledData())
+        let list = try XCTUnwrap(RoWordList.load(data, wanted: ["tati", "had", "let", "subtitrari", "dupa"]))
+        XCTAssertNil(list.certain["tati"])
+        XCTAssertNil(list.certain["had"])
+        XCTAssertNil(list.certain["let"])
+        XCTAssertEqual(list.certain["subtitrari"], "subtitrări")
+        XCTAssertGreaterThan(RoPlainWords.all.count, 200)
+        let all = try XCTUnwrap(RoWordList.load(data, wanted: RoPlainWords.all))
+        XCTAssertTrue(all.certain.isEmpty, "allow-listed words in ro_diacritics.bin: \(all.certain.keys.sorted())")
+    }
+
+    func testGeminiCannotChangeAddressesOrTati() {
+        let original = ["Agentuoo7 / Subtitrari-Noi Team - www.subtitrari-noi.ro", "Asadar, tati are probleme"]
+        let ai = ["Agentuoo7 / Subtitrări-Noi Team - www.subtitrări-noi.ro", "Așadar, tați are probleme"]
+        let r = GeminiAPI.validate([(1, cue(1, original))], answer: [1: ai.joined(separator: GeminiAPI.lineBreak)])
+        XCTAssertEqual(r.cues[0].lines, ["Agentuoo7 / Subtitrări-Noi Team - www.subtitrari-noi.ro", "Așadar, tati are probleme"])
+        XCTAssertEqual(r.fixed, 2)
+        XCTAssertEqual(r.unsure, 2, "the address word and tati count as left unsure")
+        XCTAssertTrue(GeminiAPI.prompt([(1, cue(1, original))]).contains("Never change web addresses, e-mails or user names"))
+    }
+
     func testBundledWordListLoads() throws {
         let data = try XCTUnwrap(RoWordList.bundledData(), "Resources/ro_diacritics.bin missing from the bundle")
         XCTAssertLessThan(data.count, 3_000_000)
