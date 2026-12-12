@@ -978,6 +978,9 @@ final class PlayerModel: ObservableObject {
                 out.append(("Dropped / stalls", "\(max(0, e.numberOfDroppedVideoFrames)) / \(max(0, e.numberOfStalls))"))
             }
         }
+        // Where you are and when the film ends (owner); the panel refreshes every 2 s
+        if let p = PlaybackTimeInfo.position(time: time, duration: duration) { out.append(("Time", p)) }
+        if let r = PlaybackTimeInfo.remaining(time: time, duration: duration, now: Date()) { out.append(("Remaining", r)) }
         return out
     }
 
