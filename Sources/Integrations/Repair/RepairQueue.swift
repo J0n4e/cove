@@ -85,6 +85,9 @@ final class RepairQueue: ObservableObject {
     static let shared = RepairQueue()
 
     @Published private(set) var jobs: [RepairJob] = []
+    /// Per ready repair: the changed cues the admin UNticked in the review (they keep their original words).
+    /// Kept here, not in the window, so closing and reopening the window keeps the ticks.
+    @Published private(set) var unticked: [UUID: Set<Int>] = [:]
     private var work: [UUID: RepairWork] = [:]
     private var runner: Task<Void, Never>?
     private var current: UUID?
@@ -157,11 +160,32 @@ final class RepairQueue: ObservableObject {
     private func remove(_ id: UUID) {
         jobs.removeAll { $0.id == id }
         work[id] = nil
+        unticked[id] = nil
     }
 
-    /// Save on a ready repair: uploads, then the job is gone (the window shows the backup).
+    // MARK: Review ticks (every changed cue starts ticked)
+
+    func isTicked(_ id: UUID, cue: Int) -> Bool { !(unticked[id]?.contains(cue) ?? false) }
+
+    func setTicked(_ id: UUID, cue: Int, _ on: Bool) {
+        var s = unticked[id] ?? []
+        if on { s.remove(cue) } else { s.insert(cue) }
+        unticked[id] = s.isEmpty ? nil : s
+    }
+
+    /// Select all / Select none.
+    func setAll(_ id: UUID, cues: [Int], _ on: Bool) { unticked[id] = on || cues.isEmpty ? nil : Set(cues) }
+
+    /// The plan Save uploads: only the ticked changes (unticked cues keep their auto-fixed original text).
+    func planToSave(_ id: UUID) -> RepairPlan? {
+        guard let j = job(id), case .ready(var plan) = j.state else { return nil }
+        plan.text = plan.text(unticked: unticked[id] ?? [])
+        return plan
+    }
+
+    /// Save on a ready repair: uploads the ticked changes, then the job is gone (the window shows the backup).
     func save(_ id: UUID) {
-        guard let j = job(id), case .ready(let plan) = j.state, let w = work[id] else { return }
+        guard let plan = planToSave(id), let w = work[id] else { return }
         set(id, .saving)
         Task { @MainActor in
             if let err = await w.save(plan) {
@@ -207,5 +231,6 @@ final class RepairQueue: ObservableObject {
         for j in jobs where j.isRunning || j.isReady { work[j.id]?.discard() }
         jobs = []
         work = [:]
+        unticked = [:]
     }
 }

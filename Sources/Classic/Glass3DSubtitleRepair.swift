@@ -19,31 +19,102 @@ struct RepairPlan: Equatable, Sendable {
     var baseline: String = ""
     /// Set when the file wasn't UTF-8: saving converts it ("Windows-1250").
     var convertedFrom: String?
+    /// The cues after the automatic fixes (broken characters, ş ţ → ș ț): what an UNTICKED line keeps.
+    var base: [RepairCue] = []
+    /// The cues with every word change: what a TICKED line gets.
+    var fixed: [RepairCue] = []
+    /// Broken lines + ş/ţ changes: applied on Save whatever is ticked (they never change a word).
+    var autoFixes = 0
+
+    /// The text Save uploads: every change, except the cues in `unticked`, which keep their auto-fixed text.
+    /// The encoding (UTF-8) and the automatic fixes always apply.
+    func text(unticked: Set<Int>) -> String {
+        guard !unticked.isEmpty, base.count == fixed.count, !fixed.isEmpty else { return text }
+        var cues = fixed
+        for i in unticked where i >= 0 && i < cues.count { cues[i] = base[i] }
+        return RepairSRT.serialize(cues)
+    }
 }
 
+/// One changed cue in the review: its number and time, the lines before (auto-fixed) and after.
 struct RepairPreviewLine: Equatable, Sendable, Identifiable {
     var id: Int
     var before: String
     var after: String
+    var number: String = ""
+    var time: String = ""
+}
+
+/// The review list (pure, tested in Tests/RepairReviewTests.swift): which words changed, and the count line.
+enum RepairReview {
+    /// A piece of a line; `changed` = this word differs from the other side.
+    struct Piece: Equatable, Sendable {
+        var text: String
+        var changed: Bool
+    }
+
+    /// Before and after split into pieces, only the changed WORDS marked. Lines whose words don't line up
+    /// (never the case for a diacritics change) are marked as a whole.
+    nonisolated static func pieces(before: String, after: String) -> (before: [Piece], after: [Piece]) {
+        let bw = Romanian.words(before), aw = Romanian.words(after)
+        guard bw.count == aw.count else {
+            return ([Piece(text: before, changed: before != after)], [Piece(text: after, changed: before != after)])
+        }
+        let differs = zip(bw, aw).map { String(before[$0.0]) != String(after[$0.1]) }
+        func split(_ s: String, _ ws: [Range<String.Index>]) -> [Piece] {
+            var out: [Piece] = [], last = s.startIndex, gap = ""
+            for (i, r) in ws.enumerated() {
+                gap += s[last..<r.lowerBound]
+                if differs[i] {
+                    if !gap.isEmpty { out.append(Piece(text: gap, changed: false)); gap = "" }
+                    out.append(Piece(text: String(s[r]), changed: true))
+                } else {
+                    gap += s[r]
+                }
+                last = r.upperBound
+            }
+            gap += s[last...]
+            if !gap.isEmpty { out.append(Piece(text: gap, changed: false)) }
+            return out
+        }
+        return (split(before, bw), split(after, aw))
+    }
+
+    /// "5 changes" / "1 change" / "3 of 5 changes ticked".
+    nonisolated static func countLine(total: Int, unticked: Int) -> String {
+        let all = "\(total) change\(total == 1 ? "" : "s")"
+        let on = max(0, total - unticked)
+        return on == total ? all : "\(on) of \(all) ticked"
+    }
+
+    /// "00:01:02,500 --> …" → "00:01:02".
+    nonisolated static func shortTime(_ timing: String) -> String {
+        let start = timing.components(separatedBy: "-->").first?.trimmingCharacters(in: .whitespaces) ?? ""
+        return String(start.prefix { $0 != "," && $0 != "." })
+    }
 }
 
 enum RepairPipeline {
-    /// The first `limit` cues whose text changed.
+    /// The cues whose text changed (the first `limit`; the review shows them all).
     nonisolated static func preview(_ a: [RepairCue], _ b: [RepairCue], limit: Int = 5) -> [RepairPreviewLine] {
         var out: [RepairPreviewLine] = []
         for (i, (x, y)) in zip(a, b).enumerated() where x.lines != y.lines {
-            out.append(RepairPreviewLine(id: i, before: x.lines.joined(separator: " / "), after: y.lines.joined(separator: " / ")))
+            out.append(RepairPreviewLine(id: i, before: x.lines.joined(separator: " / "), after: y.lines.joined(separator: " / "),
+                                         number: y.number, time: RepairReview.shortTime(y.timing)))
             if out.count == limit { break }
         }
         return out
     }
+
+    /// Every changed cue, for the review list.
+    nonisolated static func changes(_ a: [RepairCue], _ b: [RepairCue]) -> [RepairPreviewLine] { preview(a, b, limit: .max) }
 
     nonisolated static func summary(encoding: RepairEncoding.Result, words: Int, unclear: Int?, kept: Int, ai: Bool) -> String {
         var parts: [String] = []
         if encoding.brokenLines > 0 { parts.append("\(encoding.brokenLines) broken line\(encoding.brokenLines == 1 ? "" : "s") fixed") }
         if encoding.cedillas > 0 { parts.append("\(encoding.cedillas) ş/ţ changed to ș/ț") }
         parts.append(words == 0 ? "No missing diacritics found" : "\(words) word\(words == 1 ? "" : "s") fixed")
-        if let unclear { parts.append("\(unclear) unclear left") }
+        if let unclear, unclear > 0 { parts.append("\(unclear) word\(unclear == 1 ? "" : "s") left as \(unclear == 1 ? "it was" : "they were") (unsure)") }
         if ai && kept > 0 { parts.append("\(kept) line\(kept == 1 ? "" : "s") kept as they were") }
         return parts.joined(separator: ", ")
     }
@@ -215,16 +286,17 @@ final class SubtitleRepairModel: ObservableObject {
         if let key = GeminiKey.value {
             let ai = await GeminiClient.restore(enc.cues, key: key, progress: progress)
             if ai.error == nil {
-                var merged = ai.cues, words = ai.fixed, unclear: Int?
+                var merged = ai.cues, words = ai.fixed, unclear = ai.unsure
                 if !ai.failed.isEmpty {
                     let idx = ai.failed.flatMap { Array($0) }
                     let part = await wordList(idx.map { enc.cues[$0] })
                     for (k, i) in idx.enumerated() { merged[i] = part.cues[k] }
-                    words += part.fixed; unclear = part.unclear
+                    words += part.fixed; unclear += part.unclear
                 }
                 p = RepairPlan(text: RepairSRT.serialize(merged),
                                summary: RepairPipeline.summary(encoding: enc, words: words, unclear: unclear, kept: ai.keptLines, ai: true),
-                               preview: RepairPipeline.preview(cues, merged), method: RepairPipeline.methodAI)
+                               preview: RepairPipeline.changes(enc.cues, merged), method: RepairPipeline.methodAI,
+                               base: enc.cues, fixed: merged)
                 if !ai.failed.isEmpty {
                     p.method += " \u{00B7} \(ai.failed.count) of \(ai.batchCount) parts with the built-in word list (\(ai.lastError ?? "no answer"))"
                 }
@@ -237,6 +309,7 @@ final class SubtitleRepairModel: ObservableObject {
         }
         p.baseline = RepairSRT.serialize(enc.cues)
         p.convertedFrom = convertedFrom
+        p.autoFixes = enc.brokenLines + enc.cedillas
         if let note = RepairPipeline.encodingNote(convertedFrom) { p.summary = note + ". " + p.summary }
         return p
     }
@@ -253,7 +326,8 @@ final class SubtitleRepairModel: ObservableObject {
         let r = await wordList(enc.cues)
         return RepairPlan(text: RepairSRT.serialize(r.cues),
                           summary: RepairPipeline.summary(encoding: enc, words: r.fixed, unclear: r.unclear, kept: 0, ai: false),
-                          preview: RepairPipeline.preview(cues, r.cues), method: RepairPipeline.methodList)
+                          preview: RepairPipeline.changes(enc.cues, r.cues), method: RepairPipeline.methodList,
+                          base: enc.cues, fixed: r.cues)
     }
 
     func save(_ s: BazarrSubtitle) { if let j = job(for: s) { RepairQueue.shared.save(j.id) } }
@@ -366,7 +440,7 @@ final class SubtitleRepairWork: RepairWork {
             return .failed("This doesn't look like an SRT subtitle.")
         }
         if Task.isCancelled { return .finished(nil) }
-        if plan.preview.isEmpty && plan.convertedFrom == nil {
+        if plan.preview.isEmpty && plan.convertedFrom == nil && plan.autoFixes == 0 {
             if modsRan { await reload(toast: repairedToast, progress: progress); return .finished(nil) }
             dropOwnBackup()
             return .finished("Nothing to fix: " + plan.summary + ".")
@@ -631,22 +705,27 @@ private struct SubtitleRepairChoices: View {
     }
 }
 
+/// The review: every changed cue with a tick (on by default), the old line struck through and the new one,
+/// only the changed words marked. Save uploads the ticked changes; an unticked cue keeps its original words
+/// (with the automatic fixes — broken characters, ş ţ → ș ț, UTF-8 — which always apply).
 private struct SubtitleRepairPreview: View {
     @ObservedObject var repair: SubtitleRepairModel
+    @ObservedObject var queue = RepairQueue.shared
     let sub: BazarrSubtitle
     let plan: RepairPlan
+
+    private var jobId: UUID? { repair.job(for: sub)?.id }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
             Text(plan.method).cvFont(11, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(plan.summary).cvFont(12).fixedSize(horizontal: false, vertical: true)
-            ForEach(plan.preview) { line in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(line.before).cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary).strikethrough()
-                    Text(line.after).cvFont(11)
-                }
-                .fixedSize(horizontal: false, vertical: true)
+            if plan.preview.isEmpty {
+                Text("No words to review \u{2014} Save applies only the automatic fixes above.")
+                    .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary).fixedSize(horizontal: false, vertical: true)
+            } else if let id = jobId {
+                RepairReviewList(queue: queue, jobId: id, lines: plan.preview)
             }
             HStack {
                 Spacer()
@@ -654,6 +733,74 @@ private struct SubtitleRepairPreview: View {
                 Button("Save") { repair.save(sub) }.buttonStyle(GlassButtonStyle(.primary))
             }
         }
+    }
+}
+
+/// The tick list: "N changes" + Select all / none, then a scrolling lazy list (big files stay fast).
+private struct RepairReviewList: View {
+    @ObservedObject var queue: RepairQueue
+    let jobId: UUID
+    let lines: [RepairPreviewLine]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Text(RepairReview.countLine(total: lines.count, unticked: queue.unticked[jobId]?.count ?? 0))
+                    .cvFont(12, weight: .semibold)
+                Spacer()
+                Button("Select all") { queue.setAll(jobId, cues: lines.map(\.id), true) }
+                Button("Select none") { queue.setAll(jobId, cues: lines.map(\.id), false) }
+            }
+            .buttonStyle(GlassButtonStyle(.secondary))
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+                    ForEach(lines) { line in
+                        RepairReviewRow(line: line, on: Binding(get: { queue.isTicked(jobId, cue: line.id) },
+                                                                set: { queue.setTicked(jobId, cue: line.id, $0) }))
+                    }
+                }
+                .padding(Glass3DTokens.Space.s)
+            }
+            .frame(minHeight: Glass3DTokens.Space.xxl * 3, maxHeight: Glass3DTokens.Space.xxl * 13)
+            .itemAdminCard()
+            Text("Unticked lines keep their original words. Fixed characters (ş ţ \u{2192} ș ț, broken letters, UTF-8) are always saved.")
+                .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// One changed cue: tick, "#12 · 00:01:02", old line struck through, new line; changed words marked.
+private struct RepairReviewRow: View {
+    let line: RepairPreviewLine
+    @Binding var on: Bool
+
+    var body: some View {
+        let p = RepairReview.pieces(before: line.before, after: line.after)
+        Toggle(isOn: $on) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("#" + line.number + " \u{00B7} " + line.time).cvFont(10).foregroundColor(Glass3DTokens.Grey.tertiary)
+                Text(Self.styled(p.before, mark: Glass3DTokens.Status.danger)).cvFont(11)
+                    .foregroundColor(Glass3DTokens.Grey.tertiary).strikethrough()
+                Text(Self.styled(p.after, mark: Glass3DTokens.Status.success)).cvFont(11)
+                    .opacity(on ? 1 : 0.5)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .toggleStyle(.checkbox)
+    }
+
+    /// The pieces as one text, changed words in `mark` and bold.
+    static func styled(_ pieces: [RepairReview.Piece], mark: Color) -> AttributedString {
+        var out = AttributedString()
+        for piece in pieces {
+            var a = AttributedString(piece.text)
+            if piece.changed {
+                a.foregroundColor = mark
+                a.inlinePresentationIntent = .stronglyEmphasized
+            }
+            out += a
+        }
+        return out
     }
 }
 
