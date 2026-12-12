@@ -63,8 +63,38 @@ enum GeminiAPI {
         return stride(from: 0, to: count, by: size).map { $0..<min($0 + size, count) }
     }
 
-    /// Worth one more try: timed out (-1), no connection (0) or a server error.
-    nonisolated static func shouldRetry(status: Int) -> Bool { status == -1 || status == 0 || (500..<600).contains(status) }
+    /// Worth another try: timed out (-1), no connection (0), busy / rate-limited (429) or a server error (5xx).
+    nonisolated static func shouldRetry(status: Int) -> Bool {
+        status == -1 || status == 0 || status == 429 || (500..<600).contains(status)
+    }
+
+    /// Waits before the 1st, 2nd and 3rd retry of a busy (429 / 5xx) batch; then the word list takes it.
+    nonisolated static let backoff: [TimeInterval] = [2, 6, 15]
+    /// A Retry-After longer than this is cut down (a batch never waits minutes).
+    nonisolated static let maxRetryAfter: TimeInterval = 60
+
+    /// How long to wait before retry number `attempt + 1`, or nil when no retry is left. A timeout or a lost
+    /// connection is tried once more (another 150 s wait would be too long); 429 / 5xx up to three times with
+    /// 2 s, 6 s, 15 s — or the server's Retry-After (seconds or an HTTP date) when it sends one.
+    nonisolated static func retryDelay(status: Int, attempt: Int, retryAfter: String?, now: Date = Date()) -> TimeInterval? {
+        guard shouldRetry(status: status), attempt >= 0 else { return nil }
+        if status == -1 || status == 0 { return attempt == 0 ? backoff[0] : nil }
+        guard attempt < backoff.count else { return nil }
+        if let ra = retryAfter.flatMap({ parseRetryAfter($0, now: now) }) { return min(max(ra, 1), maxRetryAfter) }
+        return backoff[attempt]
+    }
+
+    /// "Retry-After: 7" or "Retry-After: Wed, 21 Oct 2026 07:28:00 GMT" → seconds from `now` (nil if unreadable).
+    nonisolated static func parseRetryAfter(_ v: String, now: Date = Date()) -> TimeInterval? {
+        let t = v.trimmingCharacters(in: .whitespaces)
+        if let n = Double(t), n >= 0 { return n }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let d = f.date(from: t) else { return nil }
+        return max(0, d.timeIntervalSince(now))
+    }
 
     /// The text of one cue on one line (line breaks as <br>).
     nonisolated static func cueText(_ c: RepairCue) -> String { c.lines.joined(separator: lineBreak) }
@@ -73,9 +103,12 @@ enum GeminiAPI {
     nonisolated static func prompt(_ batch: [(Int, RepairCue)]) -> String {
         let head = """
         You restore Romanian diacritics (ă, â, î, ș, ț) in subtitle lines.
-        Rules: only add or fix diacritics on letters. Never change, add, remove, reorder or translate words, \
-        punctuation, spacing, numbers or the <br> marks. Use ș and ț with a comma below. If a line needs no \
-        change, return it unchanged.
+        Rules: only restore missing diacritics on letters. Never change, add, remove, reorder or translate words, \
+        punctuation, spacing, numbers or the <br> marks, and never swap one word for another. Use ș and ț with \
+        a comma below. If a line needs no change, return it unchanged.
+        Romanian "ca" vs "că": keep "ca" in "ca ... să" (purpose: "ca să plecăm", "ca nimic din asta să nu fie \
+        problema noastră") and in comparisons ("ca un", "ca o", "ca și", "ca și cum", "mai mult ca"). Write \
+        "că" only for "that" after a verb ("știu că", "este că o să poți"). When unsure, leave the word as it is.
         Answer with exactly the same numbered lines, one per line, as NUMBER<TAB>TEXT, and nothing else.
 
         """
@@ -130,6 +163,8 @@ enum GeminiAPI {
         var cues: [RepairCue]
         var fixed = 0
         var keptLines = 0
+        /// "ca" words Gemini turned into "că" that the ca … să / comparison check put back (left as they were).
+        var unsure = 0
         var rejected = false
     }
 
@@ -146,11 +181,16 @@ enum GeminiAPI {
             guard let a = answer[n] else { continue }
             let parts = a.components(separatedBy: lineBreak)
             guard parts.count == cue.lines.count else { r.keptLines += 1; continue }
+            var changedHere = 0
             for (j, line) in cue.lines.enumerated() {
                 let (merged, changed) = merge(original: line, ai: parts[j])
                 r.cues[i].lines[j] = merged
-                r.fixed += changed
+                changedHere += changed
             }
+            let (guarded, reverted) = RomanianCa.guardCa(original: cue.lines, merged: r.cues[i].lines)
+            r.cues[i].lines = guarded
+            r.fixed += changedHere - reverted
+            r.unsure += reverted
         }
         return r
     }
@@ -194,13 +234,20 @@ enum GeminiAPI {
 /// The calls (key from GeminiKey; nothing about the key or the text is logged).
 enum GeminiClient {
     static func send(_ r: URLRequest) async -> (Int, Data) {
+        let (c, d, _) = await sendFull(r)
+        return (c, d)
+    }
+
+    /// Status, body and the Retry-After header (if any).
+    static func sendFull(_ r: URLRequest) async -> (Int, Data, String?) {
         do {
             let (d, resp) = try await Net.session.data(for: r)
-            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, d)
+            let h = resp as? HTTPURLResponse
+            return (h?.statusCode ?? 0, d, h?.value(forHTTPHeaderField: "Retry-After"))
         } catch {
             let e = error as NSError
             DebugLog.write("gemini: request failed \(e.domain) \(e.code)")
-            return (e.domain == NSURLErrorDomain && e.code == NSURLErrorTimedOut ? -1 : 0, Data())
+            return (e.domain == NSURLErrorDomain && e.code == NSURLErrorTimedOut ? -1 : 0, Data(), nil)
         }
     }
 
@@ -216,6 +263,8 @@ enum GeminiClient {
         var cues: [RepairCue]
         var fixed = 0
         var keptLines = 0
+        /// Words left as they were because the ca/că check wasn't sure (see RomanianCa).
+        var unsure = 0
         /// Set when NO batch worked (nothing changed then).
         var error: String?
         /// Cue ranges Gemini couldn't do; the word list takes them.
@@ -238,18 +287,26 @@ enum GeminiClient {
             await progress("Gemini: batch \(bi + 1) of \(ranges.count)\u{2026}")
             let batch = range.map { ($0 + 1, cues[$0]) }
             let t0 = Date()
-            var (c, d) = await send(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
+            var (c, d, retryAfter) = await sendFull(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
             if c == 404 {   // model retired: ask which flash model is current, once
                 let (mc, md) = await send(GeminiAPI.modelsRequest(key: key))
                 if (200..<300).contains(mc), let m = GeminiAPI.pickModel(md), m != model {
                     DebugLog.write("gemini: switching model to \(m)")
                     model = m
-                    (c, d) = await send(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
+                    (c, d, retryAfter) = await sendFull(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
                 }
             }
-            if GeminiAPI.shouldRetry(status: c), !Task.isCancelled {
-                DebugLog.write("gemini: batch \(bi + 1) HTTP \(c), retrying once")
-                (c, d) = await send(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
+            // Busy (503 / 429 / 5xx): wait 2 s, 6 s, 15 s (or the server's Retry-After) before giving the batch up
+            var attempt = 0
+            while !Task.isCancelled,
+                  let wait = GeminiAPI.retryDelay(status: c, attempt: attempt, retryAfter: retryAfter) {
+                DebugLog.write("gemini: batch \(bi + 1) HTTP \(c), waiting \(Int(wait)) s before retry \(attempt + 1)"
+                               + (retryAfter != nil ? " (Retry-After)" : ""))
+                await progress("Gemini is busy: batch \(bi + 1) of \(ranges.count) again in \(Int(wait)) s\u{2026}")
+                try? await Task.sleep(for: .seconds(wait))
+                if Task.isCancelled { break }
+                attempt += 1
+                (c, d, retryAfter) = await sendFull(GeminiAPI.generateRequest(model: model, key: key, prompt: GeminiAPI.prompt(batch)))
             }
             let secs = String(format: "%.1f", Date().timeIntervalSince(t0))
             DebugLog.write("gemini: batch \(bi + 1)/\(ranges.count) HTTP \(c) in \(secs) s")
@@ -269,12 +326,88 @@ enum GeminiClient {
             for (k, cue) in r.cues.enumerated() { out.cues[range.lowerBound + k] = cue }
             out.fixed += r.fixed
             out.keptLines += r.rejected ? batch.count : r.keptLines
+            out.unsure += r.unsure
         }
         DebugLog.write("gemini: done in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(out.failed.count) of \(ranges.count) batches failed")
         if !ranges.isEmpty, out.failed.count == ranges.count {
-            out.cues = cues; out.fixed = 0; out.keptLines = 0
+            out.cues = cues; out.fixed = 0; out.keptLines = 0; out.unsure = 0
             out.error = out.lastError ?? "no answer"
         }
         return out
+    }
+}
+
+/// The ca / că check after Gemini (pure, tested in Tests/RepairReviewTests.swift). Gemini sometimes writes "că"
+/// where Romanian needs "ca": "Ca să facem ca nimic din asta să nu fie problema marinei". A "că" Gemini made out
+/// of an original "ca" goes back to "ca" (and counts as left unsure) when, within the same cue:
+///  1. the next word is un / o / și / si (a comparison: "ca un copil", "ca o pasăre", "ca și cum") — except
+///     "ca o să" ("Prima este că o să poți": "o să" is the future, so "că" is right);
+///  2. the next word is să ("ca să");
+///  3. the word before isn't a "that" verb (este, e, era, zice, spune, cred, știu …) and one of the next
+///     2–6 words is "să" that is not the future "o să" ("ca nimic din asta să nu fie" → ca);
+///  4. the words before are "mai mult" / "mai puțin" ("mai mult ca").
+/// Everything else keeps Gemini's "că".
+enum RomanianCa {
+    nonisolated static let comparisonNext: Set<String> = ["un", "o", "\u{0219}i", "\u{015F}i", "si"]
+    nonisolated static let sa: Set<String> = ["să", "sa"]
+    /// Verbs after which "că" means "that" ("știu că …"): a later "să" there belongs to another clause.
+    nonisolated static let thatVerbs: Set<String> = [
+        "este", "e", "era", "fost", "zice", "zis", "spune", "spus", "spun", "cred", "crezi", "credea", "știu", "stiu",
+        "știi", "stii", "știa", "stia", "știm", "stim", "sper", "vezi", "văd", "vad", "sigur", "pare", "ştiu", "ştii",
+        "auzit", "aflat", "înseamnă", "inseamna", "recunosc", "uite", "promit", "jur",
+    ]
+
+    /// Whether the "ca" at `k` of `words` (lower-cased, the ORIGINAL words) must stay "ca".
+    nonisolated static func mustStayCa(_ words: [String], at k: Int) -> Bool {
+        guard k + 1 < words.count else { return false }
+        let next = words[k + 1]
+        if next == "o", k + 2 < words.count, sa.contains(words[k + 2]) { return false }   // că o să
+        if comparisonNext.contains(next) { return true }
+        if sa.contains(next) { return true }
+        if k >= 2, words[k - 2] == "mai", ["mult", "puțin", "putin", "puţin"].contains(words[k - 1]) { return true }
+        if k >= 1, thatVerbs.contains(words[k - 1]) { return false }
+        let end = min(words.count - 1, k + 6)
+        if k + 2 <= end {
+            for j in (k + 2)...end where sa.contains(words[j]) && words[j - 1] != "o" { return true }
+        }
+        return false
+    }
+
+    /// The cue's merged lines with each wrong "că" put back to the original "ca"; returns how many.
+    nonisolated static func guardCa(original: [String], merged: [String]) -> ([String], Int) {
+        guard original.count == merged.count else { return (merged, 0) }
+        var flat: [String] = []           // original words of the whole cue, lower-cased
+        var pos: [(Int, Int)] = []     // (line, word index in line)
+        for (li, line) in original.enumerated() {
+            for (wi, r) in Romanian.words(line).enumerated() {
+                flat.append(String(line[r]).precomposedStringWithCanonicalMapping.lowercased())
+                pos.append((li, wi))
+            }
+        }
+        var revert: [Int: Set<Int>] = [:]   // line → word indexes
+        for (k, w) in flat.enumerated() where w == "ca" {
+            let (li, wi) = pos[k]
+            let mw = Romanian.words(merged[li])
+            guard mw.count == Romanian.words(original[li]).count, wi < mw.count,
+                  String(merged[li][mw[wi]]).precomposedStringWithCanonicalMapping.lowercased() == "că",
+                  mustStayCa(flat, at: k) else { continue }
+            revert[li, default: []].insert(wi)
+        }
+        guard !revert.isEmpty else { return (merged, 0) }
+        var out = merged, n = 0
+        for (li, idx) in revert {
+            let ow = Romanian.words(original[li]), mw = Romanian.words(merged[li])
+            var line = merged[li]
+            for wi in idx.sorted(by: >) {   // from the end: earlier ranges stay valid
+                let orig = String(original[li][ow[wi]])
+                let r = mw[wi]
+                let lo = line.index(line.startIndex, offsetBy: merged[li].distance(from: merged[li].startIndex, to: r.lowerBound))
+                let hi = line.index(lo, offsetBy: merged[li].distance(from: r.lowerBound, to: r.upperBound))
+                line.replaceSubrange(lo..<hi, with: orig)
+                n += 1
+            }
+            out[li] = line
+        }
+        return (out, n)
     }
 }

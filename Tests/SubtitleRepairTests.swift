@@ -348,7 +348,7 @@ final class SubtitleRepairTests: XCTestCase {
         XCTAssertEqual(b.map(\.count).reduce(0, +), 1500)
         XCTAssertTrue(GeminiAPI.shouldRetry(status: -1))
         XCTAssertTrue(GeminiAPI.shouldRetry(status: 503))
-        XCTAssertFalse(GeminiAPI.shouldRetry(status: 429))
+        XCTAssertTrue(GeminiAPI.shouldRetry(status: 429))   // busy: waits 2 / 6 / 15 s (RepairReviewTests)
         XCTAssertFalse(GeminiAPI.shouldRetry(status: 200))
     }
 }

@@ -103,6 +103,8 @@ struct GlassChoiceView: View {
     let choices: [String]
     let offerDontAsk: Bool
     let answer: (Int?, Bool) -> Void
+    /// false while measuring the window height: no stretching, so the measured height is the content's own.
+    var fill = true
     @State private var dontAsk = false
     @AppStorage("accent") private var accentName = "red"
     var body: some View {
@@ -111,7 +113,7 @@ struct GlassChoiceView: View {
             Text(title).coveFont(size: 15, weight: .bold).glassReadable().multilineTextAlignment(.center)
             Text(text).coveFont(size: 12).foregroundColor(.white.opacity(0.85)).glassReadable()
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+            // the buttons sit right under the text (owner: no tall window with the buttons far below)
             VStack(spacing: Glass3DTokens.Space.s) {
                 ForEach(Array(choices.enumerated()), id: \.offset) { i, c in
                     Button { answer(i, dontAsk) } label: { Text(c).lineLimit(1).frame(maxWidth: .infinity) }
@@ -125,7 +127,7 @@ struct GlassChoiceView: View {
             }
         }
         .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl).padding(.top, Glass3DTokens.Space.s)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: fill ? CGFloat.infinity : nil, alignment: .top)
         .onExitCommand { answer(nil, dontAsk) }
         .onDisappear { answer(nil, dontAsk) }
     }
@@ -142,10 +144,28 @@ extension GlassMessage {
                 k.resume(returning: (i, dont))
                 CoveWindows.close(choiceID)
             }
-            let sq = GlassMessage.size(text: text)
-            let h = sq.height * (1.2 + 0.18 * CGFloat(choices.count))
-            CoveWindows.show(choiceID, title: title, size: NSSize(width: sq.width * 1.2, height: h),
+            let width = GlassMessage.size(text: text).width * 1.2
+            // Sized to its content: the real view measured at this width (plus the title-bar room CoveWindows adds)
+            let probe = NSHostingView(rootView: GlassChoiceView(title: title, text: text, choices: choices,
+                                                                offerDontAsk: offerDontAsk, answer: { _, _ in }, fill: false)
+                .padding(.top, Glass3DTokens.Space.xl)
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true))
+            let h = GlassMessage.contentHeight(measured: probe.fittingSize.height,
+                                               screen: NSScreen.main?.visibleFrame.height ?? 800)
+            CoveWindows.show(choiceID, title: title, size: NSSize(width: width, height: h),
                              GlassChoiceView(title: title, text: text, choices: choices, offerDontAsk: offerDontAsk, answer: answer))
         }
+    }
+}
+
+extension GlassMessage {
+    /// A content-sized window's height: the measured content, never below a small square's floor and never
+    /// taller than the screen (minus a margin).
+    nonisolated static func contentHeight(measured: CGFloat, screen: CGFloat) -> CGFloat {
+        let floor: CGFloat = 200
+        let cap = max(floor, screen - 80)
+        guard measured.isFinite, measured > 0 else { return floor }
+        return min(max(measured.rounded(.up), floor), cap)
     }
 }
