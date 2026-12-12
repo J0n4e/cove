@@ -270,6 +270,7 @@ enum HelpTopics {
                     HelpSection(heading: "Controls", blocks: [
                         .bullets(["The bar at the bottom: play/pause, skip back and forward, and the timeline.",
                                   "Buttons on the right: Audio, Subtitles, Quality and speed, Playback info, Picture in Picture, Cast, AirPlay and full screen.",
+                                  "Playback info (I) also shows Time (where you are, of the full length) and Remaining (time left and the clock time the film ends).",
                                   "Episodes and Chapters panels when the video has them.",
                                   "The Back pill at the top left closes the player."]),
                     ]),
