@@ -123,6 +123,13 @@ enum Glass3DTokens {
         static let settingsHeaderTile: CGFloat = 34
         /// Settings → Integrations → Trakt → Show stats
         static let traktStatsWidth: CGFloat = 640
+        /// Manage server: default and smallest size (the same sidebar layout as Settings)
+        static let manageWidth: CGFloat = 940
+        static let manageHeight: CGFloat = 660
+        static let manageMinWidth: CGFloat = 780
+        static let manageMinHeight: CGFloat = 520
+        /// The label column of the left-aligned form cards (GlassFormKit)
+        static let formLabel: CGFloat = 90
         static let traktStatsHeight: CGFloat = 640
     }
 

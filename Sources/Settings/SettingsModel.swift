@@ -86,6 +86,9 @@ final class SettingsNav: ObservableObject {
     func select(_ t: SettingsTab) {
         tab = t
         UserDefaults.standard.set(t.rawValue, forKey: Self.lastTabKey)
+        // A new tab always starts at the very top (header fully visible); a search jump scrolls on afterwards
+        scrollTarget = SidebarScroll.topID
+        scrollTick += 1
     }
 
     func toggleAdvanced(_ t: SettingsTab) {
@@ -124,32 +127,17 @@ enum SettingsLink {
 
 // MARK: - Building blocks of the new layout
 
-/// The rounded coloured tile with a white SF Symbol (sidebar rows, tab header).
+/// The rounded coloured tile with a white SF Symbol (sidebar rows, tab header): the shared SidebarTile.
 struct SettingsTileIcon: View {
     let tab: SettingsTab
     var size: CGFloat = Glass3DTokens.Window.settingsTile
-    var body: some View {
-        Image(systemName: tab.icon)
-            .coveFont(size: size * 0.55, weight: .semibold)
-            .foregroundColor(.white)
-            .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.thumb, style: .continuous).fill(tab.tile))
-    }
+    var body: some View { SidebarTile(icon: tab.icon, color: tab.tile, size: size) }
 }
 
-/// The tab's icon, title and one-line subtitle at the top of the content column.
+/// The tab's icon, title and one-line subtitle at the top of the content column (shared SidebarSectionHeader).
 struct SettingsTabHeader: View {
     let tab: SettingsTab
-    var body: some View {
-        HStack(spacing: Glass3DTokens.Space.m) {
-            SettingsTileIcon(tab: tab, size: Glass3DTokens.Window.settingsHeaderTile)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tab.title).coveFont(size: Glass3DTokens.Text.section, weight: .bold).foregroundColor(.white).glassReadable()
-                Text(tab.subtitle).coveFont(size: Glass3DTokens.Text.meta).foregroundColor(Glass3DTokens.Grey.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-    }
+    var body: some View { SidebarSectionHeader(icon: tab.icon, color: tab.tile, title: tab.title, subtitle: tab.subtitle) }
 }
 
 /// The search-jump target: an id for ScrollViewReader and the accent outline while it is highlighted.

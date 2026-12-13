@@ -511,15 +511,18 @@ enum HelpTopics {
         HelpTopic(id: "manage-server", group: .admin, title: "Manage server", symbol: "server.rack",
                   intro: "If you are an admin on the server, Cove can do the common dashboard jobs.",
                   sections: [
-                    HelpSection(heading: "Tabs", blocks: [
-                        .bullets(["Overview: the server's name and version, how many streams run, Restart server and Shut down server.",
+                    HelpSection(heading: "Sections", blocks: [
+                        .text("Manage server looks like Settings: the sections are in a sidebar on the left, each with a coloured icon; the selected one is in your accent colour. Picking a section always starts at its top."),
+                        .bullets(["Overview: Now (playing now, transcoding, tasks running, users) and Open Activity; Server (version, OS, a running library scan, Scan all libraries, addresses and paths); Cove Helper; Power (Restart… and Shut down…, both ask first).",
+                                  "Cove Helper (Emby, when the plugin can be managed): right after Overview.",
                                   "Users: add, rename and delete users, change a password, pick which libraries they can open, and see when they were last active.",
                                   "Libraries: scan one library or all of them, add a library or a folder, rename or remove one.",
                                   "Tasks: the server's scheduled tasks. Run now starts one.",
                                   "Devices: the devices that use the server. Rename one, or remove it to sign it out.",
                                   "Plugins: installed plugins, install updates, or uninstall one.",
                                   "Logs: read the server's log files.",
-                                  "Trash: titles you deleted in the last 7 days, with Undo for each."]),
+                                  "Trash: at the bottom of the sidebar, under a line: titles you deleted in the last 7 days, with Undo for each."]),
+                        .text("Search server at the top of the sidebar (⌘F) finds sections and cards, such as Restart server or Pause Keeper: ↑↓ and Return, or a click, jump there. The server's name, an online dot and its version are at the bottom of the sidebar. The window remembers its size and the last section."),
                         .text("Anything that can't be undone, such as a restart or removing a user, asks you first."),
                         .place("Profile circle → Manage server…"),
                     ]),
@@ -534,7 +537,7 @@ enum HelpTopics {
                                   "Library Stats: calculates Activity → Insights, Year in review and Cleanup on the server (every night, after library changes, or when an admin asks), so those pages open almost instantly. They then show \"Calculated … on the server\" (and \"newer plays since\" when there were plays after that); admins get Refresh there. Your own ★ ratings, Nexview requests and titles you deleted in Cove are still added by Cove. Without an answer within a few seconds, when the server hasn't calculated them yet, or on Jellyfin, Cove calculates everything itself, exactly as without the plugin.",
                                   "Updates itself."]),
                         .text("Cove works the same without Resume Keeper and Subtitle Watcher: it still remembers its own resume positions and shows them in Continue Watching, and admins can still use Look for new subtitles on a title."),
-                        .text("Cove works without it. Emby only. The Overview tab shows whether it is installed. Get it at https://github.com/J0n4e/cove-helper."),
+                        .text("Cove works without it. Emby only. Manage server → Overview shows whether it is installed. Get it at https://github.com/J0n4e/cove-helper."),
                         .place("Manage server… → Overview → Cove Helper"),
                     ]),
                     HelpSection(heading: "Playback Insight", blocks: [
@@ -548,8 +551,8 @@ enum HelpTopics {
                         .place("Settings → Subtitles → Advanced → Picture subtitles"),
                     ]),
                     HelpSection(heading: "Manage server → Cove Helper tab", blocks: [
-                        .text("Admins on an Emby server with a Cove Helper that can be managed get a Cove Helper tab after Overview."),
-                        .bullets(["Status: the version, whether Pause Keeper is running (green), switched off (orange) or not running (red), since when, its counts and who is paused right now. Refreshes every 5 seconds while the tab is open.",
+                        .text("Admins on an Emby server with a Cove Helper that can be managed get a Cove Helper section in the sidebar, right after Overview."),
+                        .bullets(["Status: the version, whether Pause Keeper is running (green), switched off (orange) or not running (red), since when, its counts and who is paused right now. Refreshes every 5 seconds while the section is open.",
                                   "Pause Keeper: keep paused sessions alive, the longest pause in minutes (0 = unlimited), stop the player at that limit, show a message first (and its text), verbose logging.",
                                   "Resume Keeper (newer Cove Helper versions): keep short resume points on the server and the minimum position in seconds, also for titles already watched (rewatching; the title stays marked as watched), with how many were kept and the last one, and the last title it skipped with the reason (for example already watched while rewatch keeping is off).",
                                   "Subtitle Watcher (newer Cove Helper versions): find new subtitle files automatically, with how many folders are watched, the scans and the last file found. Shown in orange when it isn't available.",
@@ -630,7 +633,7 @@ enum HelpTopics {
                                   "Without nexcrate: the server deletes the files for good. There is no Undo."]),
                     ]),
                     HelpSection(heading: "Undo", blocks: [
-                        .text("Right after deleting, an Undo pill shows for 15 seconds where the search box sits (top bar layout; at the bottom of the window otherwise). Later, open the Trash tab in Manage server: it lists each delete for 7 days, with Undo."),
+                        .text("Right after deleting, an Undo pill shows for 15 seconds where the search box sits (top bar layout; at the bottom of the window otherwise). Later, open Trash at the bottom of the Manage server sidebar: it lists each delete for 7 days, with Undo."),
                         .place("Manage server → Trash"),
                     ]),
                     HelpSection(heading: "If the server says no", blocks: [
@@ -715,7 +718,7 @@ enum HelpTopics {
                                   "Web addresses, e-mails and user names (www.subtitrari-noi.ro, name@mail.com, Agentuoo7) are never changed, by the word list or by Gemini.",
                                   "The key is kept sealed on this Mac, never saved in a settings file and never written to the log. Get one at aistudio.google.com.",
                                   "The word list comes from the Romanian spelling dictionary of the rospell project (ro_RO, © Rospell Team, GPL 2.0 / LGPL 2.1 / MPL 1.1)."]),
-                        .place("Settings → Subtitles → Repair → Gemini API key"),
+                        .place("Settings → Subtitles → Repair → Gemini key"),
                     ]),
                     HelpSection(heading: "Backup, Undo and delete backup", blocks: [
                         .bullets(["Before anything changes, Cove keeps the ORIGINAL text on this Mac (Application Support/Cove/SubtitleBackups). No extra file is put on the server, so the player never shows a second subtitle.",

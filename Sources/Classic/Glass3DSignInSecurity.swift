@@ -26,15 +26,15 @@ struct SignInSecuritySection: View {
     @State private var working = false
 
     var body: some View {
-        PrefSection(title: "Sign-in security") {
-            PrefRow(label: "Storage", hint: "macOS asks once after every update") {
+        FormCard(title: "Sign-in security", status: FormStatus(on: vaultOn, text: vaultOn ? "In the macOS Keychain" : "Sealed on this Mac")) {
+            FormField(label: "Storage") {
                 Toggle(KeychainVaultText.toggle, isOn: Binding(get: { vaultOn }, set: { v in Task { await change(v) } }))
                     .disabled(working)
             }.settingsAnchor("keychain")
-            PrefNote(KeychainVaultText.note)
             if emby.loggedIn {
                 AccountDevicesRows(emby: emby).id(emby.server + "|" + emby.userId)
             }
+            FormHint(KeychainVaultText.note)
         }
     }
 
@@ -70,44 +70,51 @@ struct AccountDevicesRows: View {
     }
 
     var body: some View {
-        PrefRow(label: "Devices", hint: "Only Cove's own sign-ins") {
-            VStack(alignment: .trailing, spacing: Glass3DTokens.Space.s) {
-                if !model.loaded { Spinner().controlSize(.small) }
-                else if model.adminOnly {
-                    Text(AccountDevicesAPI.adminOnlyText + " Ask an admin, or remove them in the server's Devices page.")
-                        .coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
-                } else if let e = model.error {
-                    Text(e).coveFont(size: 12).foregroundColor(Glass3DTokens.Status.warning)
-                } else {
-                    content
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
+            FormField(label: "Devices") {
+                FormBox {
+                    if !model.loaded { Spinner().controlSize(.small); Spacer(minLength: 0) }
+                    else if model.adminOnly {
+                        Text(AccountDevicesAPI.adminOnlyText + " Ask an admin, or remove them in the server's Devices page.")
+                            .coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else if let e = model.error {
+                        Text(e).coveFont(size: 12).foregroundColor(Glass3DTokens.Status.warning)
+                    } else {
+                        summary
+                    }
                 }
             }
-            .frame(maxWidth: 440, alignment: .trailing)
+            if model.loaded && !model.adminOnly && model.error == nil && showOld {
+                ForEach(model.oldCove) { d in
+                    Text([d.name, d.lastSeen.map { ServerAdminDate.relative($0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
+                        .coveFont(size: 11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                        .padding(.leading, FormKit.labelWidth + Glass3DTokens.Space.m)
+                }
+            }
+            if model.loaded && !model.adminOnly && model.error == nil && !model.oldCove.isEmpty {
+                FormButtonRow(note: "Only Cove's own sign-ins") {
+                    Button("Sign out old Cove sign-ins (\(model.oldCove.count))", role: .destructive) { Task { await signOutOld(model.oldCove.count) } }
+                        .buttonStyle(FormDangerButtonStyle())
+                        .disabled(working)
+                }
+            }
         }
         .settingsAnchor("devices")
         .task { await model.load() }
     }
 
-    @ViewBuilder private var content: some View {
-        if let me = model.devices.first(where: { $0.isThisMac(emby.deviceId) }) {
-            Text("This Mac" + (me.lastSeen.map { " \u{00B7} " + ServerAdminDate.relative($0) } ?? "")).fontWeight(.semibold)
-        }
+    /// "This Mac · 2 min ago" and, on the right, "Older Cove sign-ins: N" (click to list them).
+    @ViewBuilder private var summary: some View {
+        let me = model.devices.first(where: { $0.isThisMac(emby.deviceId) })
+        Text(me.map { m in "This Mac" + (m.lastSeen.map { " \u{00B7} " + ServerAdminDate.relative($0) } ?? "") } ?? "This Mac")
+            .foregroundColor(.white).lineLimit(1)
+        Spacer(minLength: Glass3DTokens.Space.s)
         let old = model.oldCove
         if old.isEmpty {
             Text("No other Cove sign-ins").coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary)
         } else {
-            HStack(spacing: Glass3DTokens.Space.s) {
-                Button(showOld ? "Hide" : "Older Cove sign-ins: \(old.count)") { showOld.toggle() }.buttonStyle(.plainHand)
-                    .foregroundColor(Glass3DTokens.Grey.secondary)
-                Button("Sign out old Cove sign-ins (\(old.count))", role: .destructive) { Task { await signOutOld(old.count) } }
-                    .disabled(working)
-            }
-            if showOld {
-                ForEach(old) { d in
-                    Text([d.name, d.lastSeen.map { ServerAdminDate.relative($0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
-                        .coveFont(size: 11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
-                }
-            }
+            Button(showOld ? "Hide" : "Older Cove sign-ins: \(old.count)") { showOld.toggle() }.buttonStyle(.plainHand)
+                .foregroundColor(Glass3DTokens.Grey.secondary)
         }
     }
 

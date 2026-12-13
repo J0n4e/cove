@@ -49,28 +49,34 @@ private struct SettingsContent: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: Glass3DTokens.Space.m) {
-                        if showToggle {
-                            Button { withAnimation(Glass3DTokens.Motion.standard) { sidebarOpen.toggle() } } label: {
-                                Image(systemName: "sidebar.left")
+                    // The very top of the content, above the header's padding: a new tab scrolls here
+                    Color.clear.frame(height: 0).id(SidebarScroll.topID)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: Glass3DTokens.Space.m) {
+                            if showToggle {
+                                Button { withAnimation(Glass3DTokens.Motion.standard) { sidebarOpen.toggle() } } label: {
+                                    Image(systemName: "sidebar.left")
+                                }
+                                .buttonStyle(HoverButton(backing: true)).help("Show the tabs and search")
                             }
-                            .buttonStyle(HoverButton(backing: true)).help("Show the tabs and search")
+                            SettingsTabHeader(tab: nav.tab)
                         }
-                        SettingsTabHeader(tab: nav.tab)
+                        .id("settings-top")
+                        .padding(.bottom, Glass3DTokens.Space.m)
+                        SettingsTabBody(tab: nav.tab)
                     }
-                    .id("settings-top")
-                    .padding(.bottom, Glass3DTokens.Space.m)
-                    SettingsTabBody(tab: nav.tab)
+                    .frame(maxWidth: Glass3DTokens.Window.settingsContent, alignment: .leading)
+                    .padding(.horizontal, Glass3DTokens.Space.xl)
+                    .padding(.top, Glass3DTokens.Space.xxl + Glass3DTokens.Space.m)   // clear of the traffic lights
+                    .padding(.bottom, Glass3DTokens.Space.xxl)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: Glass3DTokens.Window.settingsContent, alignment: .leading)
-                .padding(.horizontal, Glass3DTokens.Space.xl)
-                .padding(.top, Glass3DTokens.Space.xxl + Glass3DTokens.Space.m)   // clear of the traffic lights
-                .padding(.bottom, Glass3DTokens.Space.xxl)
-                .frame(maxWidth: .infinity)
             }
-            .onChange(of: nav.tab) { _, _ in proxy.scrollTo("settings-top", anchor: .top) }
+            .id(nav.tab)   // a new tab gets a fresh scroll view, which starts at the top
+            .onChange(of: nav.tab) { _, _ in proxy.scrollTo(SidebarScroll.topID, anchor: .top) }
             .onChange(of: nav.scrollTick) { _, _ in
                 guard let t = nav.scrollTarget else { return }
+                if t == SidebarScroll.topID { proxy.scrollTo(t, anchor: .top); return }
                 withAnimation(Glass3DTokens.Motion.standard) { proxy.scrollTo(t, anchor: .center) }
             }
         }
