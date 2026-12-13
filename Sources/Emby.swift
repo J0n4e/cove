@@ -592,9 +592,9 @@ final class Emby: ObservableObject {
         }
     }
 
-    /// The list goes to the preferences file, its sign-in tokens sealed (ServerStore). Keychain storage is
-    /// paused until Cove is signed with an Apple Developer ID: with our self-signed certificate macOS ties each
-    /// Keychain item to one exact build, so every update would ask for Keychain access.
+    /// The list goes to the preferences file, its sign-in tokens sealed (ServerStore). Since v1.20.4-beta.12 the
+    /// Keychain trial (KeychainTrial) also keeps a copy there; earlier self-signed builds were asked for Keychain
+    /// access after updates, so the trial never prompts and falls back to the sealed copy on its own.
     private func saveServers() { ServerStore.save(servers, to: d) }
 
     private func upsert(_ e: SavedServer) {
