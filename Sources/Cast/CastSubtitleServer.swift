@@ -196,8 +196,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Serves `vtt` at a new unguessable path and returns its URL for the TV (nil: no server / no LAN address).
     /// `tv`: the Cast device's IPv4, `local`: this Mac's address on the connection to it (best when known).
     func serve(_ vttText: String, tv: String?, local: String?) async -> URL? {
-        let host: String? = (local.flatMap { CastLAN.v4($0) != nil && !CastLAN.isLoopback($0) ? $0 : nil })
-            ?? CastLAN.pick(tv: tv, CastLAN.interfaces())
+        let host = Self.castHost(tv: tv, local: local)
         guard let host else { DebugLog.write("cast: no LAN address for the subtitle server"); return nil }
         // Listens only on this address (the network the TV is on), not on every interface (VPN, Thunderbolt…)
         guard let port = await start(bindTo: host) else { return nil }
@@ -206,6 +205,13 @@ final class CastSubtitleServer: @unchecked Sendable {
         queue.sync { token = t; vtt = body; fetchesLogged = [] }
         DebugLog.write("cast: subtitle server on \(host):\(port)")
         return URL(string: "http://\(host):\(port)\(CastHTTP.path(t))")
+    }
+
+    /// The Mac's address toward the Cast device: the connection's own local address when known, else the
+    /// interface in the TV's subnet. Subtitle and relay share it, so they never move the listener.
+    static func castHost(tv: String?, local: String?) -> String? {
+        (local.flatMap { CastLAN.v4($0) != nil && !CastLAN.isLoopback($0) ? $0 : nil })
+            ?? CastLAN.pick(tv: tv, CastLAN.interfaces())
     }
 
     /// The address the listener is bound to (nil while stopped).
@@ -278,13 +284,18 @@ final class CastSubtitleServer: @unchecked Sendable {
     private var relayCache: [String: Data] = [:]
     /// Relayed requests so far per kind (the log keeps every playlist and error, but only some segments).
     private var relayCounts: [String: Int] = [:]
+    /// Who runs the relay session: "airplay" or "cast" (CastRelay.swift). Each side only stops its own.
+    private var relayOwner = ""
+    private var relayLog: String { relayOwner == "cast" ? "cast: relay" : "airplay relay" }
 
     /// Starts (or reuses) the relay session: listener on the Mac's LAN address, a new code, an empty table.
     /// Returns the base "http://<ip>:<port>" (nil: no server / no LAN address).
-    private func startRelay(server: URL?, auth: [String: String]) async -> String? {
-        // AirPlay doesn't say the receiver's address: the Mac's main LAN address (Wi-Fi / Ethernet), and only it
-        guard let host = CastLAN.pick(tv: nil, CastLAN.interfaces()) else {
-            DebugLog.write("airplay: no LAN address for the relay"); return nil
+    private func startRelay(server: URL?, auth: [String: String], host bind: String? = nil,
+                            owner: String = "airplay") async -> String? {
+        // AirPlay doesn't say the receiver's address: the Mac's main LAN address (Wi-Fi / Ethernet), and only it.
+        // Cast passes the address toward its device (`bind`).
+        guard let host = bind ?? CastLAN.pick(tv: nil, CastLAN.interfaces()) else {
+            DebugLog.write("\(owner): no LAN address for the relay"); return nil
         }
         guard let port = await start(bindTo: host) else { return nil }
         let base = "http://\(host):\(port)"
@@ -293,7 +304,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             for s in relayStreams.values { s.cancel() }
             relayStreams = [:]
             relay = AirPlayRelay.Table(code: code); relayBase = base; relayServer = server; relayAuth = auth
-            relayCache = [:]; relayCounts = [:]
+            relayCache = [:]; relayCounts = [:]; relayOwner = owner
             hlsToken = code; hlsMaster = ""; hlsSubs = ""; hlsCues = []
             fetchesLogged = []
         }
@@ -302,8 +313,9 @@ final class CastSubtitleServer: @unchecked Sendable {
 
     /// Relays one server link (a whole stream without Cove's subtitle: HLS master or a Direct Play file) and
     /// returns its local link. nil: couldn't start.
-    func serveRelay(_ upstream: URL, server: URL?, auth: [String: String]) async -> URL? {
-        guard let base = await startRelay(server: server, auth: auth) else { return nil }
+    func serveRelay(_ upstream: URL, server: URL?, auth: [String: String], host: String? = nil,
+                    owner: String = "airplay") async -> URL? {
+        guard let base = await startRelay(server: server, auth: auth, host: host, owner: owner) else { return nil }
         let (link, code): (String?, String) = queue.sync { (relay?.link(upstream, base: base), relay?.code ?? "") }
         guard let link, let u = URL(string: link) else { return nil }
         // An HLS stream: its master and variants are fetched now, before the TV gets the link
@@ -356,7 +368,8 @@ final class CastSubtitleServer: @unchecked Sendable {
                     err = AirPlayRelay.errorCode(error)
                 }
                 DebugLog.write(AirPlayRelay.logLine(kind: "prefetch playlist", from: "this Mac", status: status, bytes: bytes,
-                                                    seconds: Date().timeIntervalSince(t0), error: err, note: note))
+                                                    seconds: Date().timeIntervalSince(t0), error: err, note: note,
+                                                    prefix: queue.sync { relayLog }))
             }
             todo = next; depth += 1
         }
@@ -463,8 +476,8 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Stops the AirPlay session: table forgotten, running relays cut, listener closed unless a Cast subtitle uses it.
     func stopHLS() {
         queue.async {
-            guard !self.hlsToken.isEmpty else { return }
-            self.hlsToken = ""; self.hlsMaster = ""; self.hlsSubs = ""; self.hlsCues = []
+            guard !self.hlsToken.isEmpty, self.relayOwner != "cast" else { return }
+            self.hlsToken = ""; self.hlsMaster = ""; self.hlsSubs = ""; self.hlsCues = []; self.relayOwner = ""
             self.relay = nil; self.relayBase = ""; self.relayServer = nil; self.relayAuth = [:]
             self.relayCache = [:]; self.relayCounts = [:]
             for s in self.relayStreams.values { s.cancel() }
@@ -512,14 +525,17 @@ final class CastSubtitleServer: @unchecked Sendable {
         let from = requester(c)
         let n = (relayCounts[kind] ?? 0) + 1
         relayCounts[kind] = n
-        if fetchesLogged.insert("relay \(kind) \(from)").inserted { DebugLog.write("airplay: \(from) fetched relayed \(kind)") }
+        let pfx = relayLog
+        if fetchesLogged.insert("relay \(kind) \(from)").inserted {
+            DebugLog.write("\(relayOwner == "cast" ? "cast" : "airplay"): \(from) fetched relayed \(kind)")
+        }
         if let body = relayCache[id] {
             var h = CastHTTP.corsHeaders
             h.insert(("Content-Type", "application/vnd.apple.mpegurl"), at: 0)
             h.append(("Content-Length", String(body.count)))
             let r = CastHTTP.Response(status: 200, headers: h, body: req.method == "HEAD" ? Data() : body)
             DebugLog.write(AirPlayRelay.logLine(kind: kind, from: from, status: 200, bytes: r.body.count, seconds: 0,
-                                                note: "from memory"))
+                                                note: "from memory", prefix: pfx))
             c.send(content: r.data, completion: .contentProcessed { _ in c.cancel() })
             return true
         }
@@ -543,11 +559,53 @@ final class CastSubtitleServer: @unchecked Sendable {
                                        guard AirPlayRelay.shouldLog(kind: kind, count: n, failed: failed) else { return }
                                        DebugLog.write(AirPlayRelay.logLine(kind: kind + (kind == "segment" ? " #\(n)" : ""),
                                                                            from: from, status: status, bytes: bytes,
-                                                                           seconds: Date().timeIntervalSince(t0), error: err))
+                                                                           seconds: Date().timeIntervalSince(t0), error: err,
+                                                                           prefix: pfx))
                                    })
         relayStreams[cid] = s
         s.start(r)
         return true
+    }
+
+    // MARK: Cast relay (Cast/CastRelay.swift)
+
+    /// Relays a Cast stream through this Mac (bound to `host`, the address toward the Cast device): a new random
+    /// session code, the stream's local link (nil: the relay couldn't start → the caller falls back).
+    func serveCastRelay(_ upstream: URL, server: URL?, auth: [String: String], host: String) async -> URL? {
+        await serveRelay(upstream, server: server, auth: auth, host: host, owner: "cast")
+    }
+
+    /// One more server link (a poster) in the running Cast relay session; nil when no Cast relay runs.
+    func castRelayLink(_ upstream: URL) -> URL? {
+        queue.sync {
+            guard relayOwner == "cast", var t = relay else { return nil }
+            let l = t.link(upstream, base: relayBase)
+            relay = t
+            return URL(string: l)
+        }
+    }
+
+    /// True while a Cast relay session runs (tests, log).
+    var castRelayActive: Bool { queue.sync { relayOwner == "cast" && relay != nil } }
+
+    /// Whether a local path still resolves in the relay (after a stop it must not).
+    func relayResolves(_ path: String) -> Bool { queue.sync { AirPlayRelay.lookup(path, table: relay) != nil } }
+
+    /// Cast ended: the table is forgotten, running relays cut, the listener closed unless a Cast subtitle still uses it.
+    func stopCastRelay() {
+        queue.sync {
+            guard relayOwner == "cast" else { return }
+            relayOwner = ""
+            hlsToken = ""; hlsMaster = ""; hlsSubs = ""; hlsCues = []
+            relay = nil; relayBase = ""; relayServer = nil; relayAuth = [:]
+            relayCache = [:]; relayCounts = [:]
+            for s in relayStreams.values { s.cancel() }
+            relayStreams = [:]
+            DebugLog.write("cast: relay stopped")
+            if token.isEmpty, listener != nil {
+                listener?.cancel(); listener = nil; port = nil; boundHost = nil
+            }
+        }
     }
 
     func stop() {

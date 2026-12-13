@@ -333,6 +333,13 @@ enum HelpTopics {
                                   "Pick subtitles in the cast panel, or Off. The offset can be moved there too.",
                                   "Stop casting to watch on the Mac again."]),
                     ]),
+                    HelpSection(heading: "Play on a TV with Chromecast", blocks: [
+                        .text("With Google Cast, the video goes to the TV through this Mac. The TV never gets your sign-in, and a server only this Mac can reach (for example over the internet) still plays on the TV."),
+                        .bullets(["Subtitles show on the TV as on the Mac: the same preferred language, including subtitles Cove draws, extracts or repairs.",
+                                  "Resume, seek and pause work from Cove, and the server sees the playback start, progress and stop.",
+                                  "Keep this Mac awake and on the same network as the TV while casting. Stopping the cast ends it on the server too.",
+                                  "If the Mac can't send the video itself, Cove gives the TV the server's address as before."]),
+                    ]),
                   ]),
         HelpTopic(id: "watch-together", group: .watching, title: "Watch together", symbol: "person.2",
                   intro: "Watch together (SyncPlay) lets people on different devices watch the same thing at the same time. It needs a Jellyfin server.",

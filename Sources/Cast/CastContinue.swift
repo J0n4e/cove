@@ -153,6 +153,8 @@ struct SavedCast: Codable, Equatable {
     var collectionId: String?
     var collectionName: String?
     var collectionIds: [String]?
+    /// The TV streamed through this Mac's relay (CastRelay.swift); nil in casts saved by older versions
+    var relayed: Bool? = nil
 
     static let key = "castActive"
 

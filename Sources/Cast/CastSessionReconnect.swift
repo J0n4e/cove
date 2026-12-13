@@ -142,7 +142,7 @@ extension CastSession {
         SavedCast(server: emby.server, deviceId: device.id, deviceName: device.name, itemId: item.Id,
                   sourceId: request?.sourceId, receiverSession: receiverSession, playSessionId: ps.id,
                   audio: audio, sub: sub, position: time, collectionId: collection?.id, collectionName: collection?.name,
-                  collectionIds: collection?.ids).save()
+                  collectionIds: collection?.ids, relayed: castRelayed).save()
     }
 
     /// At launch (the remote bar appears): a cast still running on the TV gets its remote back.
@@ -150,6 +150,11 @@ extension CastSession {
         guard !restoreTried, phase == .idle, let saved = SavedCast.load() else { return }
         restoreTried = true
         guard saved.server == emby.server, !CastStream.isLocalOnly(emby.server) else { SavedCast.clear(); return }
+        // A relayed cast died with the previous app run (the TV streamed through it): nothing to re-attach to
+        guard !CastRelay.skipRestore(saved) else {
+            DebugLog.write("cast: the last cast went through this Mac's relay, which ended with the app: not re-attaching")
+            SavedCast.clear(); return
+        }
         Task {
             let store = CastDeviceStore.shared
             store.begin()
@@ -182,7 +187,8 @@ extension CastSession {
         request = CastRequest(itemId: it.Id, sourceId: s.sourceId, audio: s.audio, sub: s.sub, start: s.position)
         request?.transcode = CastCopyMemory.shared.failed(device: dev.id, item: it.Id)
         if case .success(let u) = CastStream.url(server: e.server, token: e.token, keyName: e.keyName, deviceId: e.deviceId,
-                                                  playSessionId: s.playSessionId, req: request!, profile: dev.profile) {
+                                                  playSessionId: s.playSessionId, req: request!, profile: dev.profile,
+                                                  allowLocal: true) {
             playSession = Emby.PlaySession(itemId: it.Id, sourceId: s.sourceId, method: "Transcode", url: u,
                                            server: e.server, token: e.token)
         }

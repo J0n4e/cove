@@ -175,8 +175,9 @@ enum AirPlayRelay {
 
     /// One relayed request in the log (no host, no link, no token).
     nonisolated static func logLine(kind: String, from: String, status: Int?, bytes: Int, seconds: Double,
-                                    error: String? = nil, note: String? = nil) -> String {
-        var s = "airplay relay: \(kind) for \(from): "
+                                    error: String? = nil, note: String? = nil,
+                                    prefix: String = "airplay relay") -> String {
+        var s = "\(prefix): \(kind) for \(from): "
         s += status.map { "HTTP \($0)" } ?? "no answer"
         s += ", \(bytes) bytes, \(String(format: "%.2f", seconds)) s"
         if let note { s += ", \(note)" }
