@@ -454,9 +454,15 @@ final class SubtitleRepairWork: RepairWork {
             DebugLog.write("repair: save refused (damaged text)")
             return problem
         }
-        if let err = await SubtitleRepairModel.upload(target, code2: sub.code2, forced: sub.forced, hi: sub.hi, text: plan.text) { return err }
-        await reload(toast: repairedToast, progress: { _ in })
-        return nil
+        // Upload, then the server rescans THIS title so every Mac sees the new file (the others also check their
+        // saved copy against the server's before using it: SubtitleFreshness)
+        let (t, s) = (target, sub)
+        return await RepairSync.save(itemId: item.id, title: item.Name,
+                                     upload: { await SubtitleRepairModel.upload(t, code2: s.code2, forced: s.forced, hi: s.hi, text: plan.text) },
+                                     rescan: { _ in
+                                         await self.reload(toast: self.repairedToast, progress: { _ in })
+                                         return ItemAdminService.lastRefreshStatus
+                                     })
     }
 
     func cancelled() async {

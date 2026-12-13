@@ -414,7 +414,7 @@ enum HelpTopics {
                                   "Subtitles: your subtitle language, Style (Subtitle size and color, with a preview) and, for admins, Repair (Gemini API key). Advanced: shadow, Subtitle background, distance from the bottom, Restore Defaults and the picture subtitle warning.",
                                   "Servers: this server (Sign Out), saved servers (3 shown, Show all; Add Server) and Sign-in security (Keychain, Cove's sign-ins on other devices). Advanced: the live connection.",
                                   "Integrations: one card each with a Connected / Not set up dot: Trakt (connect, scrobble, sync watched status, Show stats… opens your Trakt numbers in their own window) and, for admins, Bazarr, nexcrate and Nexview. Advanced: Trakt's Client ID and setup steps, the Emby Trakt plugin note, Follow Bazarr changes live.",
-                                  "Maintenance: Updates (Check for Updates, Check automatically, Get beta versions), Storage (image cache, subtitles, play statistics, each with Clear) and Backup & Reset. Advanced: the debug log.",
+                                  "Maintenance: Updates (Check for Updates, Check automatically, Get beta versions), Storage (image cache, subtitles, play statistics, each with Clear; Subtitles → Clear reloads all subtitles from the server) and Backup & Reset. Advanced: the debug log.",
                                   "The full list of keyboard shortcuts is here in Help, under Keyboard shortcuts.",
                                   "Backup & Reset → Save… writes your settings to a file you can Load later or on another Mac. Servers, sign-ins and keys (Trakt, nexcrate, Nexview, Bazarr, Gemini) are never saved in that file; Load and Reset All Settings keep the ones on this Mac."]),
                         .place("Cove → Settings… (⌘,)"),
@@ -734,6 +734,11 @@ enum HelpTopics {
                                   "Undo uploads the original back through Bazarr and removes the backup. Bazarr applies its own default fixes (Settings → Subtitles in Bazarr) to every upload, so those may show in the restored file too.",
                                   "Repair looks good — delete backup removes the backup after a confirmation; Undo is no longer possible then.",
                                   "Repairing the same file again keeps the first original as the backup."]),
+                    ]),
+                    HelpSection(heading: "On all your Macs", blocks: [
+                        .bullets(["Repaired subtitles show on all your Macs automatically: after Save, Cove asks the media server to rescan that title, and every Mac checks its saved copy of a subtitle file against the server's before using it (when its page opens or it starts playing). A changed file is read again; a film that is already playing gets the repaired text without restarting.",
+                                  "If an old subtitle still shows somewhere, Settings → Maintenance → Storage → Subtitles → Clear reloads all subtitles on that Mac (search Settings for \"Reload all subtitles\")."]),
+                        .place("Settings → Maintenance → Storage → Subtitles → Clear"),
                     ]),
                     HelpSection(heading: "Running in the background", blocks: [
                         .bullets(["A repair keeps running when you close the Subtitles window; only its Cancel button stops it. Several repairs run one after the other (\"Waiting for the other repairs to finish…\").",

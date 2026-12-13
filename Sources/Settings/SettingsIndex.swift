@@ -152,7 +152,7 @@ enum SettingsIndex {
         e(96, .maintenance, "About Cove", "What's New in Cove", "Release notes of this version", ["release notes", "changes", "changelog"], anchor: "about", about: true),
         e(97, .maintenance, "About Cove", "Cove on GitHub", "Source and releases", ["github", "source", "code"], anchor: "about", about: true),
         e(98, .maintenance, "Storage", "Clear image cache", "Posters saved on this Mac", ["cache", "disk", "space", "images"], anchor: "storage"),
-        e(99, .maintenance, "Storage", "Clear subtitle cache", "Subtitles saved on this Mac", ["cache", "disk", "space", "captions"], anchor: "storage"),
+        e(99, .maintenance, "Storage", "Clear subtitle cache", "Reload all subtitles from the server", ["cache", "disk", "space", "captions", "reload all subtitles", "refresh subtitles", "clear subtitle cache", "old subtitle"], anchor: "storage"),
         e(100, .maintenance, "Storage", "Clear play statistics", "Playback Reporting plays", ["cache", "disk", "space", "insights"], anchor: "storage"),
         e(101, .maintenance, "Backup & Reset", "Settings file Save / Load", "Export or import your settings", ["backup", "export", "import", "file"], anchor: "backup"),
         e(102, .maintenance, "Backup & Reset", "Reset All Settings", "Everything back to default", ["reset", "defaults", "factory"], anchor: "reset"),
