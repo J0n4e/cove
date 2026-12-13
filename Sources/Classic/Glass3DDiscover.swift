@@ -148,7 +148,7 @@ private struct DiscoverLifecycle: ViewModifier {
     }
 }
 
-/// The page title (the section's name from Settings → Libraries), a grey line under it, and the chips
+/// The page title (the section's name from Settings → Home & Libraries), a grey line under it, and the chips
 /// (New for you · Rewatch · Episodes). Drawn above Tonight's pick (zIndex) so the chips always take clicks.
 struct DiscoverHeader: View {
     let title: String

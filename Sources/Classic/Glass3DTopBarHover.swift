@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// The five newer Hover effect looks (Settings → Appearance → Hover effect): Sliding light, Spotlight, Underline glow,
+// The five newer Hover effect looks (Settings → General → Hover effect): Sliding light, Spotlight, Underline glow,
 // Frosted rise and Colour pulse. Fogged mirror, Soft glow and Liquid lens live in ClassicPill.swift / Glass3DLiquidLens.
 
 extension HoverStyle {

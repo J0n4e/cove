@@ -13,7 +13,7 @@ struct ClassicLibraryView: View {
     @StateObject private var model: LibraryModel
     /// Bumped by the root when the library already shown is clicked again: reload it from the server.
     var refresh = 0
-    /// The page-title icon follows Settings → Appearance → Toolbar style
+    /// The page-title icon follows Settings → General → Toolbar style
     @AppStorage(ToolbarStyle.key) private var toolbarStyle = ToolbarStyle.defaultValue.rawValue
 
     /// A saved view shown on this library (its tab in the top bar), nil = the library itself.

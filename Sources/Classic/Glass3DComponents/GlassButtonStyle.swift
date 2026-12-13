@@ -87,7 +87,7 @@ private struct GlassButtonBody: View {
             .brightness(GlassButtonStyle.hoverBrightness(hover))
             .pressFeedback(c.isPressed, in: shape)
             .focusGlow(focused, in: shape)
-            .pillHoverEffect(hover: hover, pressed: c.isPressed, in: shape)   // Settings → Appearance → Pill hover
+            .pillHoverEffect(hover: hover, pressed: c.isPressed, in: shape)   // Settings → General → Pill hover
             .contentShape(Rectangle())
     }
 

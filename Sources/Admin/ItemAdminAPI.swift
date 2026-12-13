@@ -406,7 +406,7 @@ enum ItemAdminAPI {
 
     /// The ⋯ menu on a detail page: nothing for non-admins (or unknown role) and other item kinds.
     /// Movies and episodes always get the subtitle window (.bazarr): named Subtitles (Bazarr)… when Bazarr is
-    /// connected (Settings → Connect → Bazarr), Subtitles… when it isn't (menuTitle). Delete works without Bazarr.
+    /// connected (Settings → Integrations → Bazarr), Subtitles… when it isn't (menuTitle). Delete works without Bazarr.
     nonisolated static func detailMenu(type: String?, admin: Bool?, bazarr: Bool = false) -> [Action] {
         guard admin == true, let type, detailTypes.contains(type) else { return [] }
         // Look for new subtitles: a one-click "Scan for new and updated files" (subtitle files added by hand), only

@@ -132,11 +132,11 @@ struct ClassicPosterCard: View {
     @EnvironmentObject var emby: Emby
     @AppStorage("accent") private var accentName = "red"
     let item: Item
-    // Settings → Libraries → Poster labels
+    // Settings → Home & Libraries → Poster labels
     @AppStorage("posterShowTitle") private var showTitle = true
     @AppStorage("posterShowYear") private var showYear = true
     @AppStorage("posterLabelAlign") private var labelAlign = "center"
-    // Settings → Appearance → Poster hover: Standard (default) or Living card
+    // Settings → General → Poster hover: Standard (default) or Living card
     @AppStorage(PosterHoverStyle.key) private var posterHoverStyle = PosterHoverStyle.defaultValue.rawValue
     var body: some View {
         NavigationLink(value: item) {
@@ -162,7 +162,7 @@ struct ClassicPosterCardFace: View {
     let showTitle: Bool
     let showYear: Bool
     let centered: Bool
-    /// Settings → Appearance → Poster hover is Living card (false: Standard, the body below unchanged)
+    /// Settings → General → Poster hover is Living card (false: Standard, the body below unchanged)
     var living = false
     @State private var hover = false
     /// Living card: the poster's own colour for the glow (nil: the accent until it's sampled)

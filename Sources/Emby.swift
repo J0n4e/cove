@@ -258,13 +258,13 @@ struct LibPref: Identifiable, Codable, Hashable {
 }
 
 /// The Activity section (stored id stays `NavOrder.nowPlaying`, so saved order/visibility survive): its visible
-/// name and its static icon in the top bar, sidebar, page title and Settings → Libraries.
+/// name and its static icon in the top bar, sidebar, page title and Settings → Home & Libraries.
 enum ActivitySection {
     static let title = "Activity"
     static let icon = "chart.bar.xaxis"
 }
 
-/// Where Favorites and Now Playing sit in the sidebar / top bar, set by moving them in Settings → Libraries.
+/// Where Favorites and Now Playing sit in the sidebar / top bar, set by moving them in Settings → Home & Libraries.
 /// Saved as one comma-separated order of library ids and the two section ids. Sections above the first
 /// library stay in their usual place after Home; the others follow the library just above them.
 enum NavOrder {
@@ -294,7 +294,7 @@ enum NavOrder {
     }
 
     /// One-time move (owner, v1.19.6): Activity becomes the last item of the top bar / sidebar. Later drags in
-    /// Settings → Libraries are kept.
+    /// Settings → Home & Libraries are kept.
     static func moveActivityLastOnce(_ d: UserDefaults = .standard) {
         let flag = "navOrderActivityLast1"
         guard !d.bool(forKey: flag) else { return }
@@ -1112,9 +1112,9 @@ final class Emby: ObservableObject {
     func loadHome() async -> [Row] {
         lastFailure = nil
         await ensureLibs()
-        // Settings → Libraries → Sections → Up Next row (on by default)
+        // Settings → Home & Libraries → Sections → Up Next row (on by default)
         let showUp = UserDefaults.standard.object(forKey: "showUpNextRow") as? Bool ?? true
-        // Libraries and saved views in Settings → Libraries' order (a view's Home box adds its row)
+        // Libraries and saved views in Settings → Home & Libraries' order (a view's Home box adds its row)
         let order = NavOrder.stored(server: server, libIds: libs.map(\.id))   // this server's order
         let views = SavedViewStore.load(from: SavedViewStore.defaultURL)
         let entries = SavedViewOrder.entries(order, libs: libs, views: views, server: server, home: true)

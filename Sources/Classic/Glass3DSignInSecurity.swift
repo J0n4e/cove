@@ -19,7 +19,7 @@ enum KeychainVaultText {
     }
 }
 
-/// Settings → Connect → Sign-in security: the Keychain switch and the devices signed in to this account.
+/// Settings → Servers → Sign-in security: the Keychain switch and the devices signed in to this account.
 struct SignInSecuritySection: View {
     @EnvironmentObject var emby: Emby
     @State private var vaultOn = KeychainVault.shared.isOn
@@ -27,10 +27,10 @@ struct SignInSecuritySection: View {
 
     var body: some View {
         PrefSection(title: "Sign-in security") {
-            PrefRow(label: "Storage") {
+            PrefRow(label: "Storage", hint: "macOS asks once after every update") {
                 Toggle(KeychainVaultText.toggle, isOn: Binding(get: { vaultOn }, set: { v in Task { await change(v) } }))
                     .disabled(working)
-            }
+            }.settingsAnchor("keychain")
             PrefNote(KeychainVaultText.note)
             if emby.loggedIn {
                 AccountDevicesRows(emby: emby).id(emby.server + "|" + emby.userId)
@@ -60,6 +60,7 @@ struct SignInSecuritySection: View {
 struct AccountDevicesRows: View {
     @EnvironmentObject var emby: Emby
     @StateObject private var model: AccountDevicesModel
+    @State private var showAll = false
 
     init(emby: Emby) {
         _model = StateObject(wrappedValue: AccountDevicesModel(jellyfin: emby.isJellyfin, userId: emby.userId, myDeviceId: emby.deviceId,
@@ -77,11 +78,16 @@ struct AccountDevicesRows: View {
                 } else if let e = model.error {
                     Text(e).coveFont(size: 12).foregroundColor(Glass3DTokens.Status.warning)
                 } else {
-                    ForEach(model.devices) { d in row(d) }
+                    ForEach(showAll ? model.devices : Array(model.devices.prefix(3))) { d in row(d) }
+                    if model.devices.count > 3 {
+                        Button(showAll ? "Show fewer" : "Show all (\(model.devices.count))") { showAll.toggle() }
+                            .buttonStyle(GlassButtonStyle(.secondary))
+                    }
                 }
             }
             .frame(maxWidth: 440, alignment: .leading)
         }
+        .settingsAnchor("devices")
         .task { await model.load() }
     }
 

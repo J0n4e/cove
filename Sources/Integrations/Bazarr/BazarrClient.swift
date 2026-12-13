@@ -262,8 +262,8 @@ enum BazarrAPI {
     nonisolated static func message(status: Int, action: Action, body: String? = nil) -> String? {
         switch status {
         case 200..<300: return nil
-        case 0: return "Couldn't reach Bazarr. Check the address in Settings \u{2192} Connect \u{2192} Bazarr."
-        case 401, 403: return "Bazarr refused the API key. Check it in Settings \u{2192} Connect \u{2192} Bazarr."
+        case 0: return "Couldn't reach Bazarr. Check the address in Settings \u{2192} Integrations \u{2192} Bazarr."
+        case 401, 403: return "Bazarr refused the API key. Check it in Settings \u{2192} Integrations \u{2192} Bazarr."
         case 404:
             if action == .test { return "No Bazarr answered at this address (not found). Check the address." }
             return "Bazarr doesn't know this title any more (not found)."

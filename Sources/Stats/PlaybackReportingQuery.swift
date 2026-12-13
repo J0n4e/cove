@@ -468,7 +468,7 @@ final class PlaybackReportingStore {
         try? FileManager.default.removeItem(at: Self.url(server: s))
     }
 
-    /// Settings → Storage → Clear.
+    /// Settings → Maintenance → Storage → Clear.
     func clear() {
         memory = [:]; lastSync = [:]; running = [:]
         generation += 1; revision += 1   // a read still running doesn't write the old rows back

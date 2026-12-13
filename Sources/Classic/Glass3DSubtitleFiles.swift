@@ -155,8 +155,11 @@ struct SubtitleFilesWindowView: View {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
                 ItemAdminHeader(title: "Subtitles", subtitle: files.item.Name)
                 ServerSubtitleFilesSection(files: files)
-                Text(SubtitleFilesAPI.connectNote).cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Text(SubtitleFilesAPI.connectNote).cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Settings") { SettingsLink.open("bazarr") }.buttonStyle(GlassButtonStyle(.secondary))
+                }
             }
             .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl)
         }

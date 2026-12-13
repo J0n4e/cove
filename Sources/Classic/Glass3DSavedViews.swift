@@ -217,7 +217,7 @@ struct AddedDaysCustomView: View {
     }
 }
 
-/// Right-click on a view's tab (top bar and sidebar). Views are moved in Settings → Libraries, like libraries.
+/// Right-click on a view's tab (top bar and sidebar). Views are moved in Settings → Home & Libraries, like libraries.
 struct SavedViewContextMenu: View {
     let view: SavedView
     @EnvironmentObject var emby: Emby

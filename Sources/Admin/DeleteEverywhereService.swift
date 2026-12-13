@@ -84,7 +84,7 @@ final class NexcrateConnection: ObservableObject {
         }
     }
 
-    static let unreachable = "Couldn't reach nexcrate. Check the address in Settings → Connect."
+    static let unreachable = "Couldn't reach nexcrate. Check the address in Settings → Integrations → nexcrate."
 
     /// GET /system: fills version and scopes; returns the status line.
     @discardableResult

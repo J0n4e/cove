@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Classic toolbar style (Settings → Appearance → Toolbar style, the default): the top bar exactly as before the
+// The Classic toolbar style (Settings → General → Toolbar style, the default): the top bar exactly as before the
 // Clean style existed: glossy 3D lettering, tab hover, the old glass, the old icons, the red streams count after
 // Activity's name with the unread dot inside its pill, and on a narrow window icons only, then sideways scrolling.
 // The Clean style lives in Glass3DToolbar.swift.
@@ -61,7 +61,7 @@ struct ClassicTopNavButtonsClassic: View {
         .tip(labels == "icons" ? title : "")   // names show on hover when only icons are shown
         .focusEffectDisabled()   // no blue keyboard-focus ring around a section
     }
-    /// Favorites or Activity, wherever Settings → Libraries placed it.
+    /// Favorites or Activity, wherever Settings → Home & Libraries placed it.
     @ViewBuilder func section(_ id: String) -> some View {
         if id == NavOrder.favorites { item("Favorites", "favorites", "heart.fill") }
         else if id == NavOrder.discover {
@@ -75,7 +75,7 @@ struct ClassicTopNavButtonsClassic: View {
     var body: some View {
         HStack(spacing: Glass3DTokens.Space.s) {
             item("Home", "home", "house.fill")
-            // Settings → Libraries' order: libraries, saved views (right-click: Edit…, Rename…, Delete…), sections
+            // Settings → Home & Libraries' order: libraries, saved views (right-click: Edit…, Rename…, Delete…), sections
             ForEach(SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server)) { e in
                 switch e {
                 case .section(let id): section(id)

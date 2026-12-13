@@ -167,8 +167,11 @@ struct ReportIssueView: View {
             Toggle("Attach debug log (tokens, addresses and IDs removed)", isOn: $attach)
                 .disabled(!logExists).coveFont(size: 13).foregroundColor(.white)
             if !DebugLog.enabled || !logExists {
-                Text("Turn on Settings → Playback → Debug log, reproduce the problem, then report.")
-                    .coveFont(size: 12).foregroundColor(.white.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Text("Turn on Settings → Maintenance → Advanced → Debug log, reproduce the problem, then report.")
+                        .coveFont(size: 12).foregroundColor(.white.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
+                    Button("Open") { SettingsLink.open("debugLog") }.buttonStyle(GlassButtonStyle(.secondary))
+                }
             }
             if let note { Text(note).coveFont(size: 12).foregroundColor(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true) }
             HStack { Spacer(); Button("Open GitHub report") { submit() }.buttonStyle(AboutButton(primary: true, accentName: accentName)) }

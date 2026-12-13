@@ -25,7 +25,7 @@ enum SubtitleFilesAPI {
     /// The ⋯ menu entry's name: it says whether Bazarr is connected.
     nonisolated static func menuTitle(bazarr: Bool) -> String { bazarr ? "Subtitles (Bazarr)\u{2026}" : "Subtitles\u{2026}" }
 
-    nonisolated static let connectNote = "Connect Bazarr in Settings \u{2192} Connect for search, sync, translate and repair."
+    nonisolated static let connectNote = "Connect Bazarr in Settings \u{2192} Integrations \u{2192} Bazarr for search, sync, translate and repair."
 
     nonisolated static func fileName(_ path: String) -> String {
         let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })

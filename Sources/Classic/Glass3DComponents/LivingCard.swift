@@ -1,13 +1,13 @@
 import AppKit
 import SwiftUI
 
-// Settings → Appearance → Poster hover. Standard (the default) is the poster hover as it always was: the 1.06 zoom,
+// Settings → General → Poster hover. Standard (the default) is the poster hover as it always was: the 1.06 zoom,
 // the lit glass edge and the accent glow. Living card is the option: the poster rises to 1.08× on a spring, a 1 pt
 // specular rim brightens, a soft glow in the poster's own dominant colour spreads around it, and the other posters
 // of the same row / grid step back a little. Both render paths (the AppKit library grid, PosterGridCell, and the
 // SwiftUI cards, ClassicPosterCardFace) branch on this one setting.
 
-/// Settings → Appearance → Poster hover (key "posterHoverStyle").
+/// Settings → General → Poster hover (key "posterHoverStyle").
 enum PosterHoverStyle: String, CaseIterable {
     case standard, living
 
@@ -207,7 +207,7 @@ struct LivingCardGroup: ViewModifier {
 }
 
 extension View {
-    /// A row or grid of poster cards (Settings → Appearance → Poster hover → Living card dims the others).
+    /// A row or grid of poster cards (Settings → General → Poster hover → Living card dims the others).
     func livingCardGroup() -> some View { modifier(LivingCardGroup()) }
 }
 

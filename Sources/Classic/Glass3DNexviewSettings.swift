@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings → Connect → Nexview: address + API token (sealed on this Mac). Used by Activity → Cleanup only
+/// Settings → Integrations → Nexview (admins): address + API token (sealed on this Mac). Used by Activity → Cleanup only
 /// ("Requested by" column, filters, sort). Model: Shared/NexviewRequests.swift, connection: Admin/NexviewService.swift.
 struct NexviewSettingsSection: View {
     @ObservedObject private var conn = NexviewConnection.shared
@@ -9,7 +9,7 @@ struct NexviewSettingsSection: View {
     @State private var testing = false
 
     var body: some View {
-        PrefSection(title: "Nexview") {
+        PrefSection(title: "Nexview", anchor: "nexview", status: conn.configured) {
             PrefRow(label: "Address") {
                 TextField("https://nexview.example.com", text: $addressDraft).textFieldStyle(.roundedBorder).frame(width: 260)
                     .onSubmit { conn.saveAddress(addressDraft) }
@@ -39,7 +39,7 @@ struct NexviewSettingsSection: View {
                     }
                 }
             }
-            PrefNote("Admins: Activity \u{2192} Cleanup shows who requested each title in Nexview, and can filter for requests the requester never watched. Make a token in Nexview under Profile \u{2192} Account \u{2192} Security \u{2192} API tokens (\u{201C}may only read\u{201D} is enough); the account must be a Nexview admin or approver. The token is kept sealed on this Mac.")
+            PrefNote("Activity \u{2192} Cleanup shows who requested each title. Read-only token from Nexview \u{2192} Profile \u{2192} Account \u{2192} Security.")
         }
         .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
     }
