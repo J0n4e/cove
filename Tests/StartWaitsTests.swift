@@ -22,7 +22,10 @@ final class StartWaitsTests: XCTestCase {
     func testStartIsNotGatedOnTheRendition() throws {
         let l = try source("Sources/Player/LegibleSubtitles.swift")
         // At the start the rendition is selected only once the video runs (switches mid-film select at once)
-        XCTAssertTrue(l.contains("self.selectLegibleWhenStarted(item, g.options[k], in: g, idx: idx, gen: gen)"))
+        // (Jellyfin first checks the track is ready: SubtitlePrewarm.swift, which then calls selectLegibleWhenStarted)
+        XCTAssertTrue(l.contains("self.selectWhenSubtitleReady(item, g.options[k], in: g, idx: idx, gen: gen)"))
+        let w = try source("Sources/Player/SubtitlePrewarm.swift")
+        XCTAssertTrue(w.contains("self.selectLegibleWhenStarted(item, option, in: g, idx: idx, gen: gen)"))
         let p = try source("Sources/PlayerModel.swift")
         XCTAssertTrue(p.contains("holdBackLegible(it, gen: gen)"))
         XCTAssertTrue(p.contains("watchStartWaits(p, gen: gen)"))
