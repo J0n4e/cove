@@ -1361,9 +1361,28 @@ final class Emby: ObservableObject {
     }
 
     /// Kills the server-side transcode (ffmpeg) and its temp segments for this playback.
-    func stopEncoding(_ s: PlaySession) async {
-        guard s.hls else { return }
-        await send("DELETE", "/Videos/ActiveEncodings?DeviceId=\(deviceId)&PlaySessionId=\(s.id)", on: s)
+    /// Best effort (5 s timeout, never throws); only for HLS playbacks (Transcode / Direct Stream): a Direct Play
+    /// file has no ffmpeg job. Always the session it is given, so a switch kills the OLD item's encode, not the new one.
+    /// Returns the logged line (nil for Direct Play) so tests can check a failure is reported, not thrown.
+    @discardableResult
+    func stopEncoding(_ s: PlaySession) async -> String? {
+        guard s.hls else { return nil }
+        let path = "/Videos/ActiveEncodings?DeviceId=\(deviceId)&PlaySessionId=\(s.id)"
+        var status = "failed"
+        if let url = URL(string: s.server + path) {
+            var r = URLRequest(url: url, timeoutInterval: 5)
+            r.httpMethod = "DELETE"
+            authorize(&r, token: s.token)
+            if let res = try? await Net.session.data(for: r) {
+                status = "\((res.1 as? HTTPURLResponse)?.statusCode ?? 0)"
+            }
+        }
+        let line = Self.transcodeStopLog(s.id, status: status)
+        DebugLog.write(line)
+        return line
+    }
+    static func transcodeStopLog(_ playSessionId: String, status: String) -> String {
+        "transcode: stopped encode for \(playSessionId): HTTP \(status)"
     }
 
     /// Why a progress report is sent (Emby's EventName: Pause, Unpause, TimeUpdate), so the server sees a paused
