@@ -238,18 +238,19 @@ final class TokenHygieneTests: XCTestCase {
     {"Items":[
      {"Id":"mac","Name":"Mac","AppName":"Cove","LastUserId":"U1","DateLastActivity":"2026-12-01T10:00:00Z"},
      {"Id":"tv","Name":"Living room","AppName":"Jellyfin Web","LastUserId":"u1","DateLastActivity":"2026-12-10T10:00:00Z"},
+     {"Id":"old","Name":"Old Mac","AppName":"Cove","LastUserId":"u1","DateLastActivity":"2026-11-01T10:00:00Z"},
      {"Id":"7","ReportedDeviceId":"phone","Name":"Phone","AppName":"Emby","LastUserId":"u2"}
     ]}
     """
 
     func testDeviceListFilterAndThisMac() {
         let l = AccountDevicesAPI.decode(Data(json.utf8), userId: "u1", myDeviceId: "mac")!
-        XCTAssertEqual(l.map(\.id), ["mac", "tv"], "only this user's devices, This Mac first")
+        XCTAssertEqual(l.map(\.id), ["mac", "old"], "only this user's Cove devices (no Jellyfin Web), This Mac first")
         XCTAssertTrue(l[0].isThisMac("mac"))
         XCTAssertFalse(l[1].isThisMac("mac"))
         XCTAssertEqual(AccountDevicesAPI.listPath(jellyfin: true, userId: "u1"), "/Devices?userId=u1")
-        XCTAssertEqual(AccountDevicesAPI.removePath(l[1], jellyfin: true), "/Devices?id=tv")
-        XCTAssertEqual(AccountDevicesAPI.removePath(l[1], jellyfin: false), "/Devices?Id=tv")
+        XCTAssertEqual(AccountDevicesAPI.removePath(l[1], jellyfin: true), "/Devices?id=old")
+        XCTAssertEqual(AccountDevicesAPI.removePath(l[1], jellyfin: false), "/Devices?Id=old")
     }
 
     @MainActor
@@ -280,6 +281,37 @@ final class TokenHygieneTests: XCTestCase {
         let msg = await m.signOut(m.devices[1])
         XCTAssertNil(msg)
         XCTAssertEqual(m.devices.map(\.id), ["mac"])
-        XCTAssertEqual(calls.last, "DELETE /Devices?Id=tv")
+        XCTAssertEqual(calls.last, "DELETE /Devices?Id=old")
+    }
+
+    @MainActor
+    func testBulkSignOutSkipsThisMac() async {
+        var calls: [String] = []
+        let m = AccountDevicesModel(jellyfin: true, userId: "u1", myDeviceId: "mac") { [json] method, path in
+            calls.append(method + " " + path)
+            return method == "GET" ? (Data(json.utf8), 200) : (nil, 204)
+        }
+        await m.load()
+        XCTAssertEqual(m.oldCove.map(\.id), ["old"])
+        let msg = await m.signOutOldCove()
+        XCTAssertNil(msg)
+        XCTAssertEqual(calls.filter { $0.hasPrefix("DELETE") }, ["DELETE /Devices?id=old"], "never This Mac, never other apps")
+        XCTAssertTrue(m.oldCove.isEmpty, "N = 0: the button hides")
+        XCTAssertEqual(m.devices.map(\.id), ["mac"])
+    }
+
+    func testOnlyCoveDevicesListed() {
+        let d = { (app: String) in AccountDevice(id: app, reportedId: app, name: app, appName: app, lastUserId: "u1", lastSeen: nil) }
+        let l = AccountDevicesAPI.filter([d("Cove"), d("Nexview"), d("Home Assistant"), d("Jellyfin Android")], userId: "u1", myDeviceId: "x")
+        XCTAssertEqual(l.map(\.appName), ["Cove"])
+        XCTAssertTrue(AccountDevicesAPI.oldCove([], myDeviceId: "x").isEmpty)
+    }
+
+    func testDevicesUIHasOneBulkButton() throws {
+        let t = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Classic/Glass3DSignInSecurity.swift"), encoding: .utf8)
+        XCTAssertTrue(t.contains("Sign out old Cove sign-ins"))
+        XCTAssertTrue(t.contains("No other Cove sign-ins"))
+        XCTAssertTrue(t.contains("if old.isEmpty"))
     }
 }

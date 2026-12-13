@@ -56,11 +56,13 @@ struct SignInSecuritySection: View {
     }
 }
 
-/// "Devices signed in to this account": app, device, last activity; This Mac marked; Sign out per device.
+/// "Cove sign-ins on this account": This Mac, then "Older Cove sign-ins: N" with ONE button that signs them all
+/// out (glass confirmation; never This Mac). Other apps' devices are not listed (owner).
 struct AccountDevicesRows: View {
     @EnvironmentObject var emby: Emby
     @StateObject private var model: AccountDevicesModel
-    @State private var showAll = false
+    @State private var showOld = false
+    @State private var working = false
 
     init(emby: Emby) {
         _model = StateObject(wrappedValue: AccountDevicesModel(jellyfin: emby.isJellyfin, userId: emby.userId, myDeviceId: emby.deviceId,
@@ -68,9 +70,8 @@ struct AccountDevicesRows: View {
     }
 
     var body: some View {
-        PrefRow(label: "Devices") {
-            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                Text("Devices signed in to this account").fontWeight(.semibold)
+        PrefRow(label: "Devices", hint: "Only Cove's own sign-ins") {
+            VStack(alignment: .trailing, spacing: Glass3DTokens.Space.s) {
                 if !model.loaded { Spinner().controlSize(.small) }
                 else if model.adminOnly {
                     Text(AccountDevicesAPI.adminOnlyText + " Ask an admin, or remove them in the server's Devices page.")
@@ -78,41 +79,43 @@ struct AccountDevicesRows: View {
                 } else if let e = model.error {
                     Text(e).coveFont(size: 12).foregroundColor(Glass3DTokens.Status.warning)
                 } else {
-                    ForEach(showAll ? model.devices : Array(model.devices.prefix(3))) { d in row(d) }
-                    if model.devices.count > 3 {
-                        Button(showAll ? "Show fewer" : "Show all (\(model.devices.count))") { showAll.toggle() }
-                            .buttonStyle(GlassButtonStyle(.secondary))
-                    }
+                    content
                 }
             }
-            .frame(maxWidth: 440, alignment: .leading)
+            .frame(maxWidth: 440, alignment: .trailing)
         }
         .settingsAnchor("devices")
         .task { await model.load() }
     }
 
-    private func row(_ d: AccountDevice) -> some View {
-        let mine = d.isThisMac(emby.deviceId)
-        return HStack(spacing: Glass3DTokens.Space.m) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(mine ? "This Mac" : d.name).fontWeight(.semibold)
-                Text([d.appName, mine ? d.name : "", d.lastSeen.map { ServerAdminDate.relative($0) } ?? ""]
-                        .filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
-                    .coveFont(size: 11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+    @ViewBuilder private var content: some View {
+        if let me = model.devices.first(where: { $0.isThisMac(emby.deviceId) }) {
+            Text("This Mac" + (me.lastSeen.map { " \u{00B7} " + ServerAdminDate.relative($0) } ?? "")).fontWeight(.semibold)
+        }
+        let old = model.oldCove
+        if old.isEmpty {
+            Text("No other Cove sign-ins").coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary)
+        } else {
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Button(showOld ? "Hide" : "Older Cove sign-ins: \(old.count)") { showOld.toggle() }.buttonStyle(.plainHand)
+                    .foregroundColor(Glass3DTokens.Grey.secondary)
+                Button("Sign out old Cove sign-ins (\(old.count))", role: .destructive) { Task { await signOutOld(old.count) } }
+                    .disabled(working)
             }
-            Spacer(minLength: 0)
-            if !model.adminOnly {
-                Button("Sign out", role: .destructive) { Task { await signOut(d, mine: mine) } }
+            if showOld {
+                ForEach(old) { d in
+                    Text([d.name, d.lastSeen.map { ServerAdminDate.relative($0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
+                        .coveFont(size: 11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                }
             }
         }
     }
 
-    private func signOut(_ d: AccountDevice, mine: Bool) async {
-        let name = mine ? "this Mac" : "\u{201C}\(d.name)\u{201D}"
-        guard await GlassMessage.confirm("Sign out \(name)?",
-                                         mine ? "Cove signs out of this server on this Mac." : "\(d.appName.isEmpty ? "The app" : d.appName) on that device has to sign in again.",
+    private func signOutOld(_ n: Int) async {
+        guard await GlassMessage.confirm("Sign out \(n) old Cove sign-in\(n == 1 ? "" : "s")?",
+                                         "Older Cove sign-ins on other Macs (or from before) have to sign in again. This Mac stays signed in.",
                                          confirm: "Sign out") else { return }
-        if mine { emby.logout(); SettingsWindow.close(); return }
-        if let m = await model.signOut(d) { GlassMessage.show("Not signed out", m) }
+        working = true; defer { working = false }
+        if let m = await model.signOutOldCove() { GlassMessage.show("Not all signed out", m) }
     }
 }
