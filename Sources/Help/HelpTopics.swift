@@ -477,6 +477,10 @@ enum HelpTopics {
                         .text("Turn on Write a player debug log, play the video that has the problem, then report it. The log is at ~/Library/Logs/Cove.log."),
                         .place("Settings → Playback → Troubleshooting"),
                     ]),
+                    HelpSection(heading: "Keychain trial", blocks: [
+                        .text("Test versions keep a copy of your sign-ins and keys in the macOS Keychain, next to Cove's own sealed copy. Cove never lets macOS show a Keychain prompt: if macOS wants permission (for example after an update), Cove quietly uses its own copy, switches the trial off and tells you once. Turning it off removes the Keychain copy; nothing is lost, because Cove's own copy is always kept."),
+                        .place("Settings → About → Advanced → Store sign-ins in the macOS Keychain (test)"),
+                    ]),
                     HelpSection(heading: "Sign out", blocks: [
                         .text("Sign out removes your sign-in for this server from this Mac and ends it on the server. If the server can't be reached, Cove says so: the sign-in may still be valid there, so remove this Mac in the server's Devices page."),
                         .place("Profile circle → Sign out"),

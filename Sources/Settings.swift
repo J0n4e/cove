@@ -391,7 +391,7 @@ enum InternalPrefs {
     static let keys: Set<String> = Set(["server", "token", "uid", "servers", "did", "importedEmbyFlix",
                                         "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key,
                                         NavOrder.legacyServersKey, NavOrder.legacyActiveKey, NavOrder.lastServerKey])
-                                    .union(secretKeys)
+                                    .union(secretKeys).union(KeychainTrial.stateKeys)
     static let prefixes = ["jellyfin-"]
     static func contains(_ key: String) -> Bool { keys.contains(key) || prefixes.contains { key.hasPrefix($0) } }
 }
@@ -530,6 +530,7 @@ struct AboutSettings: View {
         .alert(backupMessage ?? "", isPresented: Binding(get: { backupMessage != nil }, set: { if !$0 { backupMessage = nil } })) {
             Button("OK", role: .cancel) {}
         }
+        KeychainTrialSection()
         PrefSection(title: "Reset", last: true) {
             PrefRow(label: "Reset") { Button("Reset All Settings…", role: .destructive) { confirmReset = true } }
             PrefNote("Puts every setting back to its default. Your servers, sign-ins and keys are kept.")
@@ -539,6 +540,29 @@ struct AboutSettings: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Everything goes back to its default. You stay signed in, and Trakt, nexcrate, Nexview and Bazarr stay connected. Quit and reopen the app afterwards so the window starts fresh.")
+        }
+    }
+}
+
+/// Settings → About → Advanced: the Keychain trial switch and what happened so far.
+struct KeychainTrialSection: View {
+    @State private var on = KeychainTrial.shared.enabled
+    @State private var status = KeychainTrial.shared.statusLine
+    var body: some View {
+        PrefSection(title: "Advanced") {
+            PrefRow(label: "Sign-ins") {
+                Toggle("Store sign-ins in the macOS Keychain (test)", isOn: Binding(get: { on }, set: { v in
+                    on = v
+                    KeychainTrial.shared.setEnabled(v)
+                    status = KeychainTrial.shared.statusLine
+                }))
+            }
+            PrefRow(label: "Status") { Text(status).foregroundColor(Glass3DTokens.Grey.secondary) }
+            PrefNote("A trial: Cove keeps a copy of your sign-ins and keys in the macOS Keychain, next to its own sealed copy. If macOS ever asks for Keychain permission, Cove switches back by itself. Turning this off removes the Keychain copy and loses nothing.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: KeychainTrial.changed).receive(on: RunLoop.main)) { _ in
+            on = KeychainTrial.shared.enabled
+            status = KeychainTrial.shared.statusLine
         }
     }
 }
