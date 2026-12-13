@@ -479,6 +479,15 @@ enum HelpTopics {
                         .text("Turn on Write a player debug log, play the video that has the problem, then report it. The log is at ~/Library/Logs/Cove.log."),
                         .place("Settings → Playback → Troubleshooting"),
                     ]),
+                    HelpSection(heading: "Where sign-ins are kept", blocks: [
+                        .text("Cove's own storage (the default): sign-ins and keys are sealed in Cove's preferences with a key tied to this Mac. macOS never asks anything. It protects backups and copied files, but not against other programs running as you on this Mac."),
+                        .text("The macOS Keychain (Keep sign-ins in the macOS Keychain): sign-ins and keys move into ONE Keychain item and are removed from Cove's own storage. Other apps can't read them without asking you. Because Cove isn't signed by Apple, macOS asks once after every Cove update when Cove starts: click Always Allow. If you click Deny, Cove starts signed out and asks whether to sign in again, stop using the Keychain, or try again next start. Turning it off moves everything back first, then deletes the Keychain item (if macOS doesn't let Cove, delete \u{201C}eu.jonae.cove.vault\u{201D} in Keychain Access)."),
+                        .place("Settings \u{2192} Connect \u{2192} Sign-in security"),
+                    ]),
+                    HelpSection(heading: "Devices signed in to this account", blocks: [
+                        .text("Lists the apps and devices signed in with your account on this server, with their last activity; this Mac is marked This Mac. Sign out ends that device's sign-in after a confirmation; on This Mac it is the normal sign-out. Most servers let only admins see or sign out devices; otherwise Cove says so and hides the buttons. Signing out and removing a saved server also end Cove's sign-in on the server."),
+                        .place("Settings \u{2192} Connect \u{2192} Sign-in security"),
+                    ]),
                     HelpSection(heading: "Sign out", blocks: [
                         .text("Sign out removes your sign-in for this server from this Mac and ends it on the server. If the server can't be reached, Cove says so: the sign-in may still be valid there, so remove this Mac in the server's Devices page."),
                         .place("Profile circle → Sign out"),
