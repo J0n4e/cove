@@ -10,7 +10,12 @@ extension Notification.Name {
 /// admin edit of an item (pictures, metadata, identify, refresh). Only the changed item ids are touched.
 enum LiveRefresh {
     /// How long after a stop the pages ask the server again (it needs a moment to save the position).
-    nonisolated(unsafe) static var afterStopDelay: Double = 1.5
+    /// Tests set it to 0; read from the pages' tasks, so it is kept behind a lock.
+    static var afterStopDelay: Double {
+        get { afterStopDelayBox.current }
+        set { afterStopDelayBox.current = newValue }
+    }
+    private static let afterStopDelayBox = Locked<Double>(1.5)
 
     /// `items` with every item found in `fresh` replaced by its new copy; nil when none of them is there.
     static func replacing(_ items: [Item], with fresh: [String: Item]) -> [Item]? {

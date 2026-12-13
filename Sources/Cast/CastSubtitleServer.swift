@@ -183,6 +183,7 @@ enum CastLAN {
 
 #if canImport(Network)
 /// The HTTP server itself. Runs only while a cast with a text subtitle is on; all socket work on a private queue.
+// @unchecked: listener/token/vtt are confined to `queue`
 final class CastSubtitleServer: @unchecked Sendable {
     static let shared = CastSubtitleServer()
 

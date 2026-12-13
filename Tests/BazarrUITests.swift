@@ -98,7 +98,7 @@ final class BazarrUITests: XCTestCase {
     }
 
     func testLiveStopsOnSignOut() throws {
-        XCTAssertTrue(try source("Sources/Emby.swift").contains("BazarrLive.shared.stop(\"signed out\")"))
+        XCTAssertTrue(try source("Sources/Emby+Auth.swift").contains("BazarrLive.shared.stop(\"signed out\")"))
         XCTAssertTrue(try source("Sources/Classic/Glass3DProfileModel.swift").contains("BazarrLive.shared.install(emby)"))
     }
 

@@ -125,8 +125,7 @@ extension PlayerModel {
 }
 
 /// Once-guard for AVFoundation completion handlers
-final class SyncOnce: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-    func claim() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
+final class SyncOnce: Sendable {
+    private let done = Locked(false)
+    func claim() -> Bool { done.withLock { d in if d { return false }; d = true; return true } }
 }

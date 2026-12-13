@@ -888,6 +888,7 @@ final class PosterGridCell: NSCollectionViewItem {
 /// A poster's title or year drawn into a picture on a background queue, kept for when it scrolls by again.
 enum LabelPicture {
     /// Bounded by bytes: one title per poster of a 1,000+ item library would otherwise stay until memory pressure
+    // nonisolated(unsafe): immutable, and NSCache is thread-safe (it just isn't marked Sendable)
     nonisolated(unsafe) private static let cache: NSCache<NSString, CGImage> = {
         let c = NSCache<NSString, CGImage>(); c.totalCostLimit = 48 * 1024 * 1024; return c
     }()

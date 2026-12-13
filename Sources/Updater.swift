@@ -460,6 +460,7 @@ final class Updater: ObservableObject {
     /// Downloads to `dest` (moved there before the temporary file goes away), reporting bytes received / expected.
     nonisolated private static func download(_ url: URL, to dest: URL,
                                              progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> URLResponse {
+        // @unchecked: set before the task resumes and read in its completion handler, never at the same time
         final class Box: @unchecked Sendable { var obs: NSKeyValueObservation?; var tooLarge = false }
         let box = Box()
         return try await withCheckedThrowingContinuation { c in
@@ -685,7 +686,7 @@ struct LeaveBetaWindowView: View {
 }
 
 /// Update downloads follow redirects only to GitHub's download hosts over https (Updater.downloadHosts).
-final class UpdateRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class UpdateRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         let ok = Updater.isAllowedDownloadURL(request.url)

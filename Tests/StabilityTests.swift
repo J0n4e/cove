@@ -24,11 +24,11 @@ final class StabilityTests: XCTestCase {
     }
 
     func testBlurHashKeepsEarlierHashesPastOldLimit() {
-        BlurHash.lock.withLock { BlurHash.hashes.removeAll() }
+        BlurHash.hashes.withLock { $0.removeAll() }
         for i in 0..<2_500 { BlurHash.remember("id\(i)", "Primary", "h\(i)") }
         // The old code cleared everything at 2,000 entries
-        XCTAssertEqual(BlurHash.lock.withLock { BlurHash.hashes["id0|Primary"] }, "h0")
-        BlurHash.lock.withLock { BlurHash.hashes.removeAll() }
+        XCTAssertEqual(BlurHash.hashes.withLock { $0["id0|Primary"] }, "h0")
+        BlurHash.hashes.withLock { $0.removeAll() }
     }
 
     func testGridDiffAppendedTail() {

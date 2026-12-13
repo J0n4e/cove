@@ -126,7 +126,7 @@ final class CoveHelperFeaturesTests: XCTestCase {
         XCTAssertTrue(tab.contains("if model.config?.hasSubtitleWatcher == true { subtitleWatcherCard }"))
         XCTAssertTrue(try src("Sources/Classic/Glass3DCoveHelperCard.swift").contains("subtitleWatcherLine"))
         // Fallbacks stay independent of the plugin
-        let emby = try src("Sources/Emby.swift")
+        let emby = try src("Sources/Emby+Library.swift")
         XCTAssertTrue(emby.contains("withLocalResume"))
         XCTAssertFalse(emby.contains("resumeKeeper"))
         XCTAssertTrue(try src("Sources/Admin/ItemAdminAPI.swift").contains("Look for new subtitles"))
