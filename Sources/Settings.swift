@@ -391,7 +391,7 @@ enum InternalPrefs {
     static let keys: Set<String> = Set(["server", "token", "uid", "servers", "did", "importedEmbyFlix",
                                         "imageCacheTokenFree", "imageCacheNoHeaders", NewMediaStore.key,
                                         NavOrder.legacyServersKey, NavOrder.legacyActiveKey, NavOrder.lastServerKey])
-                                    .union(secretKeys).union(KeychainTrialLeftovers.keys)
+                                    .union(secretKeys).union(KeychainTrialLeftovers.keys).union([KeychainVault.modeKey])
     static let prefixes = ["jellyfin-"]
     static func contains(_ key: String) -> Bool { keys.contains(key) || prefixes.contains { key.hasPrefix($0) } }
 }
@@ -1139,6 +1139,7 @@ struct ServerSettings: View {
             PrefRow { Button("Add Server…") { emby.switchServer(); dismiss() } }
             PrefNote("Click a server's name to rename it. Connect switches Cove to that server. Add Server opens the sign-in screen.")
         }
+        SignInSecuritySection()     // Keychain storage + devices signed in (Glass3DSignInSecurity.swift)
         NexcrateSettingsSection()   // Delete… through nexcrate (Glass3DDeleteEverywhere.swift)
         NexviewSettingsSection()    // Cleanup's "Requested by" (Glass3DNexviewSettings.swift)
         BazarrSettingsSection()     // Subtitles (Bazarr)… for admins (Glass3DBazarrSettings.swift)

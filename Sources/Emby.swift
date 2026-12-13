@@ -629,6 +629,12 @@ final class Emby: ObservableObject {
         // Removing the server we're signed in to (Classic settings allow it) signs out first: its token is revoked
         if e.id == server.lowercased(), loggedIn { logout() }
         else if let t = e.token { revoke(server: e.url, token: t) }
+        // Other users' sign-ins kept for this server (profile menu → switch user) end on the server too
+        let others = TokenHygiene.otherUserTokens(server: e.url, skipping: e.token, ProfileUserStore.all())
+        for t in others { revoke(server: e.url, token: t, quiet: true) }
+        for k in ProfileUserStore.all().keys where ProfileUserStore.split(k)?.server == e.id {
+            if let p = ProfileUserStore.split(k) { ProfileUserStore.forget(server: e.url, userId: p.userId) }
+        }
         servers.removeAll { $0.id == e.id }
         saveServers()
         ImageCache.shared.clear()
@@ -640,16 +646,14 @@ final class Emby: ObservableObject {
     /// Ends the session on the server too, so the token stops working there (and leaves its Devices list).
     /// In the background: signing out must still work when the server can't be reached. When the server doesn't
     /// confirm it (offline, error), a short message says so, because the sign-in may still be valid there.
-    private func revoke(server s: String, token t: String) {
-        guard !t.isEmpty, let url = URL(string: s + "/Sessions/Logout") else { return }
-        var r = URLRequest(url: url, timeoutInterval: 10)
-        r.httpMethod = "POST"
+    func revoke(server s: String, token t: String, quiet: Bool = false) {
+        guard var r = TokenHygiene.logoutRequest(server: s, token: t) else { return }
         authorize(&r, token: t)
         let req = r
         Task.detached {
             let status = await Emby.revokeStatus(req)
-            guard !Emby.revokeConfirmed(status: status) else { return }
-            DebugLog.write("sign-out: the server didn't confirm the sign-out (\(status.map(String.init) ?? "no answer"))")
+            DebugLog.write("sign-out: revoke token, server answered \(status.map(String.init) ?? "no answer")")
+            guard !Emby.revokeConfirmed(status: status), !quiet else { return }
             await MainActor.run { GlassMessage.show(Emby.signOutUnconfirmedTitle, Emby.signOutUnconfirmedText) }
         }
     }
@@ -769,6 +773,26 @@ final class Emby: ObservableObject {
         syncPlay.attach(to: self)
         // The Keychain test's own switches/counters (UserDefaults only; Keychain items are never touched)
         KeychainTrialLeftovers.clean(in: d)
+        // Opt-in Keychain storage: a failed write shows a toast; a refused launch read asks once what to do
+        KeychainVault.shared.onWriteFailed = { [weak self] s in
+            Task { @MainActor in
+                self?.toast = Toast(text: "Couldn't save to the macOS Keychain (error \(s)). Cove tries again later.", icon: "key.fill")
+            }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            await self?.askAfterKeychainRefusal()
+        }
+    }
+
+    /// "macOS Keychain access was refused": shown once per launch, never repeated, Cove keeps working signed out.
+    func askAfterKeychainRefusal() async {
+        guard KeychainVault.shared.takeDeniedAlert() else { return }
+        let (i, _) = await GlassMessage.choose("Keychain access refused", KeychainVaultText.deniedText,
+                                               choices: ["Sign in again", "Stop using the Keychain", "Later"], offerDontAsk: false)
+        let choice = KeychainVaultText.choice(i)
+        KeychainVault.shared.handle(choice)
+        if choice == .signInAgain, !loggedIn { switchServer() }
     }
 
     /// The server lists Cove under Devices / Activity with this version: the installed app's own number

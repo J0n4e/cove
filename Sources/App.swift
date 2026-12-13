@@ -8,6 +8,7 @@ struct CoveApp: App {
     @AppStorage("accent") private var accent = "red"
     @AppStorage("bg") private var bg = "black"
     init() {
+        KeychainVault.shared.loadAtLaunch()   // opt-in Keychain: the ONE read per launch, before any data loads (macOS may ask here)
         ThemeMigration.run()     // first: Glass (and every other stored theme) → the one look, before any window
         Self.importEmbyFlixSettings()
         Self.scrubEmbyFlixTokens()
@@ -138,6 +139,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var repairQuitConfirmed = false
     /// "Wait" was just clicked: closing the question window (maybe the last one) must not quit right away.
     private var holdAfterWait = false
+
+    func applicationWillTerminate(_ notification: Notification) {
+        KeychainVault.shared.retryIfDirty()   // a Keychain write that failed earlier this launch
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Going to sleep mid-video: pause, so the position is reported and the server keeps the session
