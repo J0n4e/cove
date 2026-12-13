@@ -767,6 +767,19 @@ final class Emby: ObservableObject {
         if !server.isEmpty { Task { await refreshServerKind() } }
         updateImageAuth()      // didSet doesn't run inside init
         syncPlay.attach(to: self)
+        // Keychain trial: a one-time notice when it had to switch back (at launch or later)
+        NotificationCenter.default.addObserver(forName: KeychainTrial.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showKeychainNotice() }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.showKeychainNotice()
+        }
+    }
+
+    private func showKeychainNotice() {
+        guard let text = KeychainTrial.shared.takeNotice() else { return }
+        toast = Toast(text: text, icon: "key.fill")
     }
 
     /// The server lists Cove under Devices / Activity with this version: the installed app's own number
