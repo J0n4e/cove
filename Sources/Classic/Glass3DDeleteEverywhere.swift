@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Delete… UI (admins only): the Glass3D confirm window, the "Deleted · Undo" toast, the Recently deleted card
-// (Manage server → Libraries) and the nexcrate card in Settings → Connect.
+// (Manage server → Libraries) and the nexcrate card in Settings → Integrations.
 
 @MainActor
 enum DeleteEverywhereWindow {
@@ -339,7 +339,7 @@ struct ServerTrashTab: View {
     }
 }
 
-// MARK: - Settings → Connect: nexcrate
+// MARK: - Settings → Integrations: nexcrate
 
 struct NexcrateSettingsSection: View {
     @ObservedObject private var conn = NexcrateConnection.shared
@@ -349,7 +349,7 @@ struct NexcrateSettingsSection: View {
     @State private var testing = false
 
     var body: some View {
-        PrefSection(title: "nexcrate") {
+        PrefSection(title: "nexcrate", anchor: "nexcrate", status: conn.configured) {
             PrefRow(label: "Address") {
                 TextField("http://nas:8390", text: $addressDraft).textFieldStyle(.roundedBorder).frame(width: 260)
                     .onSubmit { conn.saveAddress(addressDraft) }
@@ -391,7 +391,7 @@ struct NexcrateSettingsSection: View {
                     }
                 }
             }
-            PrefNote("Admins: Delete\u{2026} on a movie, series, season or episode goes through nexcrate when it has the title \u{2014} its torrents leave qBittorrent and the files sit in nexcrate's recycle bin for 7 days, so you can Undo. Connect asks nexcrate for a key (read + request); confirm the code there. The key is kept sealed on this Mac.")
+            PrefNote("Delete\u{2026} goes through nexcrate: 7-day recycle bin with Undo. Key sealed on this Mac.")
         }
         .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
     }

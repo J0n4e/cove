@@ -334,7 +334,7 @@ struct PosterGrid: NSViewRepresentable {
             applyDim()
         }
 
-        /// Living card (Settings → Appearance → Poster hover): the poster `i` steps back while another one of this
+        /// Living card (Settings → General → Poster hover): the poster `i` steps back while another one of this
         /// grid is hovered. The grid's ONE hovered index decides it; never with Standard.
         func dims(_ i: Int) -> Bool {
             guard let h = hoverIndex, h != i else { return false }
@@ -488,7 +488,7 @@ final class PosterGridCell: NSCollectionViewItem {
     private var item: Item?
     private weak var emby: Emby?
     private(set) var hovered = false
-    /// Settings → Appearance → Poster hover is Living card (read in `show`)
+    /// Settings → General → Poster hover is Living card (read in `show`)
     private var living = false
     /// Living card: stepped back while another poster of the grid is hovered
     private var dimmed = false

@@ -1,7 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// Cove → About Cove: one line with the icon and name, what Cove is, two buttons and the license.
+/// Cove → About Cove: the icon and name, the version and build, What's New…, what Cove is, two buttons (GitHub,
+/// Report an issue) and the license. Settings has no About tab; its sidebar ends with a small version line.
 /// Laid out like the Nexview Mac app's About, in Cove's dark look and accent color.
 struct AboutView: View {
     @AppStorage("accent") private var accentName = "red"
@@ -25,6 +26,10 @@ struct AboutView: View {
                 Text("Version \(versionText.hasPrefix("v") ? String(versionText.dropFirst()) : versionText)")
                     .coveFont(size: 13).foregroundColor(Color.white.opacity(0.9))
                     .padding(.top, -4)
+                Button { WhatsNew.show() } label: {
+                    Text("What's New in Cove\u{2026}").coveFont(size: 12, weight: .semibold).foregroundColor(accent)
+                }
+                .buttonStyle(.plainHand)
                 Text("A native macOS client for Emby and Jellyfin. Found a bug or have an idea? Let us know on GitHub.")
                     .multilineTextAlignment(.center).coveFont(size: 14).foregroundColor(Color.white.opacity(0.95))
                     .fixedSize(horizontal: false, vertical: true)
@@ -110,29 +115,9 @@ struct CoveWindowBackground: ViewModifier {
 }
 extension View { func coveWindowBackground() -> some View { modifier(CoveWindowBackground()) } }
 
-/// A window that Esc and ⌘W close (About and Settings).
-/// Side windows also close by themselves when they lose focus (AutoCloseWindows.swift).
+/// A window that Esc and ⌘W close (About, Settings and every other side window).
+/// Side windows never close by themselves; only ✕, Esc or ⌘W close them (owner).
 final class PanelWindow: NSWindow {
-    /// Views holding unsaved changes or a running action (`.keepsWindowOpen`).
-    var keepOpenReasons: Set<String> = []
-    /// When the window was last brought on screen (ignore resigns during its own opening).
-    var shownAt: Date?
-    /// The side window that was in front when this one opened (it stays open while this one is in front).
-    weak var opener: PanelWindow?
-
-    override func makeKeyAndOrderFront(_ sender: Any?) {
-        if !isVisible {
-            shownAt = Date()
-            let key = NSApp.keyWindow as? PanelWindow
-            opener = key === self ? nil : key
-        }
-        AutoCloseMonitor.start()
-        super.makeKeyAndOrderFront(sender)
-    }
-    override func resignKey() {
-        super.resignKey()
-        AutoCloseMonitor.schedule(self)
-    }
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
     override func performKeyEquivalent(with ev: NSEvent) -> Bool {
         if ev.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
@@ -148,7 +133,7 @@ final class PanelWindow: NSWindow {
 enum AboutWindow {
     private static var window: NSWindow?
     /// Room for the icon, name, version, text, buttons and footer at the larger text sizes.
-    static let size = NSSize(width: 440, height: 370)   // owner: a little smaller (was 520×430)
+    static let size = NSSize(width: 440, height: 395)   // owner: compact (was 520×430); +25 for What's New…
 
     static func show() {
         if window == nil {

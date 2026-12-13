@@ -123,7 +123,7 @@ final class DeleteEverywhereTests: XCTestCase {
         XCTAssertEqual(perm.button, "Delete permanently")
         XCTAssertTrue(perm.warning!.contains("This is permanent")); XCTAssertNil(perm.hint)
         let noNex = N.confirmText(type: "Movie", scopeLine: "m", inNexcrate: false, configured: false, versionNames: [])
-        XCTAssertEqual(noNex.hint, "Connect nexcrate in Settings → Connect for a 7-day undo.")
+        XCTAssertEqual(noNex.hint, "Connect nexcrate in Settings → Integrations → nexcrate for a 7-day undo.")
         XCTAssertTrue(N.confirmText(type: "Episode", scopeLine: "e", inNexcrate: true, configured: true, versionNames: [], doubleEpisode: true)
             .bullets.contains { $0.contains("goes whole") })
         XCTAssertEqual(N.scopeLine(type: "Season", name: "Specials", seriesName: "GoT", index: 0, parentIndex: nil, indexEnd: nil, childCount: nil),

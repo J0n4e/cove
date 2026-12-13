@@ -23,7 +23,7 @@ final class Updater: ObservableObject {
     static let windowID = "softwareUpdate"
     /// The tag the user chose "Skip This Version" for; automatic checks don't offer it again.
     static let skippedKey = "SkippedUpdateVersion"
-    /// Settings → About → Updates → "Get beta versions" (off by default). On: pre-releases (vX.Y.Z-beta.N) are offered too.
+    /// Settings → Maintenance → Updates → "Get beta versions" (off by default). On: pre-releases (vX.Y.Z-beta.N) are offered too.
     static let betaKey = "betaUpdates"
     /// The official tag Settings' "Stay on this beta" was chosen for; automatic checks don't offer that switch again.
     static let skippedLeaveBetaKey = "SkippedLeaveBetaVersion"
@@ -569,7 +569,7 @@ final class Updater: ObservableObject {
     struct Err: Error { let msg: String; init(_ m: String) { msg = m } }
 }
 
-/// Settings → About row.
+/// Settings → Maintenance → Updates row (What's New is in Cove → About Cove).
 struct UpdateRow: View {
     @ObservedObject var up = Updater.shared
     @AppStorage("autoUpdateCheck") private var auto = true
@@ -629,8 +629,6 @@ struct UpdateRow: View {
                     }
                 }
             }
-            Button("What's New in Cove…") { WhatsNew.show() }
-                .buttonStyle(GlassButtonStyle(.secondary))
         }
     }
 }

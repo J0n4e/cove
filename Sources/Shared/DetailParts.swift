@@ -18,7 +18,7 @@ func parseDate(_ s: String?) -> Date? {
 struct CastTile: View {
     @EnvironmentObject var emby: Emby
     let p: Full.Person
-    @AppStorage("castSize") private var castSize = "normal"   // Settings → Libraries → Movie and show pages
+    @AppStorage("castSize") private var castSize = "normal"   // Settings → Home & Libraries → Advanced → Pages
     @State private var hover = false
     @Environment(\.classicGlass) private var classic   // Glass3D: outlined photo, Glass3D type
     var body: some View {

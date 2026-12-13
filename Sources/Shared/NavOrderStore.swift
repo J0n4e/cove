@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-// Settings → Libraries' order (libraries, Favorites/Activity, saved views) is kept PER SERVER, under
+// Settings → Home & Libraries' order (libraries, Favorites/Activity, saved views) is kept PER SERVER, under
 // "navOrder.<server>" where <server> is the server address lowercased without trailing "/" (the same identity
 // SavedServer.id and SavedViewMatch.sameServer use). Before this the order was one global "navOrder" string shared
 // by every server: sections are anchored after the library above them, and Emby and Jellyfin library ids differ,

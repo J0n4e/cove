@@ -86,7 +86,16 @@ enum CoveWindows {
     static func isOpen(_ id: String) -> Bool { windows[id]?.isVisible == true }
 
     static func show<V: View>(_ id: String, title: String, size: NSSize = NSSize(width: 520, height: 420), _ view: V) {
-        windows[id]?.close()
+        // Already open: bring that window to the front with the new content (never a second copy)
+        if let w = windows[id], w.isVisible {
+            let host = NSHostingView(rootView: view.tint(Theme.accent(UserDefaults.standard.string(forKey: "accent") ?? "red"))
+                .preferredColorScheme(.dark).focusEffectDisabled().padding(.top, Glass3DTokens.Space.xl))
+            host.sizingOptions = []
+            CoveWindowLook.applyGlass(w, content: host, size: w.contentRect(forFrameRect: w.frame).size)
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
+            return
+        }
         let accent = UserDefaults.standard.string(forKey: "accent") ?? "red"
         // The same glass + fixed 75% background fill as Settings and About (owner); fixed size, no auto-sizing
         let host = NSHostingView(rootView: view.tint(Theme.accent(accent)).preferredColorScheme(.dark).focusEffectDisabled()

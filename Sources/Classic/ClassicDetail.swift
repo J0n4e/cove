@@ -181,7 +181,7 @@ struct ClassicBackdrop: View {
 struct ClassicCastTile: View {
     @EnvironmentObject var emby: Emby
     let p: Full.Person
-    @AppStorage("castSize") private var castSize = "normal"   // Settings → Libraries → Movie and show pages
+    @AppStorage("castSize") private var castSize = "normal"   // Settings → Home & Libraries → Movie and show pages
     @State private var hover = false
     /// Portrait (2:3) photo size per Settings cast size.
     static func photoSize(_ size: String) -> CGSize { size == "large" ? CGSize(width: 132, height: 198) : CGSize(width: 96, height: 144) }
@@ -246,17 +246,17 @@ struct ClassicDetailView: View {
         _model = StateObject(wrappedValue: DetailModel(item: item))
     }
     @AppStorage("accent") private var accentName = "red"   // episode cards' hover glow
-    @AppStorage("moviePage") private var moviePage = "banner"   // Settings → Libraries → Movie page
+    @AppStorage("moviePage") private var moviePage = "banner"   // Settings → Home & Libraries → Movie page
     @AppStorage("episodeSubLang") private var epSubLang = ""
     @AppStorage("subAlways") private var subAlwaysOn = false
     @AppStorage("subLang") private var prefSubLang = "english"
     /// First entry of the Subtitles menu: the preferred language when that setting is on, otherwise Off.
     var defaultSubLabel: String { subAlwaysOn ? prefSubLang.capitalized : "Off" }
-    // Shared with Settings → Libraries → Episode layout and the Glass theme: "row", "grid" or "list"
+    // Shared with Settings → Home & Libraries → Episode layout and the Glass theme: "row", "grid" or "list"
     @AppStorage("episodeLayoutTV") private var epLayout = "row"
-    @AppStorage("seasonLayoutTV") private var seasonLayout = "row"   // Settings → Libraries → Season layout
-    @AppStorage("showEpisodeDescription") private var showEpDesc = true   // Settings → Libraries → Series
-    @AppStorage("similarLayout") private var similarLayout = "row"   // "row", "grid" or "list"; also in Settings → Libraries
+    @AppStorage("seasonLayoutTV") private var seasonLayout = "row"   // Settings → Home & Libraries → Season layout
+    @AppStorage("showEpisodeDescription") private var showEpDesc = true   // Settings → Home & Libraries → Series
+    @AppStorage("similarLayout") private var similarLayout = "row"   // "row", "grid" or "list"; also in Settings → Home & Libraries
 
     /// Season layout → Cards: the show opens on a banner as big as Home's, the season deck in its bottom-right corner
     /// Decided by the setting alone (not by the seasons, which load a moment later), so the page never shows the

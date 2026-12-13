@@ -100,7 +100,8 @@ enum ItemAdminWindows {
     private static var windows: [String: NSWindow] = [:]
 
     static func show<V: View>(_ id: String, title: String, size wanted: NSSize, emby: Emby, _ view: V) {
-        windows[id]?.close()
+        // Already open for this item: bring it to the front (keeps its edits; never a second copy)
+        if let w = windows[id], w.isVisible { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); return }
         // Never taller than the screen's free area (owner: the editor's Save row was cut off at the bottom)
         let free = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? wanted.height
         let size = NSSize(width: wanted.width, height: min(wanted.height, free - 60))

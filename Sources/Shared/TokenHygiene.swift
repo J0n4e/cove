@@ -57,8 +57,17 @@ enum AccountDevicesAPI {
         return filter(all, userId: userId, myDeviceId: myDeviceId)
     }
 
+    /// Only Cove's own sign-ins (AppName "Cove"): other apps (Nexview, Home Assistant, Jellyfin Web…) are not
+    /// Cove's to manage (owner).
+    static func isCove(_ d: AccountDevice) -> Bool { d.appName.trimmingCharacters(in: .whitespaces).lowercased() == "cove" }
+
+    /// The older Cove sign-ins of this account: every Cove device except This Mac.
+    static func oldCove(_ devices: [AccountDevice], myDeviceId: String) -> [AccountDevice] {
+        devices.filter { isCove($0) && !$0.isThisMac(myDeviceId) }
+    }
+
     static func filter(_ all: [AccountDevice], userId: String, myDeviceId: String) -> [AccountDevice] {
-        let mine = all.filter { $0.lastUserId.map { $0.lowercased() == userId.lowercased() } ?? false }
+        let mine = all.filter { isCove($0) && ($0.lastUserId.map { $0.lowercased() == userId.lowercased() } ?? false) }
         return mine.sorted { a, b in
             let am = a.isThisMac(myDeviceId), bm = b.isThisMac(myDeviceId)
             if am != bm { return am }
@@ -117,5 +126,17 @@ final class AccountDevicesModel: ObservableObject {
         guard (200..<300).contains(st) else { return "The server didn't sign it out (\(st == 0 ? "no answer" : "error \(st)"))." }
         devices.removeAll { $0.id == dev.id }
         return nil
+    }
+
+    /// The older Cove sign-ins (never This Mac).
+    var oldCove: [AccountDevice] { AccountDevicesAPI.oldCove(devices, myDeviceId: myDeviceId) }
+
+    /// Signs out every older Cove sign-in, one DELETE each; This Mac is never touched. nil = all done.
+    func signOutOldCove() async -> String? {
+        var failure: String?
+        for d in oldCove {
+            if let m = await signOut(d) { failure = m; if adminOnly { break } }
+        }
+        return failure
     }
 }

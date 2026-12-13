@@ -48,7 +48,7 @@ final class AllButtonsGlassTests: XCTestCase {
         XCTAssertTrue(t.contains(".keyboardShortcut(.defaultAction)"), "Return = Cancel, as the old alert")
         XCTAssertTrue(t.contains(".onExitCommand { answer(false) }"), "Esc cancels")
         XCTAssertTrue(try src("Security.swift").contains("await GlassMessage.confirm("))
-        XCTAssertTrue(try src("Settings.swift").contains("GlassMessage.show(\"Couldn't reach"))
+        XCTAssertTrue(try src("Settings/ServersTab.swift").contains("GlassMessage.show(\"Couldn't reach"))
     }
 
     /// The buttons this round moved onto the glass family stay there.
@@ -56,8 +56,8 @@ final class AllButtonsGlassTests: XCTestCase {
         let expect: [(String, String)] = [
             ("RatingButton.swift", "Button(\"Clear Rating\") { pick(0) }.buttonStyle(GlassButtonStyle(.secondary))"),
             ("Trailer.swift", "Label(\"Watch on YouTube\", systemImage: \"arrow.up.right.square\").classicGlassPill(size: 34, iconOnly: false)"),
-            ("Settings.swift", ".buttonStyle(HoverButton(backing: true)).tip(\"Remove this server and its sign-in\")"),
-            ("Settings.swift", ".buttonStyle(HoverButton(backing: true)).tip(\"Copy\")"),
+            ("Settings/ServersTab.swift", ".buttonStyle(HoverButton(backing: true)).tip(\"Remove this server and its sign-in\")"),
+            ("Settings/IntegrationsTab.swift", ".buttonStyle(HoverButton(backing: true)).tip(\"Copy\")"),
             ("Classic/Glass3DCast.swift", ".buttonStyle(HoverButton(backing: true)).helpLabel(\"Dismiss\")"),
             ("Classic/Glass3DPlayerPanels.swift", ".buttonStyle(HoverButton(backing: true)).helpLabel(\"Back\")"),
             ("Classic/Glass3DServerLibraries.swift", ".buttonStyle(HoverButton(backing: true)).help(\"Remove this folder from the library\")"),

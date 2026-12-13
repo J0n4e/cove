@@ -42,7 +42,7 @@ final class BazarrUITests: XCTestCase {
         XCTAssertTrue(s.contains("if profile.admin == true {"))
         XCTAssertTrue(s.contains("Follow Bazarr changes live"))
         XCTAssertTrue(s.contains("Test connection"))
-        XCTAssertTrue(try source("Sources/Settings.swift").contains("BazarrSettingsSection()"))
+        XCTAssertTrue(try SettingsSource.all().contains("BazarrSettingsSection()"))
         // Live status line words
         XCTAssertTrue(try source("Sources/Integrations/Bazarr/BazarrLive.swift").contains("\"Checking every 30 s\""))
     }
@@ -106,7 +106,7 @@ final class BazarrUITests: XCTestCase {
         let t = HelpTopics.all.first { $0.id == "bazarr" }
         XCTAssertEqual(t?.group, .admin)
         let body = t?.bodyText ?? ""
-        for w in ["Settings → Connect → Bazarr", "Subtitles (Bazarr)…", "Sync…", "Translate…", "Search missing", "Scan disk",
+        for w in ["Settings → Integrations → Bazarr", "Subtitles (Bazarr)…", "Sync…", "Translate…", "Search missing", "Scan disk",
                   "Manual search", "Not in Bazarr", "own folder", "Checking every 30 s"] {
             XCTAssertTrue(body.contains(w), w)
         }

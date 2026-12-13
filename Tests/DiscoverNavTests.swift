@@ -68,7 +68,7 @@ final class DiscoverNavTests: XCTestCase {
         XCTAssertTrue(classicRoot.contains("sel == DiscoverSection.navId { ClassicDiscoverView() }"), "the page")
         // The Clean bar's tabs (and the ⋯ More menu, the gliding pill) come from the same entries list
         XCTAssertTrue(classicRoot.contains(".tabPillAnchor(e.id)"))
-        let settings = try src("Sources/Settings.swift")
+        let settings = try SettingsSource.all()
         XCTAssertTrue(settings.contains("NavOrder.discover"), "Settings → Libraries lists it")
         XCTAssertTrue(settings.contains("discoverOptions()"))
         let help = HelpTopics.all.first { $0.id == "discover" }

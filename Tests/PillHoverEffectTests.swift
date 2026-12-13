@@ -58,7 +58,7 @@ final class PillHoverEffectTests: XCTestCase {
     }
 
     func testSettingIsInAppearance() throws {
-        let s = try source("Sources/Settings.swift")
+        let s = try SettingsSource.all()
         XCTAssertTrue(s.contains("PrefRow(label: \"Pill hover\")"))
         XCTAssertTrue(s.contains("Toggle(\"Soft press\", isOn: $pillSoftPress)"))
         XCTAssertTrue(s.contains("PillHoverPreview()"))

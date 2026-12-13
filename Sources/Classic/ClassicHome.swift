@@ -474,7 +474,7 @@ struct ClassicResumeCard: View {
     }
 }
 
-/// Settings → Home → Banner → Navigation: "deck" (Cards, the stacked previews; default) or "bullets" (dots).
+/// Settings → Home & Libraries → Banner → Navigation: "deck" (Cards, the stacked previews; default) or "bullets" (dots).
 enum Glass3DBannerNav {
     static let key = "classicBannerNav"
     static let defaultValue = "deck"

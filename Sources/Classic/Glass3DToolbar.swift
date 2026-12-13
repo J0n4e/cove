@@ -41,7 +41,7 @@ extension Glass3DTokens {
 
 // MARK: - Pure decisions (tested)
 
-/// Settings → Appearance → Toolbar style. Classic (default) = the toolbar as it always was; Clean = crisp labels,
+/// Settings → General → Toolbar style. Classic (default) = the toolbar as it always was; Clean = crisp labels,
 /// steady glass, unified icons, soft selected capsule, Activity markers on the icon and the More (⋯) menu.
 enum ToolbarStyle: String, CaseIterable {
     case classic, clean
@@ -246,7 +246,7 @@ struct ToolbarItemLabel: View {
         .fixedSize()
         .padding(.horizontal, Glass3DTokens.Space.l).frame(height: t.itemHeight)
         .modifier(ToolbarCapsuleLayer(on: on, hover: hover, barPill: barPill))
-        .pillHoverEffect(hover: hover, in: Capsule())   // on top of the hover fill (Settings → Appearance → Pill hover)
+        .pillHoverEffect(hover: hover, in: Capsule())   // on top of the hover fill (Settings → General → Pill hover)
         .contentShape(Capsule())
         .onHover { h in withAnimation(Glass3DTokens.Motion.fast) { hover = h } }
     }

@@ -6,7 +6,7 @@ import Foundation
 // taken when it equals the original once diacritics are stripped; anything else keeps the original.
 // Request building, parsing and checking are pure (tested in Tests/SubtitleRepairTests.swift).
 
-/// The optional Gemini key (Settings → Connect → Bazarr), sealed on this Mac, never in a settings file.
+/// The optional Gemini key (Settings → Subtitles → Repair), sealed on this Mac, never in a settings file.
 enum GeminiKey {
     nonisolated static let name = "geminiApiKey"
     static var value: String? { SealedPrefs.get(name) }
@@ -234,7 +234,7 @@ enum GeminiAPI {
         case 0: return "Couldn't reach Gemini."
         case -1: return "Gemini took too long to answer."
         case 400 where text.contains("API_KEY_INVALID") || text.lowercased().contains("api key not valid"),
-             401, 403: return "Gemini refused the key. Check it in Settings \u{2192} Connect \u{2192} Bazarr."
+             401, 403: return "Gemini refused the key. Check it in Settings \u{2192} Subtitles \u{2192} Repair."
         case 429: return "Gemini's free limit is used up for now. Try again later, or repair with the built-in word list."
         default: return "Gemini answered with error \(status)."
         }

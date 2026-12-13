@@ -12,14 +12,14 @@ final class HomeModel: ObservableObject {
 
     private weak var emby: Emby?
     private let loader: (() async -> [Row])?
-    /// Settings → Home → Banner shows: the banner's own titles (nil = use the rows). Tests stub both closures.
+    /// Settings → Home & Libraries → Banner shows: the banner's own titles (nil = use the rows). Tests stub both closures.
     private let heroLoader: ((BannerSource) async -> [Item]?)?
     private let sourceProvider: () -> BannerSource
     @Published private(set) var heroSource: BannerSource
     @Published private(set) var heroFetched: [Item]?
     private let defaultsObserver = ObserverToken()
 
-    // Settings → Home → Banner → Refresh banner: a fresh set every N minutes while Cove stays open.
+    // Settings → Home & Libraries → Banner → Refresh banner: a fresh set every N minutes while Cove stays open.
     /// Which rotation of the Home rows the banner shows ("From Home rows"; 0 = today's first two per row).
     @Published private(set) var heroRound = 0
     /// Bumped whenever a refresh swaps the banner's set; the banner views use it as their id, so the new

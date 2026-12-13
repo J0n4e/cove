@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-// Opt-in "Keep sign-ins in the macOS Keychain" (Settings → Connect → Sign-in security).
+// Opt-in "Keep sign-ins in the macOS Keychain" (Settings → Servers → Sign-in security).
 // When on, every sealed secret (InternalPrefs.secretKeys) lives ONLY in ONE generic-password Keychain item
 // (service "eu.jonae.cove.vault", account "secrets") as a JSON dictionary: no sealed copy stays in the preferences.
 // The item is read ONCE per launch (early, at app start; macOS may ask there), then served from memory.

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings → Home → Banner → Banner shows: where the Home banner (both themes) takes its titles from.
+/// Settings → Home & Libraries → Home → Banner shows: where the Home banner (both themes) takes its titles from.
 enum BannerSource: String, CaseIterable {
     case rows, newest, random, favorites
     static let key = "bannerSource"

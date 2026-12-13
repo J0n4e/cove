@@ -60,7 +60,7 @@ final class SyncPlayService: ObservableObject {
     private let makeTransport: (URLRequest) -> SocketTransport
     private let sleep: (TimeInterval) async throws -> Void
     private let log: (String) -> Void
-    /// Settings → Playback → Live connection to the server (default on)
+    /// Settings → Servers → Advanced → Live connection to the server (default on)
     private let liveSetting: () -> Bool
     nonisolated static let liveSocketKey = "jellyfinLiveSocket"
     nonisolated static func liveSocketDefault() -> Bool { UserDefaults.standard.object(forKey: liveSocketKey) as? Bool ?? true }
@@ -169,7 +169,7 @@ final class SyncPlayService: ObservableObject {
                 self.update(c, isJellyfin: j && known)
             }
             .store(in: &bag)
-        // Settings → Playback → Live connection: start or stop the socket right away
+        // Settings → Servers → Advanced → Live connection: start or stop the socket right away
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .map { _ in SyncPlayService.liveSocketDefault() }
             .removeDuplicates()

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings → Home → Banner → Refresh banner: how often the Home banner (both themes) picks a fresh set of
+/// Settings → Home & Libraries → Advanced → Refresh banner: how often the Home banner (both themes) picks a fresh set of
 /// titles while Cove stays open. 0 = only when Home loads (the original behaviour).
 enum BannerRefresh {
     static let key = "bannerRefresh"
