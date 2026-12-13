@@ -12,6 +12,7 @@ struct BazarrSettingsSection: View {
     @State private var keyDraft = ""
     @State private var testing = false
     @State private var addressError: String?
+    @State private var testedAt: Date?
 
     var body: some View {
         Group { content }
@@ -20,30 +21,41 @@ struct BazarrSettingsSection: View {
 
     @ViewBuilder private var content: some View {
         if profile.admin == true {
-            PrefSection(title: "Bazarr", anchor: "bazarr", status: conn.configured) {
-                PrefRow(label: "Address") {
-                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
-                        TextField("https://bazarr.example.com", text: $addressDraft).textFieldStyle(.roundedBorder).frame(width: 260)
-                            .onSubmit { addressError = conn.saveAddress(addressDraft) }
-                        if let addressError {
-                            Text(addressError).cvFont(12).foregroundColor(Glass3DTokens.Status.warning)
-                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
-                        }
+            FormCard(title: "Bazarr", status: status) {
+                FormField(label: "Address") {
+                    FormTextField(placeholder: "https://bazarr.example.com", text: $addressDraft) { addressError = conn.saveAddress(addressDraft) }
+                }
+                if let addressError { FormMessage(text: addressError, warning: true) }
+                FormField(label: "API key") {
+                    FormSecretField(saved: conn.hasKey, placeholder: "Bazarr's API key", draft: $keyDraft,
+                                    canSave: BazarrAPI.normalizedAddress(addressDraft) != nil) { save() }
+                }
+                if !conn.configured, let s = conn.status { FormMessage(text: s) }
+                FormButtonRow(note: conn.hasKey ? "Key sealed on this Mac" : nil) {
+                    if conn.configured {
+                        Button(testing ? "Testing\u{2026}" : "Test connection") {
+                            if conn.saveAddress(addressDraft) != nil { return }
+                            runTest()
+                        }.disabled(testing)
+                        Button("Disconnect") { conn.disconnect(); testedAt = nil }.buttonStyle(FormDangerButtonStyle())
                     }
                 }
-                PrefRow(label: "API key") {
-                    HStack(spacing: Glass3DTokens.Space.s) {
-                        SecureField(conn.hasKey ? "Saved \u{2014} paste a new one to replace it" : "Bazarr's API key", text: $keyDraft)
-                            .textFieldStyle(.roundedBorder).frame(width: 260)
-                        Button("Save") { save() }
-                            .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || BazarrAPI.normalizedAddress(addressDraft) == nil)
-                    }
-                }
-                BazarrStatusRow(conn: conn, testing: $testing, addressDraft: addressDraft)
-                PrefNote("A title's \u{22EF} \u{2192} Subtitles (Bazarr)\u{2026} opens Bazarr for it. Key sealed on this Mac; https outside your home network.")
+                FormHint("A title's \u{22EF} \u{2192} Subtitles (Bazarr)\u{2026} opens Bazarr for it \u{00B7} https needed outside your home network")
             }
+            .settingsAnchor("bazarr")
             .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
         }
+    }
+
+    /// "Connected · Bazarr 1.6.2 · tested 2 min ago" (the last test's answer) / "Not set up".
+    private var status: FormStatus {
+        guard conn.configured else { return .connected(false) }
+        return FormStatus(on: true, text: FormKit.testedText(conn.status ?? "Connected", minutesAgo: FormKit.minutes(since: testedAt)))
+    }
+
+    private func runTest() {
+        testing = true
+        Task { await conn.test(); testing = false; testedAt = Date(); BazarrLive.shared.evaluate() }
     }
 
     /// Refused for a public plain-http address (the key would travel unencrypted): nothing is saved.
@@ -52,32 +64,7 @@ struct BazarrSettingsSection: View {
         if addressError != nil { return }
         conn.setKey(keyDraft); keyDraft = ""
         addressDraft = conn.address
-        testing = true
-        Task { await conn.test(); testing = false; BazarrLive.shared.evaluate() }
-    }
-}
-
-/// Status + Test connection / Disconnect.
-private struct BazarrStatusRow: View {
-    @ObservedObject var conn: BazarrConnection
-    @Binding var testing: Bool
-    let addressDraft: String
-    var body: some View {
-        PrefRow(label: "Status") {
-            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                Text(conn.status ?? (conn.configured ? "Saved \u{2014} click Test connection" : "Not connected"))
-                    .foregroundColor(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
-                if conn.configured {
-                    HStack(spacing: Glass3DTokens.Space.s) {
-                        Button(testing ? "Testing\u{2026}" : "Test connection") {
-                            if conn.saveAddress(addressDraft) != nil { return }
-                            testing = true; Task { await conn.test(); testing = false }
-                        }.disabled(testing)
-                        Button("Disconnect") { conn.disconnect() }
-                    }
-                }
-            }
-        }
+        runTest()
     }
 }
 
@@ -103,7 +90,7 @@ struct BazarrLiveSection: View {
     }
 }
 
-/// Settings → Subtitles → Repair (admins): the optional Gemini key used by subtitle Repair.
+/// Settings → Subtitles → Repair (admins): the optional Gemini key used by subtitle Repair (a form card).
 struct GeminiRepairSection: View {
     @ObservedObject private var profile = ProfileModel.shared
     @EnvironmentObject private var emby: Emby
@@ -112,10 +99,9 @@ struct GeminiRepairSection: View {
     var body: some View {
         Group {
             if profile.admin == true {
-                PrefSection(title: "Repair", anchor: "gemini") {
-                    GeminiKeyRow(draft: $draft)
-                }
-                .keepsWindowOpen(!draft.isEmpty)
+                GeminiKeyRow(draft: $draft)
+                    .settingsAnchor("gemini")
+                    .keepsWindowOpen(!draft.isEmpty)
             }
         }
         .onAppear { profile.refreshIfUnknown(emby) }
@@ -124,33 +110,34 @@ struct GeminiRepairSection: View {
 
 /// "Gemini API key (optional)": only Subtitle Repair uses it (missing Romanian diacritics with AI). Sealed on
 /// this Mac (GeminiKey), never in a settings file (InternalPrefs.secretKeys), never logged; Test asks Google's
-/// models list with the key in the x-goog-api-key header.
+/// models list with the key in the x-goog-api-key header. Drawn as the Repair form card.
 struct GeminiKeyRow: View {
     @Binding var draft: String
     @State private var isSet = GeminiKey.isSet
     @State private var status: String?
     @State private var testing = false
+    @State private var testedAt: Date?
+    @State private var works = false
+
+    private var header: FormStatus {
+        guard isSet else { return FormStatus(on: false, text: "No key \u{00B7} word list") }
+        return FormStatus(on: true, text: FormKit.testedText(works ? "Key works" : "Key saved", minutesAgo: FormKit.minutes(since: testedAt)))
+    }
 
     var body: some View {
-        PrefRow(label: "Gemini API key") {
-            VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
-                HStack(spacing: Glass3DTokens.Space.s) {
-                    SecureField(isSet ? "Saved \u{2014} paste a new one to replace it" : "Gemini API key (optional)", text: $draft)
-                        .textFieldStyle(.roundedBorder).frame(width: 260)
-                    Button("Save") { save() }.disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                HStack(spacing: Glass3DTokens.Space.s) {
-                    Button(testing ? "Testing\u{2026}" : "Test") { test() }.disabled(testing || (!isSet && draft.isEmpty))
-                    if isSet { Button("Remove") { GeminiKey.set(nil); isSet = false; status = "Removed." } }
-                }
-                .buttonStyle(GlassButtonStyle(.secondary))
-                if let status {
-                    Text(status).cvFont(12).foregroundColor(.white.opacity(0.85))
-                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
-                }
-                Text(GeminiSettingsText.note).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
+        FormCard(title: "Repair", status: header) {
+            FormField(label: "Gemini key") {
+                FormSecretField(saved: isSet, placeholder: "Gemini API key (optional)", draft: $draft) { save() }
             }
+            if let status { FormMessage(text: status) }
+            FormButtonRow(note: isSet ? "Key sealed on this Mac" : nil) {
+                Button(testing ? "Testing\u{2026}" : "Test connection") { test() }.disabled(testing || (!isSet && draft.isEmpty))
+                if isSet {
+                    Button("Remove") { GeminiKey.set(nil); isSet = false; works = false; testedAt = nil; status = "Removed." }
+                        .buttonStyle(FormDangerButtonStyle())
+                }
+            }
+            FormHint(GeminiSettingsText.note)
         }
         .keepsWindowOpen(testing)
     }
@@ -167,6 +154,8 @@ struct GeminiKeyRow: View {
         Task { @MainActor in
             let err = await GeminiClient.test(key: key)
             status = err ?? "The key works."
+            works = err == nil
+            testedAt = Date()
             testing = false
         }
     }

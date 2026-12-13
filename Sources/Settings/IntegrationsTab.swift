@@ -25,40 +25,15 @@ private struct TraktSettingsCard: View {
     @AppStorage("traktScrobble") private var scrobble = false
     @AppStorage("traktSyncWatched") private var syncWatched = false
 
+    private var status: FormStatus {
+        if let u = trakt.user { return FormStatus(on: true, text: "Connected as " + u) }
+        return FormStatus(on: false, text: trakt.signIn != nil ? "Waiting for Trakt\u{2026}" : "Not set up")
+    }
+
     var body: some View {
-        PrefSection(title: "Trakt", anchor: "trakt", status: trakt.user != nil) {
-            PrefRow(label: "Ratings", hint: "Your ★ ratings and plays on Trakt") {
-                VStack(alignment: .trailing, spacing: Glass3DTokens.Space.s) {
-                    if let u = trakt.user {
-                        HStack(spacing: Glass3DTokens.Space.s) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(TintShapeStyle())
-                            Text("Connected as ") + Text(u).bold()
-                        }
-                        HStack(spacing: Glass3DTokens.Space.m) {
-                            Button("Show stats…") { TraktStatsWindow.show() }
-                            Button("Refresh Ratings") { Task { await trakt.refresh(force: true) } }
-                            Button("Disconnect", role: .destructive) { trakt.disconnect() }
-                        }
-                        if !trakt.pending.isEmpty {
-                            Text("\(trakt.pending.count) rating\(trakt.pending.count == 1 ? "" : "s") waiting to be sent.")
-                                .coveFont(size: 12).foregroundColor(Glass3DTokens.Grey.secondary)
-                        }
-                    } else if let s = trakt.signIn {
-                        Text("Enter this code on \(s.url):").foregroundColor(Glass3DTokens.Grey.secondary)
-                        Text(s.userCode).coveFont(size: 26, weight: .bold, design: .monospaced).textSelection(.enabled)
-                        HStack(spacing: Glass3DTokens.Space.m) {
-                            Spinner().controlSize(.small)
-                            Text("Waiting for Trakt…").foregroundColor(Glass3DTokens.Grey.secondary)
-                            Button("Cancel") { trakt.cancelSignIn() }
-                        }
-                    } else if trakt.isConfigured {
-                        Button("Connect Trakt…") { trakt.connect() }
-                    } else {
-                        Text("Not set up yet: see Advanced → Trakt extras.").foregroundColor(Glass3DTokens.Grey.secondary)
-                    }
-                    if let e = trakt.lastError { Text(e).coveFont(size: 12).foregroundColor(Glass3DTokens.Status.warning) }
-                }
-            }
+        FormCard(title: "Trakt", status: status) {
+            FormField(label: "Account") { account }
+            if let e = trakt.lastError { FormMessage(text: e, warning: true) }
             if trakt.user != nil {
                 PrefRow(label: "Scrobbling", hint: "Logs a play when you finish (past 80%)") {
                     Toggle("Scrobble what I watch in Cove", isOn: $scrobble)
@@ -79,6 +54,45 @@ private struct TraktSettingsCard: View {
                     }
                 }
             }
+            FormButtonRow(note: pendingNote) { buttons }
+            FormHint("Your \u{2605} ratings and plays on Trakt \u{00B7} Client ID and setup steps in Advanced \u{2192} Trakt extras")
+        }
+        .settingsAnchor("trakt")
+    }
+
+    private var pendingNote: String? {
+        let n = trakt.pending.count
+        return n == 0 ? nil : "\(n) rating\(n == 1 ? "" : "s") waiting to be sent"
+    }
+
+    /// The account line: who is connected, the sign-in code while connecting, or how to start.
+    @ViewBuilder private var account: some View {
+        if let u = trakt.user {
+            FormBox { Text("Connected as ").foregroundColor(.white) + Text(u).bold().foregroundColor(.white) }
+        } else if let s = trakt.signIn {
+            FormBox {
+                Text("Enter").foregroundColor(Glass3DTokens.Grey.secondary)
+                Text(s.userCode).coveFont(size: 15, weight: .bold, design: .monospaced).textSelection(.enabled)
+                Text("on \(s.url)").foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                Spinner().controlSize(.small)
+            }
+        } else if trakt.isConfigured {
+            FormBox { Text("Not connected").foregroundColor(Glass3DTokens.Grey.secondary) }
+        } else {
+            FormBox { Text("Not set up yet: see Advanced \u{2192} Trakt extras.").foregroundColor(Glass3DTokens.Grey.secondary) }
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if trakt.user != nil {
+            Button("Show stats\u{2026}") { TraktStatsWindow.show() }
+            Button("Refresh Ratings") { Task { await trakt.refresh(force: true) } }
+            Button("Disconnect") { trakt.disconnect() }.buttonStyle(FormDangerButtonStyle())
+        } else if trakt.signIn != nil {
+            Button("Cancel") { trakt.cancelSignIn() }
+        } else if trakt.isConfigured {
+            Button("Connect Trakt\u{2026}") { trakt.connect() }
         }
     }
 }
@@ -108,17 +122,14 @@ private struct TraktExtrasCard: View {
             if trakt.user != nil {
                 pluginNote
             } else if trakt.signIn == nil {
-                PrefRow(label: "Client ID", hint: "Your own Trakt app; sealed on this Mac") {
-                    HStack(spacing: Glass3DTokens.Space.s) {
-                        // Shown as dots once saved; typing a new one replaces it
-                        SecureField(trakt.isConfigured ? "Saved on this Mac" : "Paste the Client ID", text: $clientIdDraft)
-                            .help("Stored in Cove's preferences, scrambled with a key tied to this Mac. Not readable if the file is copied elsewhere.")
-                            .textFieldStyle(.roundedBorder).frame(width: 220)
-                            .onSubmit(saveClientId)
-                        Button("Save", action: saveClientId).disabled(clientIdDraft.trimmingCharacters(in: .whitespaces).isEmpty)
-                        if trakt.isConfigured {
-                            Button("Remove") { trakt.setClientId(""); clientIdDraft = "" }
-                        }
+                FormField(label: "Client ID") {
+                    // "•••• saved" once saved; Replace… turns it into a field again
+                    FormSecretField(saved: trakt.isConfigured, placeholder: "Paste the Client ID", draft: $clientIdDraft) { saveClientId() }
+                        .help("Stored in Cove's preferences, scrambled with a key tied to this Mac. Not readable if the file is copied elsewhere.")
+                }
+                if trakt.isConfigured {
+                    FormButtonRow(note: "Sealed on this Mac") {
+                        Button("Remove") { trakt.setClientId(""); clientIdDraft = "" }.buttonStyle(FormDangerButtonStyle())
                     }
                 }
                 setupSteps

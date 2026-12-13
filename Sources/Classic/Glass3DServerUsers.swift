@@ -141,13 +141,11 @@ struct ServerField: View {
     @Binding var text: String
     var secure = false
     var body: some View {
-        VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
-            Text(title).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
-            Group {
-                if secure { SecureField(title, text: $text) } else { TextField(title, text: $text) }
-            }
-            .textFieldStyle(.roundedBorder).cvFont(13)
+        // The shared left-aligned form row: label column + full-width field
+        FormField(label: title) {
+            if secure { FormSecureField(placeholder: title, text: $text) } else { FormTextField(placeholder: title, text: $text) }
         }
+        .cvFont(13)
     }
 }
 

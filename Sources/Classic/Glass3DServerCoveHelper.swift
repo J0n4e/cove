@@ -56,7 +56,7 @@ struct ServerCoveHelperTab: View {
     // MARK: Status
 
     var statusCard: some View {
-        ServerAdminCard(title: "Status") {
+        ServerAdminCard(title: "Status", status: headerStatus) {
             if let s = model.status {
                 let pk = s.pauseKeeper
                 HStack(spacing: Glass3DTokens.Space.s) {
@@ -88,6 +88,12 @@ struct ServerCoveHelperTab: View {
         }
     }
 
+    /// "● Cove Helper 0.4.1" (green while Pause Keeper runs) on the right of the Status title.
+    var headerStatus: FormStatus? {
+        guard let s = model.status else { return nil }
+        return FormStatus(on: s.pauseKeeper?.state == .running, text: "Cove Helper" + (s.version.map { " " + $0 } ?? ""))
+    }
+
     func dotColor(_ s: CoveHelperStatus.PauseKeeper.State) -> Color {
         switch s {
         case .running: return Glass3DTokens.Status.success
@@ -109,10 +115,10 @@ struct ServerCoveHelperTab: View {
             }
             toggle("Stop the player when the limit is reached", $model.edit.stopPlayerAtMax)
             toggle("Show a message before stopping", $model.edit.showStopMessage)
-            HStack(spacing: Glass3DTokens.Space.s) {
-                Text("Message").cvFont(13).foregroundColor(model.edit.showStopMessage ? .white : Glass3DTokens.Grey.tertiary)
-                TextField("Message", text: $model.edit.stopMessage).textFieldStyle(.roundedBorder).cvFont(12)
+            FormField(label: "Message") {
+                FormTextField(placeholder: "Message", text: $model.edit.stopMessage).cvFont(12)
                     .disabled(!model.edit.showStopMessage)
+                    .opacity(model.edit.showStopMessage ? 1 : 0.5)
             }
             toggle("Verbose logging", $model.edit.verboseLogging)
         }

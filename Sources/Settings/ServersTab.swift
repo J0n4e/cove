@@ -40,25 +40,35 @@ struct ServerSettings: View {
     }
 
     var body: some View {
-        PrefSection(title: "This server", anchor: "currentServer") {
-            PrefRow(label: emby.currentServerName,
-                    hint: emby.currentServer?.user.isEmpty == false ? "\(emby.currentServer!.user) · \(emby.server)" : emby.server) {
-                Button("Sign Out", role: .destructive) { emby.logout(); dismiss() }
+        FormCard(title: "This server", status: FormStatus(on: emby.loggedIn, text: emby.loggedIn ? "Connected" : "Not signed in")) {
+            FormField(label: "Server") {
+                FormBox {
+                    Text(emby.currentServerName).foregroundColor(.white).lineLimit(1)
+                    Spacer(minLength: Glass3DTokens.Space.s)
+                    Text(emby.server).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            if let u = emby.currentServer?.user, !u.isEmpty {
+                FormField(label: "User") { FormBox { Text(u).foregroundColor(.white).lineLimit(1) } }
+            }
+            FormButtonRow {
+                Button("Sign Out", role: .destructive) { emby.logout(); dismiss() }.buttonStyle(FormDangerButtonStyle())
             }
         }
-        PrefSection(title: "Saved servers", anchor: "savedServers") {
+        .settingsAnchor("currentServer")
+        FormCard(title: "Saved servers", status: FormStatus(on: !emby.servers.isEmpty, text: "\(emby.servers.count) saved")) {
             savedList
-            HStack(spacing: Glass3DTokens.Space.m) {
+            FormButtonRow {
                 if emby.servers.count > 3 {
                     Button(showAll ? "Show fewer" : "Show all (\(emby.servers.count))") {
                         withAnimation(Glass3DTokens.Motion.standard) { showAll.toggle() }
                     }
                 }
-                Spacer(minLength: 0)
                 Button("Add Server…") { emby.switchServer(); dismiss() }.settingsAnchor("addServer")
             }
-            PrefNote("Click a name to rename it. Connect switches Cove to that server.")
+            FormHint("Click a name to rename it. Connect switches Cove to that server.")
         }
+        .settingsAnchor("savedServers")
         .keepsWindowOpen(busy != nil)
     }
 
@@ -110,10 +120,11 @@ struct ServerSettings: View {
 private struct LiveConnectionCard: View {
     @AppStorage(SyncPlayService.liveSocketKey) private var liveSocket = true
     var body: some View {
-        PrefSection(title: "Connection") {
-            PrefRow(label: "Live connection", hint: "Off: Cove checks for new items every 10 minutes") {
+        FormCard(title: "Connection", status: FormStatus(on: liveSocket, text: liveSocket ? "Live" : "Checks every 10 min")) {
+            FormField(label: "Live") {
                 Toggle("Live connection to the server", isOn: $liveSocket)
             }.settingsAnchor("liveSocket")
+            FormHint("Off: Cove checks for new items every 10 minutes")
         }
     }
 }
