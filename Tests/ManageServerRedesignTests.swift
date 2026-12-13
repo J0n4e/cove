@@ -78,7 +78,8 @@ final class ManageServerRedesignTests: XCTestCase {
         for e in ServerAdminIndex.all {
             guard let a = e.anchor else { continue }
             let title = String(a.dropFirst("srv.".count))
-            XCTAssertTrue(views.contains("ServerAdminCard(title: \"\(title)\"") || views.contains("ServerTaskGrouping.commonSection") ,
+            XCTAssertTrue(views.contains("ServerAdminCard(title: \"\(title)\"")
+                          || (title == ServerTaskGrouping.commonSection && views.contains("ServerAdminCard(title: s.title)")),
                           "\(e.title): no card titled \(title)")
         }
     }
