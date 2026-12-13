@@ -43,6 +43,7 @@ final class LiveVaultStore: VaultStore {
     func delete() -> OSStatus { SecItemDelete(base as CFDictionary) }
 }
 
+// @unchecked: the mutable cache/state are guarded by `lock`; the store is only used under it
 final class KeychainVault: @unchecked Sendable {
     static let shared = KeychainVault(store: LiveVaultStore(), defaults: .standard)
     /// The on/off switch: a normal preference, never exported (InternalPrefs.keys), kept by Reset.

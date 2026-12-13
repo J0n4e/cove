@@ -64,7 +64,7 @@ enum Net {
     }
 }
 
-final class SameHostRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class SameHostRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         guard let from = task.originalRequest?.url ?? response.url, let to = request.url else { completionHandler(nil); return }

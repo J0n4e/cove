@@ -279,6 +279,7 @@ import Network
 /// it arrives (no full buffering), pausing the download while the TV is behind. Playlists are the exception: they
 /// are small, read whole and rewritten (a HEAD for a playlist is answered with the REWRITTEN length). All callbacks
 /// run on the server's queue. `report(status, bytes, error)` runs once when the request ends (for the log).
+// @unchecked: all mutable state is touched only on `queue` (the URLSession delegate queue too)
 final class AirPlayRelayStream: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let conn: NWConnection
     private let queue: DispatchQueue

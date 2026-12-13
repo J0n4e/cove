@@ -104,7 +104,7 @@ final class SubtitleScanReloadTests: XCTestCase {
         // Always forgets (not only when new tracks appeared): no guard on `found` before it
         XCTAssertFalse(String(rest[..<forget.lowerBound]).contains("found >"))
 
-        let emby = try source("Sources/Emby.swift")
+        let emby = try source("Sources/Emby+Subtitles.swift")
         let f = try XCTUnwrap(emby.range(of: "func forgetSubtitles"))
         let fb = String(emby[f.lowerBound...].prefix(600))
         XCTAssertTrue(fb.contains("SubtitleCache.shared.removeItems") && fb.contains("subtitleFingerprints[k] = nil"))

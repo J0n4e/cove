@@ -508,10 +508,9 @@ enum AboutTint {
         return RGB(r: Double(px[0]) / 255, g: Double(px[1]) / 255, b: Double(px[2]) / 255)
     }
 
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var cache: [String: RGB] = [:]
-    static func cached(_ id: String) -> RGB? { lock.withLock { cache[id] } }
-    static func store(_ id: String, _ c: RGB) { lock.withLock { if cache.count > 200 { cache.removeAll() }; cache[id] = c } }
+    private static let cache = Locked<[String: RGB]>([:])
+    static func cached(_ id: String) -> RGB? { cache.withLock { $0[id] } }
+    static func store(_ id: String, _ c: RGB) { cache.withLock { if $0.count > 200 { $0.removeAll() }; $0[id] = c } }
 }
 
 extension View {
