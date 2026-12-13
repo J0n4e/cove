@@ -405,7 +405,7 @@ enum BlurHash {
 
     /// The preview only if it was already decoded (never decodes, so it's cheap on the main thread).
     static func cachedPreview(for url: URL) -> NSImage? {
-        guard let key = key(for: url), let hash = lock.withLock({ hashes[key] }) else { return nil }
+        guard let key = key(for: url), let hash = hashes.withLock({ $0[key] }) else { return nil }
         return cache.object(forKey: hash as NSString)
     }
 
