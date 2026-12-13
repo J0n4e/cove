@@ -294,6 +294,7 @@ struct ClassicDetailView: View {
         }
         .background(bg)
         .task { model.bind(emby); await model.load() }
+        .modifier(SubtitlePrewarmOnDetail(emby: emby, model: model))   // Jellyfin: embedded subtitle ready before Play
         .modifier(RefreshAfterPlayback { await model.refreshEpisodes() })
         .onChange(of: model.srcIdx) { model.sourceChanged() }
         .onChange(of: model.season) { model.seasonChanged() }

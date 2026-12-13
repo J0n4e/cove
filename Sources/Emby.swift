@@ -592,9 +592,9 @@ final class Emby: ObservableObject {
         }
     }
 
-    /// The list goes to the preferences file, its sign-in tokens sealed (ServerStore). Since v1.20.4-beta.12 the
-    /// Keychain trial (KeychainTrial) also keeps a copy there; earlier self-signed builds were asked for Keychain
-    /// access after updates, so the trial never prompts and falls back to the sealed copy on its own.
+    /// The list goes to the preferences file, its sign-in tokens sealed (ServerStore). Keychain storage tested in
+    /// v1.20.4-beta.12/13 and dropped: self-signed builds get a Keychain permission prompt after every update
+    /// (errSecAuthFailed -25293).
     private func saveServers() { ServerStore.save(servers, to: d) }
 
     private func upsert(_ e: SavedServer) {
@@ -767,19 +767,8 @@ final class Emby: ObservableObject {
         if !server.isEmpty { Task { await refreshServerKind() } }
         updateImageAuth()      // didSet doesn't run inside init
         syncPlay.attach(to: self)
-        // Keychain trial: a one-time notice when it had to switch back (at launch or later)
-        NotificationCenter.default.addObserver(forName: KeychainTrial.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.showKeychainNotice() }
-        }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            self?.showKeychainNotice()
-        }
-    }
-
-    private func showKeychainNotice() {
-        guard let text = KeychainTrial.shared.takeNotice() else { return }
-        toast = Toast(text: text, icon: "key.fill")
+        // The Keychain test's own switches/counters (UserDefaults only; Keychain items are never touched)
+        KeychainTrialLeftovers.clean(in: d)
     }
 
     /// The server lists Cove under Devices / Activity with this version: the installed app's own number

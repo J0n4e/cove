@@ -276,6 +276,7 @@ enum HelpTopics {
                     ]),
                     HelpSection(heading: "Audio and subtitles", blocks: [
                         .text("Open the Subtitles panel to pick a track. If subtitles come too early or too late, use − and + to move them by 100 ms. The ↺ button resets the offset."),
+                        .text("The first time a film with a built-in subtitle plays, the server has to read the subtitle out of the file first: the film starts at once and the subtitle appears a few seconds later (\"Subtitle loading…\"). Opening the film's page beforehand, or the film before it in a collection, gets it ready in advance."),
                         .text("Your audio language (File's default, or a language a film with several audio tracks should start in), your subtitle language and the look of subtitles (size, color, shadow, background) are in Settings."),
                         .place("Settings → Subtitles"),
                     ]),
@@ -466,7 +467,8 @@ enum HelpTopics {
                                   "Keep Cove in your Applications folder, so the update can replace it.",
                                   "Updates are only downloaded from GitHub and only installed when they carry Cove's update signature and are signed with the same certificate as the Cove you run.",
                                   "Turn on Get beta versions to get new versions first. Betas may have rough edges.",
-                                  "Turning betas off while you run a beta opens Switch to the official version: Install puts the latest official release back (signed like every update, your settings stay); Stay on this beta keeps the beta until the next official release. Settings → About → Updates also shows Switch to official version while you are on a beta with betas off."]),
+                                  "Turning betas off while you run a beta opens Switch to the official version: Install puts the latest official release back (signed like every update, your settings stay); Stay on this beta keeps the beta until the next official release. Settings → About → Updates also shows Switch to official version while you are on a beta with betas off.",
+                                  "Leftover \"eu.jonae.cove\" items from the Keychain test can be deleted in Keychain Access."]),
                         .place("Cove → Check for Updates…, or Settings → About → Updates"),
                     ]),
                     HelpSection(heading: "Report an issue", blocks: [
@@ -476,10 +478,6 @@ enum HelpTopics {
                     HelpSection(heading: "Debug log", blocks: [
                         .text("Turn on Write a player debug log, play the video that has the problem, then report it. The log is at ~/Library/Logs/Cove.log."),
                         .place("Settings → Playback → Troubleshooting"),
-                    ]),
-                    HelpSection(heading: "Keychain trial", blocks: [
-                        .text("Test versions keep a copy of your sign-ins and keys in the macOS Keychain, next to Cove's own sealed copy. Cove never lets macOS show a Keychain prompt: if macOS wants permission (for example after an update), Cove quietly uses its own copy, switches the trial off and tells you once. Turning it off removes the Keychain copy; nothing is lost, because Cove's own copy is always kept."),
-                        .place("Settings → About → Advanced → Store sign-ins in the macOS Keychain (test)"),
                     ]),
                     HelpSection(heading: "Sign out", blocks: [
                         .text("Sign out removes your sign-in for this server from this Mac and ends it on the server. If the server can't be reached, Cove says so: the sign-in may still be valid there, so remove this Mac in the server's Devices page."),
