@@ -271,6 +271,70 @@ final class ServerTests: XCTestCase {
         XCTAssertFalse(ServerStub.requests.contains { $0.method == "DELETE" })
     }
 
+    private func session(_ id: String, _ method: String) -> Emby.PlaySession {
+        Emby.PlaySession(itemId: "i-\(id)", sourceId: nil, method: method,
+                         url: URL(string: "\(Self.host)/Videos/1/master.m3u8?PlaySessionId=\(id)")!,
+                         server: Self.host, token: token)
+    }
+    private var encodeKills: [Seen] {
+        ServerStub.requests.filter { $0.method == "DELETE" && $0.url.path == "/Videos/ActiveEncodings" }
+    }
+    typealias Seen = ServerStub.Seen
+
+    /// D5: closing a transcoded film reports Stopped, then kills its encode with this Mac's device id
+    func testCloseTranscodeStopsEncodeAfterStopped() async throws {
+        ServerStub.on("/Videos/ActiveEncodings", .status(204))
+        let e = emby()
+        await e.reportStopped(session("psOld", "Transcode"), 60, duration: 6000, quick: true)
+        let all = ServerStub.requests.map { $0.url.path }
+        let stopIdx = try XCTUnwrap(all.firstIndex(of: "/Sessions/Playing/Stopped"))
+        let killIdx = try XCTUnwrap(all.firstIndex(of: "/Videos/ActiveEncodings"))
+        XCTAssertLessThan(stopIdx, killIdx)
+        let q = query(try XCTUnwrap(encodeKills.first).url)
+        XCTAssertEqual(q["PlaySessionId"], "psOld"); XCTAssertEqual(q["DeviceId"], e.deviceId)
+    }
+
+    /// D5: switching item kills the OLD session's encode, never the new one's
+    func testSwitchKillsOldSessionOnly() async throws {
+        let e = emby()
+        let old = session("psOld", "DirectStream")   // the new item (psNew) is already starting
+        await e.reportStopped(old, 60, duration: 6000, quick: true)
+        await e.killStaleEncodings()
+        let ids = encodeKills.map { query($0.url)["PlaySessionId"] }
+        XCTAssertFalse(ids.isEmpty)
+        XCTAssertTrue(ids.allSatisfy { $0 == "psOld" })
+    }
+
+    /// D5: a Direct Play file has no ffmpeg job: nothing to kill
+    func testDirectPlayNeverKillsEncode() async {
+        let e = emby()
+        let s = Emby.PlaySession(itemId: "1", sourceId: nil, method: "DirectPlay",
+                                 url: URL(string: "\(Self.host)/Videos/1/stream.mkv?PlaySessionId=psD")!,
+                                 server: Self.host, token: token)
+        await e.reportStopped(s, 60, duration: 6000, quick: true)
+        let r = await e.stopEncoding(s)
+        XCTAssertNil(r)
+        XCTAssertTrue(encodeKills.isEmpty)
+    }
+
+    /// D5: the quit path (quick) still kills the encode, once, without the delayed retries
+    func testQuitKillsEncodeOnce() async {
+        let e = emby()
+        await e.reportStopped(session("psQ", "Transcode"), 60, duration: 6000, quick: true)
+        XCTAssertEqual(encodeKills.count, 1)
+    }
+
+    /// D5: a server error or no connection is logged, not thrown
+    func testEncodeKillFailureIsLogged() async {
+        let e = emby()
+        ServerStub.on("/Videos/ActiveEncodings", .status(500))
+        let a = await e.stopEncoding(session("psF", "Transcode"))
+        XCTAssertEqual(a, "transcode: stopped encode for psF: HTTP 500")
+        ServerStub.on("/Videos/ActiveEncodings", .fail(.notConnectedToInternet))
+        let b = await e.stopEncoding(session("psG", "Transcode"))
+        XCTAssertEqual(b, "transcode: stopped encode for psG: HTTP failed")
+    }
+
     // MARK: Decoding
 
     func testDecodeEmbyLibraryPage() async throws {

@@ -272,7 +272,8 @@ enum HelpTopics {
                                   "Buttons on the right: Audio, Subtitles, Quality and speed, Playback info, Picture in Picture, Cast, AirPlay and full screen.",
                                   "Playback info (I) also shows Time (where you are, of the full length) and Remaining (time left and the clock time the film ends).",
                                   "Episodes and Chapters panels when the video has them.",
-                                  "The Back pill at the top left closes the player."]),
+                                  "The Back pill at the top left closes the player.",
+                                  "When you stop, close, switch films, play the next one or quit Cove, Cove tells the server to stop its conversion (transcode) right away, so it doesn't keep using the server's CPU."]),
                     ]),
                     HelpSection(heading: "Audio and subtitles", blocks: [
                         .text("Open the Subtitles panel to pick a track. If subtitles come too early or too late, use − and + to move them by 100 ms. The ↺ button resets the offset."),

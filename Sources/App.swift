@@ -160,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Quitting while a video plays (⌘Q, or closing the last window): tell the server where playback stopped
     /// and end its conversion first. Otherwise the transcode kept running and the resume point lagged by up
-    /// to 10 s. Waits 3 s at most, so a server that doesn't answer can't keep Cove from quitting.
+    /// to 10 s. Waits 1.5 s at most, so a server that doesn't answer can't keep Cove from quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Subtitle repairs still running or ready but not saved: ask first (RepairQueue / RepairDecision)
         let jobs = MainActor.assumeIsolated { RepairQueue.shared.jobs }
@@ -185,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             await withTaskGroup(of: Void.self) { g in
                 g.addTask { await m.stopForQuit() }
-                g.addTask { try? await Task.sleep(for: .seconds(3)) }
+                g.addTask { try? await Task.sleep(for: .seconds(1.5)) }
                 await g.next()          // whichever comes first
                 g.cancelAll()
             }
