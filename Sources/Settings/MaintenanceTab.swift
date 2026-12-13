@@ -89,7 +89,7 @@ struct MaintenanceSettings: View {
     var body: some View {
         PrefSection(title: "Storage", anchor: "storage") {
             storageRow("Images", hint: "Posters and banners, up to 500 MB", bytes: cacheBytes) { ImageCache.shared.clear() }
-            storageRow("Subtitles", hint: "Subtitle tracks, up to 100 MB", bytes: subtitleBytes) { SubtitleCache.shared.clear() }
+            storageRow("Subtitles", hint: "Subtitle tracks, up to 100 MB", bytes: subtitleBytes) { emby.reloadAllSubtitles() }
             storageRow("Play statistics", hint: "Playback Reporting plays for Insights", bytes: playStatsBytes) { PlaybackReportingStore.shared.clear() }
         }
         .onAppear { refreshStorage() }

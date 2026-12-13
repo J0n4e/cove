@@ -160,6 +160,8 @@ final class SubtitlePrewarm {
 
     /// Detail page: the film's own subtitle choice (Play's track), when it's an embedded text track.
     func prewarmDetail(_ emby: Emby, item: Item, source: MSource?, subIdx: Int) async {
+        // A saved copy of the chosen track is checked against the server's (a repair on another Mac)
+        if subIdx >= 0 { _ = await emby.checkCachedSubtitle(item.Id, source?.Id, subIdx) }
         guard emby.isJellyfin, subIdx >= 0, let source,
               SubtitlePrewarmRules.needsPrewarm(source.MediaStreams?.first(where: { $0.Index == subIdx })) else { return }
         let k = start(emby, itemId: item.Id, sourceId: source.Id, index: subIdx)

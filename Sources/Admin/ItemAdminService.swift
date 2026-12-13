@@ -24,7 +24,7 @@ enum ItemAdminService {
     /// Sends one request; nil = OK, else the sentence to show. `data` receives the answer body on success.
     @discardableResult
     static func send(_ req: ItemAdminAPI.Request, emby: Emby, action: String, timeout: TimeInterval = 30,
-                     data out: ((Data) -> Void)? = nil) async -> String? {
+                     data out: ((Data) -> Void)? = nil, status: ((Int) -> Void)? = nil) async -> String? {
         guard let u = URL(string: emby.server + req.path) else { return "Couldn't \(action) (bad address)." }
         var r = URLRequest(url: u, timeoutInterval: timeout)
         r.httpMethod = req.method
@@ -34,6 +34,7 @@ enum ItemAdminService {
         do {
             let (d, resp) = try await Net.session.data(for: r)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            status?(code)
             if let m = ItemAdminAPI.message(status: code, action: action) {
                 coveLog.error("item admin \(req.method, privacy: .public) \(action, privacy: .public): HTTP \(code)")
                 return m
@@ -120,6 +121,9 @@ enum ItemAdminService {
         return out
     }
 
+    /// HTTP status of the last rescan's Refresh request (0 = no answer); Subtitle Repair logs it.
+    static var lastRefreshStatus = 0
+
     /// Look for new subtitles, which also reloads subtitle files that were edited or re-synced. The server's
     /// Refresh answers at once and scans afterwards, so: read the tracks (+ DateModified / Etag), start the scan,
     /// read again every 2 s until something changed (+2 s to settle) or ~10 s passed with no visible change (a
@@ -128,8 +132,9 @@ enum ItemAdminService {
     /// Returns an error sentence, or how many new tracks appeared.
     static func scanSubtitles(_ item: Item, emby: Emby, quietSeconds: Int = 10, maxSeconds: Int = 60) async -> (error: String?, found: Int) {
         let before = await subtitleRecords(item, emby: emby)
+        lastRefreshStatus = 0
         if let err = await send(ItemAdminAPI.refresh(itemId: item.id, mode: .scan, replaceImages: false),
-                                emby: emby, action: "look for new subtitles") { return (err, 0) }
+                                emby: emby, action: "look for new subtitles", status: { lastRefreshStatus = $0 }) { return (err, 0) }
         var after = before
         var waited = 0
         while waited < maxSeconds {

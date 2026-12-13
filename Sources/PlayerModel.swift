@@ -687,7 +687,9 @@ final class PlayerModel: ObservableObject {
         subTask?.cancel()
         cues = []; caption = ""; cuesUpTo = 0
         if let c = emby.cachedCues(itemId, sourceId, idx) {
-            cues = c; cuesUpTo = .infinity; subFetching = false; updateCaption(now); return
+            cues = c; cuesUpTo = .infinity; subFetching = false; updateCaption(now)
+            swapInIfServerChanged(emby, itemId, sourceId, idx, gen: gen)
+            return
         }
         subFetching = true; updateCaption(now)
         subTask = Task {
@@ -1073,6 +1075,16 @@ final class PlayerModel: ObservableObject {
         }
     }
     func dlog(_ m: String) { DebugLog.write(m) }
+
+    /// Playing from the saved copy: asks the server once in the background whether the file changed (a repair on
+    /// another Mac) and swaps the new cues in. Playback never waits for it.
+    private func swapInIfServerChanged(_ emby: Emby, _ itemId: String, _ sourceId: String?, _ idx: Int, gen: Int) {
+        Task { @MainActor [weak self] in
+            guard let fresh = await emby.checkCachedSubtitle(itemId, sourceId, idx) else { return }
+            guard let self, gen == self.subGen else { return }
+            self.cues = fresh; self.cuesUpTo = .infinity; self.updateCaption(self.now)
+        }
+    }
 
     /// A seek from the user; in a SyncPlay group it is sent to the group instead.
     func seek(to t: Double) {
