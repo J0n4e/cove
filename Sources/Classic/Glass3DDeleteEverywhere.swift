@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Delete… UI (admins only): the Glass3D confirm window, the "Deleted · Undo" toast, the Recently deleted card
-// (Manage server → Libraries) and the nexcrate card in Settings → Connect.
+// (Manage server → Libraries) and the nexcrate card in Settings → Integrations.
 
 @MainActor
 enum DeleteEverywhereWindow {
@@ -339,7 +339,7 @@ struct ServerTrashTab: View {
     }
 }
 
-// MARK: - Settings → Connect: nexcrate
+// MARK: - Settings → Integrations: nexcrate
 
 struct NexcrateSettingsSection: View {
     @ObservedObject private var conn = NexcrateConnection.shared
@@ -347,53 +347,62 @@ struct NexcrateSettingsSection: View {
     @State private var keyDraft = ""
     @State private var enteringKey = false
     @State private var testing = false
+    @State private var testedAt: Date?
+
+    /// "Connected · read, request" (the key's scopes) / "Not set up".
+    private var status: FormStatus {
+        guard conn.configured else { return .connected(false) }
+        let base = conn.scopes.isEmpty ? "Connected" : "Connected \u{00B7} " + conn.scopes.joined(separator: ", ")
+        return FormStatus(on: true, text: FormKit.testedText(base, minutesAgo: FormKit.minutes(since: testedAt)))
+    }
 
     var body: some View {
-        PrefSection(title: "nexcrate") {
-            PrefRow(label: "Address") {
-                TextField("http://nas:8390", text: $addressDraft).textFieldStyle(.roundedBorder).frame(width: 260)
-                    .onSubmit { conn.saveAddress(addressDraft) }
+        FormCard(title: "nexcrate", status: status) {
+            FormField(label: "Address") {
+                FormTextField(placeholder: "http://nas:8390", text: $addressDraft) { conn.saveAddress(addressDraft) }
             }
-            PrefRow(label: "Status") {
-                VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                    if let code = conn.pairingCode {
-                        HStack(spacing: Glass3DTokens.Space.s) {
-                            ProgressView().controlSize(.small)
-                            Text("Confirm Cove in nexcrate: ").foregroundColor(.white) + Text(code).bold().foregroundColor(.white)
-                        }
-                    } else {
-                        Text(conn.status ?? (conn.configured ? "Connected" + (conn.scopes.isEmpty ? "" : " · scopes: " + conn.scopes.joined(separator: ", ")) : "Not connected"))
-                            .foregroundColor(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
-                    }
-                    HStack(spacing: Glass3DTokens.Space.s) {
-                        if conn.pairingCode != nil {
-                            Button("Cancel") { conn.cancelPairing() }
-                        } else {
-                            Button("Connect") { conn.saveAddress(addressDraft); conn.startPairing() }
-                                .disabled(NexcrateAPI.normalizedAddress(addressDraft) == nil)
-                            Button("Enter key\u{2026}") { enteringKey.toggle() }
-                            if conn.configured {
-                                Button(testing ? "Testing\u{2026}" : "Test") {
-                                    testing = true; Task { await conn.test(); testing = false }
-                                }.disabled(testing)
-                                Button("Disconnect") { conn.disconnect() }
-                            }
-                        }
-                    }
-                    if enteringKey {
-                        HStack(spacing: Glass3DTokens.Space.s) {
-                            SecureField("Paste a key from nexcrate", text: $keyDraft).textFieldStyle(.roundedBorder).frame(width: 240)
-                            Button("Save") {
-                                conn.saveAddress(addressDraft); conn.setKey(keyDraft); keyDraft = ""; enteringKey = false
-                                Task { await conn.test() }
-                            }.disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
-                        }
-                    }
+            FormField(label: "Access") { access }
+            if conn.pairingCode == nil, let s = conn.status, !conn.configured { FormMessage(text: s) }
+            FormButtonRow(note: conn.configured ? "Key sealed on this Mac" : nil) {
+                if conn.pairingCode != nil {
+                    Button("Cancel") { conn.cancelPairing() }
+                } else if conn.configured {
+                    Button(testing ? "Testing\u{2026}" : "Test connection") {
+                        testing = true; Task { await conn.test(); testing = false; testedAt = Date() }
+                    }.disabled(testing)
+                    Button("Disconnect") { conn.disconnect(); testedAt = nil }.buttonStyle(FormDangerButtonStyle())
+                } else {
+                    Button("Connect") { conn.saveAddress(addressDraft); conn.startPairing() }
+                        .disabled(NexcrateAPI.normalizedAddress(addressDraft) == nil)
                 }
             }
-            PrefNote("Admins: Delete\u{2026} on a movie, series, season or episode goes through nexcrate when it has the title \u{2014} its torrents leave qBittorrent and the files sit in nexcrate's recycle bin for 7 days, so you can Undo. Connect asks nexcrate for a key (read + request); confirm the code there. The key is kept sealed on this Mac.")
+            FormHint("Delete\u{2026} goes through nexcrate: 7-day recycle bin with Undo")
         }
+        .settingsAnchor("nexcrate")
         .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
+    }
+
+    /// Pairing code while pairing; the key field while entering a key; else "Signed in with nexcrate" /
+    /// "Not connected" with a trailing "Enter key instead…".
+    @ViewBuilder private var access: some View {
+        if let code = conn.pairingCode {
+            FormBox {
+                ProgressView().controlSize(.small)
+                Text("Confirm Cove in nexcrate: ").foregroundColor(.white) + Text(code).bold().foregroundColor(.white)
+            }
+        } else if enteringKey {
+            HStack(spacing: Glass3DTokens.Space.s) {
+                FormSecureField(placeholder: "Paste a key from nexcrate", text: $keyDraft)
+                Button("Save") {
+                    conn.saveAddress(addressDraft); conn.setKey(keyDraft); keyDraft = ""; enteringKey = false
+                    Task { await conn.test(); testedAt = Date() }
+                }.disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Cancel") { keyDraft = ""; enteringKey = false }
+            }
+        } else {
+            FormLinkBox(text: conn.configured ? "Signed in with nexcrate" : "Not connected",
+                        link: "Enter key instead\u{2026}") { enteringKey = true }
+        }
     }
 }
 

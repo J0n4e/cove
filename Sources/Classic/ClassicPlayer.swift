@@ -313,6 +313,7 @@ struct ClassicPlayerView: View {
                 if classic { CastPlayerPicker(player: model, req: req) { close() }; AirPlayDetailPlayerHook(model: model, ui: ui) }
                 SyncPlayToast(group: emby.syncPlay.group, classic: classic)
                 PlaybackInsightToast(model: model)
+                RepairReadyPlayerCard()   // a subtitle repair is ready: popup over the film (playback keeps going)
                 // Title bar strip, above every layer (the controls' dark gradient used to darken it)
                 VStack(spacing: 0) {
                     ClassicPlayerTitleBar.stripColor(glass3D: glass3DChrome).frame(height: titleBarHeight)
@@ -396,6 +397,7 @@ struct ClassicPlayerView: View {
             await ui.loadEpisodes(emby, item)
         }
         .task { if await playIntrosFirst() { return }; await model.start(emby, req) }
+        .modifier(SubtitlePrewarmNext(emby: emby, ui: ui, item: item))   // Jellyfin: next film's subtitle ready in time
         .onDisappear { model.stop(); if emby.playing == nil { RemoteControls.detach() } }   // keep keys when switching episodes
         // Closing the player window (red button or ⌘W) stops playback, like Esc (the Glass player does the same)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { n in

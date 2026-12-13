@@ -100,7 +100,7 @@ struct ClassicHomeView: View {
         if abs(h - titleBarH) > 0.5 { titleBarH = h }
     }
 
-    /// Favorites or Activity in the sidebar, wherever Settings → Libraries placed it.
+    /// Favorites or Activity in the sidebar, wherever Settings → Home & Libraries placed it.
     @ViewBuilder func sideSection(_ id: String) -> some View {
         if id == NavOrder.favorites { sideRow("Favorites", "heart.fill", "favorites") }
         else if id == NavOrder.discover {
@@ -156,7 +156,7 @@ struct ClassicHomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     sideRow("Home", "house.fill", "home")
-                    // One order for libraries, saved views, Favorites and Activity: Settings → Libraries
+                    // One order for libraries, saved views, Favorites and Activity: Settings → Home & Libraries
                     let entries = SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server)
                     let top = SavedViewOrder.topCount(entries)
                     ForEach(entries.prefix(top)) { e in sideEntry(e) }
@@ -454,10 +454,10 @@ struct ClassicTopNavButtons: View {
 
     struct Entry: Identifiable { let id: String; let title: String; let icon: String; var view: SavedView? = nil }
 
-    /// Every section in bar order: Home, Favorites / Activity where Settings → Libraries placed them, libraries.
+    /// Every section in bar order: Home, Favorites / Activity where Settings → Home & Libraries placed them, libraries.
     var entries: [Entry] {
         var out = [Entry(id: "home", title: "Home", icon: "house.fill")]
-        // Settings → Libraries' order; saved views are sections like the others (More takes them too)
+        // Settings → Home & Libraries' order; saved views are sections like the others (More takes them too)
         for e in SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server) {
             switch e {
             case .section(let id):

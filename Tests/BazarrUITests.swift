@@ -15,7 +15,8 @@ final class BazarrUITests: XCTestCase {
         XCTAssertEqual(ItemAdminAPI.Action.bazarr.title, "Subtitles (Bazarr)\u{2026}")
         for t in ["Movie", "Episode"] {
             XCTAssertTrue(ItemAdminAPI.detailMenu(type: t, admin: true, bazarr: true).contains(.bazarr), t)
-            XCTAssertFalse(ItemAdminAPI.detailMenu(type: t, admin: true, bazarr: false).contains(.bazarr), t)
+            // Always there for admins: its name says whether Bazarr is connected (delete works without it)
+            XCTAssertTrue(ItemAdminAPI.detailMenu(type: t, admin: true, bazarr: false).contains(.bazarr), t)
             XCTAssertEqual(ItemAdminAPI.detailMenu(type: t, admin: false, bazarr: true), [], t)
             XCTAssertEqual(ItemAdminAPI.detailMenu(type: t, admin: nil, bazarr: true), [], t)
         }
@@ -30,7 +31,9 @@ final class BazarrUITests: XCTestCase {
     func testMenuIsWired() throws {
         let s = try source("Sources/Classic/Glass3DItemAdminMenu.swift")
         XCTAssertTrue(s.contains("bazarr: bazarr.configured"))
-        XCTAssertTrue(s.contains("case .bazarr: BazarrWindow.open(item, emby: emby, onChange: onChange)"))
+        XCTAssertTrue(s.contains("BazarrWindow.open(item, emby: emby, onChange: onChange)"))
+        XCTAssertTrue(s.contains("SubtitleFilesWindow.open(item, emby: emby, onChange: onChange)"))
+        XCTAssertTrue(s.contains("ItemAdminAPI.menuTitle($0, bazarr: bazarr.configured)"))
         XCTAssertTrue(s.contains("BazarrPageWatch(item: item, onChange: onChange)"))
     }
 
@@ -39,7 +42,7 @@ final class BazarrUITests: XCTestCase {
         XCTAssertTrue(s.contains("if profile.admin == true {"))
         XCTAssertTrue(s.contains("Follow Bazarr changes live"))
         XCTAssertTrue(s.contains("Test connection"))
-        XCTAssertTrue(try source("Sources/Settings.swift").contains("BazarrSettingsSection()"))
+        XCTAssertTrue(try SettingsSource.all().contains("BazarrSettingsSection()"))
         // Live status line words
         XCTAssertTrue(try source("Sources/Integrations/Bazarr/BazarrLive.swift").contains("\"Checking every 30 s\""))
     }
@@ -103,7 +106,7 @@ final class BazarrUITests: XCTestCase {
         let t = HelpTopics.all.first { $0.id == "bazarr" }
         XCTAssertEqual(t?.group, .admin)
         let body = t?.bodyText ?? ""
-        for w in ["Settings → Connect → Bazarr", "Subtitles (Bazarr)…", "Sync…", "Translate…", "Search missing", "Scan disk",
+        for w in ["Settings → Integrations → Bazarr", "Subtitles (Bazarr)…", "Sync…", "Translate…", "Search missing", "Scan disk",
                   "Manual search", "Not in Bazarr", "own folder", "Checking every 30 s"] {
             XCTAssertTrue(body.contains(w), w)
         }

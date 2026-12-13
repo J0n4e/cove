@@ -49,7 +49,7 @@ private struct RoutePicker: NSViewRepresentable {
 
     /// Hosts the one shared picker (AirPlayPicker): the bar comes and goes with the controls, the picker stays.
     final class Host: NSView {
-        let picker: AVRoutePickerView
+        var picker: AVRoutePickerView
         init(_ picker: AVRoutePickerView) {
             self.picker = picker
             super.init(frame: .zero)
@@ -57,6 +57,9 @@ private struct RoutePicker: NSViewRepresentable {
         }
         required init?(coder: NSCoder) { nil }
         func attach() {
+            // After an AirPlay session ended the shared picker is replaced by a fresh one (AirPlayPicker.current)
+            let cur = AirPlayPicker.current()
+            if cur !== picker { picker.removeFromSuperview(); picker = cur }
             guard picker.superview !== self else { return }
             picker.removeFromSuperview()
             picker.frame = bounds
@@ -67,7 +70,7 @@ private struct RoutePicker: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> Host {
-        let host = Host(AirPlayPicker.shared)
+        let host = Host(AirPlayPicker.current())
         let v = host.picker
         v.toolTip = help
         style(v)
@@ -96,6 +99,7 @@ private struct RoutePicker: NSViewRepresentable {
     func updateNSView(_ host: Host, context: Context) {
         host.attach()
         let v = host.picker
+        context.coordinator.view = v
         context.coordinator.onClick = onClick
         context.coordinator.player = player
         style(v)
@@ -130,17 +134,58 @@ private struct RoutePicker: NSViewRepresentable {
     }
 }
 
-/// The bar's AVRoutePickerView: one for the app's life. Creating a new picker or re-setting its player when the
-/// controls reappear (mouse move) ended the AirPlay route, so the bar only hosts this one, and its player is set
+/// The bar's AVRoutePickerView: one per AirPlay session. Creating a new picker or re-setting its player when the
+/// controls reappear (mouse move) ended the AirPlay route, so the bar hosts this one, and its player is set
 /// only when the player instance really changes, never cleared while the picture is on the TV.
+/// After a session ends the picker is rebuilt: the one that had routed the old AVPlayer never made the route
+/// active again for a new player (owner: AirPlay worked only once per launch).
 @MainActor
 enum AirPlayPicker {
-    static let shared: AVRoutePickerView = {
+    private static var picker: AVRoutePickerView?
+    private static var generation = 0
+    private static let delegate = PickerDelegate()
+    /// Set when an AirPlay session ended: the next current() builds a new picker.
+    private(set) static var needsRebuild = false
+
+    final class PickerDelegate: NSObject, AVRoutePickerViewDelegate {
+        func routePickerViewWillBeginPresentingRoutes(_ v: AVRoutePickerView) {
+            MainActor.assumeIsolated { DebugLog.write("airplay: picker will present routes (picker #\(AirPlayPicker.generation), player \(AirPlayPicker.shortId(v.player)))") }
+        }
+        func routePickerViewDidEndPresentingRoutes(_ v: AVRoutePickerView) {
+            MainActor.assumeIsolated { DebugLog.write("airplay: picker did end presenting routes (player \(AirPlayPicker.shortId(v.player)), external active=\(v.player?.isExternalPlaybackActive ?? false), audio route=\(AirPlayRoute.deviceName() ?? "this Mac"))") }
+        }
+    }
+
+    nonisolated static func shortId(_ o: AnyObject?) -> String {
+        guard let o else { return "none" }
+        return String(UInt(bitPattern: ObjectIdentifier(o).hashValue), radix: 16).suffix(6).description
+    }
+
+    /// The picker to host; a fresh one after an AirPlay session ended (never while the route is active).
+    static func current() -> AVRoutePickerView {
+        if let p = picker, !AirPlayReconnect.rebuildPicker(needsRebuild: needsRebuild, externalActive: p.player?.isExternalPlaybackActive ?? false) { return p }
+        if let old = picker {
+            old.player = nil
+            old.delegate = nil
+            old.removeFromSuperview()
+            DebugLog.write("airplay: picker view #\(generation) dropped after the AirPlay session ended")
+        }
         let v = AVRoutePickerView()
         v.isRoutePickerButtonBordered = false
-        DebugLog.write("airplay: picker view created")
+        v.delegate = delegate
+        generation += 1
+        needsRebuild = false
+        lastLogged = nil
+        picker = v
+        DebugLog.write("airplay: picker view created (#\(generation))")
         return v
-    }()
+    }
+
+    /// AirPlay ended: rebuild the picker before the next pick.
+    static func markForRebuild() {
+        needsRebuild = true
+        DebugLog.write("airplay: picker marked for rebuild (session ended)")
+    }
 
     enum Assign: Equatable { case unchanged, set, clear, keepWhileExternal }
 
@@ -156,8 +201,8 @@ enum AirPlayPicker {
     static func assign(_ player: AVPlayer?, to v: AVRoutePickerView) {
         let d = decide(current: v.player, new: player, externalActive: v.player?.isExternalPlaybackActive ?? false)
         switch d {
-        case .set: v.player = player; DebugLog.write("airplay: picker player set")
-        case .clear: v.player = nil; DebugLog.write("airplay: picker player cleared")
+        case .set: v.player = player; DebugLog.write("airplay: picker player set (\(shortId(player)), picker #\(generation))")
+        case .clear: DebugLog.write("airplay: picker player cleared (was \(shortId(v.player)))"); v.player = nil
         case .keepWhileExternal:
             if lastLogged != d { DebugLog.write("airplay: picker player kept (external playback active, clear skipped)") }
         case .unchanged:
@@ -184,7 +229,7 @@ enum AirPlayMenu {
     static func opened(picker: AVRoutePickerView, expected: AVPlayer?) {
         openedAt = Date()
         let p = picker.player
-        DebugLog.write("airplay: menu opened (picker player \(p == nil ? "none" : "set"), matches=\(p != nil && p === expected), allowsExternalPlayback=\(p?.allowsExternalPlayback ?? false))")
+        DebugLog.write("airplay: menu opened (picker player \(p == nil ? "none" : "set"), matches=\(p != nil && p === expected), allowsExternalPlayback=\(p?.allowsExternalPlayback ?? false), picker player \(AirPlayPicker.shortId(p)), playing \(AirPlayPicker.shortId(expected)))")
         if observers.isEmpty {
             observers.append(NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { closed("menu closed") }

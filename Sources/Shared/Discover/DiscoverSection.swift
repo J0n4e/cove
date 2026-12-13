@@ -1,7 +1,7 @@
 import Foundation
 
 // The Discover section in the navigation: a section like Favorites and Activity. Its place is part of the per-server
-// nav order (NavOrder.discover, right after Home until moved in Settings → Libraries); its name and its Sidebar box
+// nav order (NavOrder.discover, right after Home until moved in Settings → Home & Libraries); its name and its Sidebar box
 // (shown or hidden) are kept per server too ("discoverTitle.<server>", "discoverShown.<server>").
 
 enum DiscoverSection {

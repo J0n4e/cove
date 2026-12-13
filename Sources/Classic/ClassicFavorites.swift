@@ -8,7 +8,7 @@ import AVKit
 /// and hides anything un-favorited from the detail page right away.
 struct ClassicFavoritesView: View {
     @EnvironmentObject var emby: Emby
-    /// "row" (scrolling row per section), "grid" or "list"; set in Settings → Libraries.
+    /// "row" (scrolling row per section), "grid" or "list"; set in Settings → Home & Libraries.
     @AppStorage("favoritesLayout") private var layout = "row"
     @Environment(\.appBG) var bg
     @StateObject private var model = FavoritesModel()

@@ -14,11 +14,11 @@ struct ServerOverviewTab: View {
         ZStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
+                    ServerNowCard(model: model, openActivity: openActivity)
                     if let i = model.info { infoCard(i) }
                     else if let e = model.infoError { ServerAdminCard { Text(e).cvFont(13).foregroundColor(Glass3DTokens.Status.danger) } }
                     else { SkeletonShimmer(rows: 2, rowHeight: 44).skeletonCrossfade() }
                     CoveHelperCard()
-                    streamsCard
                     powerCard
                 }
                 .padding(.bottom, Glass3DTokens.Space.s)
@@ -26,19 +26,36 @@ struct ServerOverviewTab: View {
             .scrollIndicators(.never)
             if let c = confirm { confirmSheet(c) }
         }
-        .task { await model.loadOverview() }
+        .task {
+            await model.loadOverview()
+            await model.loadUserCount()
+            await model.loadTasks()   // Tasks running + the running library scan
+        }
         .keepsWindowOpen(confirm != nil)
     }
 
+    /// SERVER: version / OS, update and uptime tags, the running library scan, Scan all libraries, the paths.
     func infoCard(_ i: ServerAdminInfo) -> some View {
         ServerAdminCard(title: "Server") {
-            Text(i.name.isEmpty ? "Server" : i.name).cvFont(Glass3DTokens.Text.cardTitle + 2, weight: .bold).foregroundColor(.white)
-            Text([i.product + (i.version.isEmpty ? "" : " " + i.version), i.os].filter { !$0.isEmpty }.joined(separator: " · "))
-                .cvFont(13).foregroundColor(Glass3DTokens.Grey.primary)
-            HStack(spacing: Glass3DTokens.Space.s) {
-                if let u = i.updateLine { tag(u, icon: "arrow.down.circle.fill", color: Glass3DTokens.Status.success) }
-                if i.restartPending { tag("Restart pending", icon: "arrow.clockwise.circle.fill", color: Glass3DTokens.Status.warning) }
-                if let s = i.startTime { tag("Up since " + ServerAdminDate.relative(s), icon: "clock", color: .gray) }
+            ServerAdminRow(title: "Version", hint: Self.versionLine(i)) {
+                Text(i.os).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+            }
+            if i.restartPending || i.startTime != nil {
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    if i.restartPending { tag("Restart pending", icon: "arrow.clockwise.circle.fill", color: Glass3DTokens.Status.warning) }
+                    if let s = i.startTime { tag("Up since " + ServerAdminDate.relative(s), icon: "clock", color: .gray) }
+                }
+            }
+            if let scan = model.runningScan {
+                ServerAdminRowDivider()
+                ServerAdminRow(title: "Library scan", hint: "Running \u{00B7} \(Int(scan.progress ?? 0)) %") {
+                    ServerProgressBar(percent: scan.progress ?? 0).frame(width: 150)
+                }
+            }
+            ServerAdminRowDivider()
+            ServerAdminRow(title: "Scan all libraries", hint: "Finds new and changed files") {
+                Button("Scan now") { Task { await model.scanAll(); await model.loadTasks() } }
+                    .buttonStyle(AboutButton(accentName: accentName))
             }
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
                 if let a = i.localAddress { ServerMetaLine(label: "Local address", value: a) }
@@ -48,6 +65,13 @@ struct ServerOverviewTab: View {
                 if let p = i.logPath { ServerMetaLine(label: "Logs", value: p) }
             }.padding(.top, Glass3DTokens.Space.xs)
         }
+    }
+
+    /// "Jellyfin 10.11.4 · <update line>".
+    static func versionLine(_ i: ServerAdminInfo) -> String {
+        var parts = [i.version.isEmpty ? i.product : i.product + " " + i.version]
+        if let u = i.updateLine { parts.append(u) }
+        return parts.joined(separator: " \u{00B7} ")
     }
 
     func tag(_ t: String, icon: String, color: Color) -> some View {
@@ -60,27 +84,16 @@ struct ServerOverviewTab: View {
         .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 0.5))
     }
 
-    var streamsCard: some View {
-        ServerAdminCard(title: "Activity") {
-            HStack {
-                Image(systemName: "play.tv").cvFont(14).foregroundStyle(.tint)
-                Text(model.streams.map { $0 == 1 ? "1 active stream" : "\($0) active streams" } ?? "Active streams unknown")
-                    .cvFont(13).foregroundColor(.white)
-                Spacer()
-                Button("Open Activity") { openActivity() }.buttonStyle(AboutButton(accentName: accentName))
-            }
-        }
-    }
-
+    /// POWER: Restart… and Shut down… (red), each asks first.
     var powerCard: some View {
-        ServerAdminCard(title: "Actions") {
-            HStack(spacing: Glass3DTokens.Space.m) {
-                Button { Task { await model.scanAll() } } label: { Label("Scan all libraries", systemImage: "arrow.triangle.2.circlepath") }
-                    .buttonStyle(AboutButton(accentName: accentName))
-                Spacer()
-                Button { confirm = .restart } label: { Label("Restart server", systemImage: "arrow.clockwise") }
+        ServerAdminCard(title: "Power") {
+            ServerAdminRow(title: "Restart server", hint: "Playback stops for about a minute") {
+                Button { confirm = .restart } label: { Text("Restart\u{2026}") }
                     .buttonStyle(AboutButton(accentName: accentName)).disabled(busy)
-                Button { confirm = .shutdown } label: { Label("Shut down server", systemImage: "power") }
+            }
+            ServerAdminRowDivider()
+            ServerAdminRow(title: "Shut down server", hint: "Needs to be started again on the machine it runs on") {
+                Button { confirm = .shutdown } label: { Text("Shut down\u{2026}") }
                     .buttonStyle(GlassButtonStyle(.destructive)).disabled(busy)
             }
             powerStatus
@@ -134,6 +147,49 @@ struct ServerOverviewTab: View {
         if let w = NSApp.windows.first(where: { !($0 is PanelWindow) && $0.isVisible && $0.canBecomeMain }) {
             w.makeKeyAndOrderFront(nil)
         }
+    }
+}
+
+/// NOW: stat tiles for what the code already knows (a tile without data is left out) + Open Activity.
+struct ServerNowCard: View {
+    @ObservedObject var model: ServerAdmin
+    let openActivity: () -> Void
+    @AppStorage("accent") private var accentName = "red"
+
+    /// (value, label) of the tiles that have data, in order.
+    nonisolated static func tiles(streams: Int?, transcoding: Int?, tasksRunning: Int?, users: Int?) -> [(Int, String)] {
+        let all: [(Int?, String)] = [(streams, "Playing now"), (transcoding, "Transcoding"),
+                                     (tasksRunning, "Tasks running"), (users, "Users")]
+        var out: [(Int, String)] = []
+        for p in all { if let v = p.0 { out.append((v, p.1)) } }
+        return out
+    }
+
+    var body: some View {
+        let list = Self.tiles(streams: model.streams, transcoding: model.transcoding,
+                              tasksRunning: model.tasksLoaded ? model.tasks.filter(\.running).count : nil,
+                              users: model.userCount)
+        ServerAdminCard(title: "Now") {
+            if !list.isEmpty {
+                HStack(spacing: Glass3DTokens.Space.m) {
+                    ForEach(list, id: \.1) { v, l in tile(v, l) }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Open Activity") { openActivity() }.buttonStyle(AboutButton(accentName: accentName))
+            }
+        }
+    }
+
+    private func tile(_ v: Int, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(v)").cvFont(Glass3DTokens.Text.section, weight: .bold).foregroundColor(.white)
+            Text(label).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+        }
+        .padding(.horizontal, Glass3DTokens.Space.m).padding(.vertical, Glass3DTokens.Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.row, style: .continuous).fill(Color.white.opacity(Glass3DTokens.Fill.subtle)))
     }
 }
 

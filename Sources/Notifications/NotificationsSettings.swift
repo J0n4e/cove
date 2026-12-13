@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Settings → Home → Notifications: new movies and episodes as macOS notifications (both themes; the same
+/// Settings → General → Notifications (and its Advanced details): new movies and episodes as macOS notifications (both themes; the same
 /// PrefSection / PrefRow rows as the rest of Settings).
 struct NotificationsSettings: View {
     @EnvironmentObject var emby: Emby
@@ -46,49 +46,28 @@ struct NotificationsSettings: View {
         Task { await service.ensurePermission() }
     }
 
+    /// General → Notifications shows the two switches; `advanced` (General → Advanced) the per-library choices,
+    /// the admins' server alerts and the test.
+    var advanced = false
+    init(advanced: Bool = false) { self.advanced = advanced }
+
     var body: some View {
-        PrefSection(title: "Notifications", last: true) {
-            PrefRow(label: "Notify me about") {
+        if advanced { detailsCard } else { mainCard }
+    }
+
+    private var mainCard: some View {
+        PrefSection(title: "Notifications") {
+            PrefRow(label: "Notify me about", hint: "macOS notifications while Cove is open") {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                     Toggle("New movies", isOn: $movies)
                     Toggle("New episodes", isOn: $episodes)
                 }
-            }
-            if !libraries.isEmpty {
-                PrefRow(label: "Libraries") {
-                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
-                        ForEach(libraries) { lib in
-                            NotifLibraryRow(title: lib.title, tv: lib.kind != "movies", episodes: episodes,
-                                            on: libBinding(lib.id), mode: modeBinding(lib.id))
-                        }
-                    }
-                }.disabled(!movies && !episodes)
-                PrefNote("Per library, for this server. \u{201C}Series I\u{2019}m watching\u{201D}: in your Favorites, or with an episode watched or started. Things you\u{2019}ve already started or watched are never announced.")
-            }
-            if profile.admin == true {
-                PrefRow(label: "Server alerts (admins)") {
-                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                        ForEach(ServerAlertKind.allCases, id: \.self) { k in ServerAlertToggle(kind: k) }
-                    }
-                }
-                PrefNote("For the server you're signed in to, checked every 5 minutes while Cove is open. A click opens Manage server.")
-            }
-            PrefRow(label: "Test") {
-                Button("Send test notification") {
-                    testing = true
-                    Task { await service.sendTest(); testing = false }
-                }.disabled(testing)
-            }
+            }.settingsAnchor("notify")
             if service.permission == .denied {
-                PrefRow {
-                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                        Label("Notifications are off for Cove in System Settings", systemImage: "bell.slash")
-                            .foregroundColor(Glass3DTokens.Grey.secondary)
-                        Button("Open System Settings") { NewMediaService.openSystemSettings() }
-                    }
+                PrefRow(label: "Off in System Settings", hint: "macOS blocks Cove's notifications") {
+                    Button("Open System Settings") { NewMediaService.openSystemSettings() }
                 }
             }
-            PrefNote("Cove checks your server every 10 minutes while it's open (Jellyfin with the live connection on: within seconds). Several new episodes of a show (or 4+ movies) arrive as one notification with a picture; clicking one opens it.")
         }
         .onChange(of: movies) { _, on in askIfOn(on) }
         .onChange(of: episodes) { _, on in askIfOn(on) }
@@ -100,6 +79,34 @@ struct NotificationsSettings: View {
         // Back from System Settings: show the new answer
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await service.refreshPermission() }
+        }
+    }
+
+    private var detailsCard: some View {
+        PrefSection(title: "Notification details") {
+            if !libraries.isEmpty {
+                PrefRow(label: "Libraries", hint: "Per library, for this server") {
+                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
+                        ForEach(libraries) { lib in
+                            NotifLibraryRow(title: lib.title, tv: lib.kind != "movies", episodes: episodes,
+                                            on: libBinding(lib.id), mode: modeBinding(lib.id))
+                        }
+                    }
+                }.disabled(!movies && !episodes).settingsAnchor("notifyLibraries")
+            }
+            if profile.admin == true {
+                PrefRow(label: "Server alerts (admins)", hint: "Checked every 5 minutes") {
+                    VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+                        ForEach(ServerAlertKind.allCases, id: \.self) { k in ServerAlertToggle(kind: k) }
+                    }
+                }.settingsAnchor("serverAlerts")
+            }
+            PrefRow(label: "Test", hint: "Sends one notification now") {
+                Button("Send test notification") {
+                    testing = true
+                    Task { await service.sendTest(); testing = false }
+                }.disabled(testing)
+            }.settingsAnchor("notifyTest")
         }
     }
 }

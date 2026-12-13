@@ -107,6 +107,32 @@ enum Glass3DTokens {
         static let tertiary = Color.white.opacity(0.42)
     }
 
+    // MARK: Window sizes (Settings redesign, Trakt stats)
+    enum Window {
+        /// Settings: default size, smallest size, the centred content column and the sidebar
+        static let settingsWidth: CGFloat = 900
+        static let settingsHeight: CGFloat = 680
+        static let settingsMinWidth: CGFloat = 760
+        static let settingsMinHeight: CGFloat = 520
+        static let settingsContent: CGFloat = 680
+        static let settingsSidebar: CGFloat = 200
+        /// Below this window width the sidebar hides behind a toggle button
+        static let settingsSidebarBreak: CGFloat = 820
+        /// Coloured icon tiles: sidebar rows and the tab header
+        static let settingsTile: CGFloat = 22
+        static let settingsHeaderTile: CGFloat = 34
+        /// Settings → Integrations → Trakt → Show stats
+        static let traktStatsWidth: CGFloat = 640
+        /// Manage server: default and smallest size (the same sidebar layout as Settings)
+        static let manageWidth: CGFloat = 940
+        static let manageHeight: CGFloat = 660
+        static let manageMinWidth: CGFloat = 780
+        static let manageMinHeight: CGFloat = 520
+        /// The label column of the left-aligned form cards (GlassFormKit)
+        static let formLabel: CGFloat = 90
+        static let traktStatsHeight: CGFloat = 640
+    }
+
     // MARK: Spacing (padding / stack spacing scale)
     enum Space {
         static let xs: CGFloat = 4
@@ -193,7 +219,7 @@ enum Glass3DTokens {
         /// Cast & Crew cards' hover scale: the posters' zoom motion, a gentler 1.03× size (owner)
         static let castHover = fast
         static let castHoverScale: CGFloat = 1.03
-        /// Living card poster hover (Settings → Appearance → Poster hover): the lift to 1.08×, a soft spring.
+        /// Living card poster hover (Settings → General → Poster hover): the lift to 1.08×, a soft spring.
         static let livingCardResponse: Double = 0.36
         static let livingCardDamping: Double = 0.78
         static let livingCard = Animation.spring(response: livingCardResponse, dampingFraction: livingCardDamping)
@@ -222,7 +248,7 @@ enum Glass3DTokens {
         static let innerInset: CGFloat = 1
     }
 
-    // MARK: Living card (Settings → Appearance → Poster hover → Living card)
+    // MARK: Living card (Settings → General → Poster hover → Living card)
     /// The optional poster hover: elevation, a 1 pt specular rim, an ambient glow in the poster's own colour and
     /// the neighbours stepping back. Standard (the default) uses none of these.
     enum LivingCard {
@@ -251,7 +277,7 @@ enum Glass3DTokens {
         static let sampleSize = 16
     }
 
-    // MARK: Pill hover (Settings → Appearance → Pill hover)
+    // MARK: Pill hover (Settings → General → Pill hover)
     /// The shared pill hover / press effect's values (PillHoverEffect).
     enum PillFX {
         /// Accent edge: border opacity, width and inset (so the stroke is never clipped)
@@ -274,7 +300,7 @@ enum Glass3DTokens {
         static let pressScale: CGFloat = 0.96
     }
 
-    // MARK: Top bar hover (Settings → Appearance → Hover effect)
+    // MARK: Top bar hover (Settings → General → Hover effect)
     /// Values for the Sliding light, Spotlight, Underline glow, Frosted rise and Colour pulse hover looks.
     enum TopBarHover {
         /// Sliding light: the shared highlight glides with the spring; it fades out this long after the bar is left
@@ -426,39 +452,3 @@ struct Glass3DRowHeading: View {
     }
 }
 
-// MARK: - Settings
-
-/// Glass3D Settings tab: a glass pill with the accent icon and name when selected; a faint hover fill otherwise.
-struct Glass3DSettingsTab: View {
-    let title: String
-    let icon: String
-    let on: Bool
-    let action: () -> Void
-    @AppStorage("accent") private var accentName = "red"
-    @State private var hover = false
-    var body: some View {
-        let accent = Theme.accent(accentName)
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon).coveFont(size: 18).foregroundColor(on ? accent : .secondary)
-                SwiftUI.Text(title).coveFont(size: 11, weight: on ? .semibold : .regular)
-                    .foregroundColor(on ? .white : .secondary)
-            }
-            .frame(minWidth: 62).padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, Glass3DTokens.Space.s)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: Glass3DTokens.Radius.row, style: .continuous)
-                if on {
-                    shape.fill(Color.white.opacity(Glass3DTokens.Fill.strong))
-                        .overlay(shape.strokeBorder(Color.white.opacity(Glass3DTokens.Stroke.strong), lineWidth: 0.75))
-                } else if hover {
-                    shape.fill(Color.white.opacity(Glass3DTokens.Fill.subtle))
-                        .overlay(shape.strokeBorder(Color.white.opacity(Glass3DTokens.Stroke.subtle), lineWidth: 0.75))
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plainHand).focusEffectDisabled()
-        .onHover { h in withAnimation(Glass3DTokens.Motion.fast) { hover = h } }
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}

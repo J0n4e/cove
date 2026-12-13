@@ -1,6 +1,6 @@
 import Foundation
 
-/// "Audio language" from Settings → Subtitles → Language (`audioLang`, "" = the file's default track).
+/// "Audio language" from Settings → Playback → Player (`audioLang`, "" = the file's default track).
 /// Pure: picks the audio track to start with; nil = keep the file's default.
 enum AudioLanguage {
     static let key = "audioLang"

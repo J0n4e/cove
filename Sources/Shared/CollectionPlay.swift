@@ -33,6 +33,13 @@ enum CollectionPlay {
         films.firstIndex { position($0) > 0 && !played($0) }
     }
 
+    /// Which film the collection's card deck opens on (owner): the one in progress (the film Resume continues),
+    /// else the first unwatched, else the first.
+    static func deckStart(movies: [Item], resumeId: String?, played: (Item) -> Bool) -> Int {
+        if let id = resumeId, let i = movies.firstIndex(where: { $0.id == id }) { return i }
+        return movies.firstIndex { !played($0) } ?? 0
+    }
+
     /// "Resume The Two Towers (1:12:30)"
     static func resumeLabel(_ film: Item, position: Double) -> String {
         "Resume \(film.Name) (\(clock(position)))"

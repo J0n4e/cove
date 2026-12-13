@@ -39,7 +39,7 @@ extension Item {
 @MainActor
 final class NexcrateConnection: ObservableObject {
     static let shared = NexcrateConnection()
-    private static let addressKey = "nexcrateAddress", keyName = "nexcrateKey", scopesKey = "nexcrateScopes"
+    static let addressKey = "nexcrateAddress", keyName = "nexcrateKey", scopesKey = "nexcrateScopes"
 
     @Published var address: String = UserDefaults.standard.string(forKey: addressKey) ?? ""
     @Published private(set) var hasKey: Bool = SealedPrefs.get(keyName) != nil
@@ -84,7 +84,7 @@ final class NexcrateConnection: ObservableObject {
         }
     }
 
-    static let unreachable = "Couldn't reach nexcrate. Check the address in Settings → Connect."
+    static let unreachable = "Couldn't reach nexcrate. Check the address in Settings → Integrations → nexcrate."
 
     /// GET /system: fills version and scopes; returns the status line.
     @discardableResult

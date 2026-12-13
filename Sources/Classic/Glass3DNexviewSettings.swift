@@ -1,46 +1,50 @@
 import SwiftUI
 
-/// Settings → Connect → Nexview: address + API token (sealed on this Mac). Used by Activity → Cleanup only
+/// Settings → Integrations → Nexview (admins): address + API token (sealed on this Mac). Used by Activity → Cleanup only
 /// ("Requested by" column, filters, sort). Model: Shared/NexviewRequests.swift, connection: Admin/NexviewService.swift.
+/// Drawn in the shared left-aligned form look (GlassFormKit).
 struct NexviewSettingsSection: View {
     @ObservedObject private var conn = NexviewConnection.shared
     @State private var addressDraft = NexviewConnection.shared.address
     @State private var keyDraft = ""
     @State private var testing = false
+    @State private var testedAt: Date?
+
+    private var status: FormStatus {
+        guard conn.configured else { return .connected(false) }
+        return FormStatus(on: true, text: FormKit.testedText("Connected", minutesAgo: FormKit.minutes(since: testedAt)))
+    }
 
     var body: some View {
-        PrefSection(title: "Nexview") {
-            PrefRow(label: "Address") {
-                TextField("https://nexview.example.com", text: $addressDraft).textFieldStyle(.roundedBorder).frame(width: 260)
-                    .onSubmit { conn.saveAddress(addressDraft) }
+        FormCard(title: "Nexview", status: status) {
+            FormField(label: "Address") {
+                FormTextField(placeholder: "https://nexview.example.com", text: $addressDraft) { conn.saveAddress(addressDraft) }
             }
-            PrefRow(label: "API token") {
-                HStack(spacing: Glass3DTokens.Space.s) {
-                    SecureField(conn.hasKey ? "Saved \u{2014} paste a new one to replace it" : "nxv_\u{2026}", text: $keyDraft)
-                        .textFieldStyle(.roundedBorder).frame(width: 260)
-                    Button("Save") {
-                        conn.saveAddress(addressDraft); conn.setKey(keyDraft); keyDraft = ""
-                        testing = true; Task { await conn.test(); testing = false }
-                    }.disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || NexcrateAPI.normalizedAddress(addressDraft) == nil)
+            FormField(label: "API token") {
+                FormSecretField(saved: conn.hasKey, placeholder: "nxv_\u{2026}", draft: $keyDraft,
+                                canSave: NexcrateAPI.normalizedAddress(addressDraft) != nil) {
+                    conn.saveAddress(addressDraft); conn.setKey(keyDraft); keyDraft = ""
+                    runTest()
                 }
             }
-            PrefRow(label: "Status") {
-                VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                    Text(conn.status ?? (conn.configured ? "Connected" : "Not connected"))
-                        .foregroundColor(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading)
-                    if conn.configured {
-                        HStack(spacing: Glass3DTokens.Space.s) {
-                            Button(testing ? "Testing\u{2026}" : "Test") {
-                                conn.saveAddress(addressDraft)
-                                testing = true; Task { await conn.test(); testing = false }
-                            }.disabled(testing)
-                            Button("Disconnect") { conn.disconnect() }
-                        }
-                    }
+            if let s = conn.status, s != "Connected" { FormMessage(text: s) }
+            FormButtonRow(note: conn.hasKey ? "Key sealed on this Mac" : nil) {
+                if conn.configured {
+                    Button(testing ? "Testing\u{2026}" : "Test connection") {
+                        conn.saveAddress(addressDraft)
+                        runTest()
+                    }.disabled(testing)
+                    Button("Disconnect") { conn.disconnect(); testedAt = nil }.buttonStyle(FormDangerButtonStyle())
                 }
             }
-            PrefNote("Admins: Activity \u{2192} Cleanup shows who requested each title in Nexview, and can filter for requests the requester never watched. Make a token in Nexview under Profile \u{2192} Account \u{2192} Security \u{2192} API tokens (\u{201C}may only read\u{201D} is enough); the account must be a Nexview admin or approver. The token is kept sealed on this Mac.")
+            FormHint("Activity \u{2192} Cleanup shows who requested each title. Read-only token from Nexview \u{2192} Profile \u{2192} Account \u{2192} Security.")
         }
+        .settingsAnchor("nexview")
         .keepsWindowOpen(testing || !keyDraft.isEmpty || addressDraft.trimmingCharacters(in: .whitespacesAndNewlines) != conn.address)
+    }
+
+    private func runTest() {
+        testing = true
+        Task { await conn.test(); testing = false; testedAt = Date() }
     }
 }

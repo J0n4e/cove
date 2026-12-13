@@ -144,8 +144,8 @@ final class ToolbarRefineTests: XCTestCase {
         let bar = try src("Sources/Classic/ClassicRoot.swift")
         XCTAssertTrue(bar.contains("ClassicTopNavCenterClassic()"))
         XCTAssertTrue(bar.contains("ActivityUnreadDot(inset: 7)"))               // classic sidebar row
-        let settings = try src("Sources/Settings.swift")
-        XCTAssertTrue(settings.contains("PrefRow(label: \"Toolbar style\")"))
+        let settings = try SettingsSource.all()
+        XCTAssertTrue(settings.contains("PrefRow(label: \"Toolbar style\""))
         XCTAssertTrue(settings.contains("ToolbarStyle.options"))
     }
 }

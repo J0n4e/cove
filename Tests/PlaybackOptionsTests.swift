@@ -96,7 +96,7 @@ final class PlaybackOptionsTests: XCTestCase {
 
     func testSettingsAndHelpAreWired() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let settings = try String(contentsOf: root.appendingPathComponent("Sources/Settings.swift"), encoding: .utf8)
+        let settings = try SettingsSource.all()
         for s in ["\"stillWatchingEpisodes\"", "\"stillWatchingHours\"", "\"cinemaIntros\") private var cinemaIntros = false",
                   "\"mkvAsStream\") private var mkvAsStream = true", "Play intros before a movie", "Start MKV files as a stream"] {
             XCTAssertTrue(settings.contains(s), s)

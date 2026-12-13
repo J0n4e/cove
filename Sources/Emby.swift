@@ -258,13 +258,13 @@ struct LibPref: Identifiable, Codable, Hashable {
 }
 
 /// The Activity section (stored id stays `NavOrder.nowPlaying`, so saved order/visibility survive): its visible
-/// name and its static icon in the top bar, sidebar, page title and Settings → Libraries.
+/// name and its static icon in the top bar, sidebar, page title and Settings → Home & Libraries.
 enum ActivitySection {
     static let title = "Activity"
     static let icon = "chart.bar.xaxis"
 }
 
-/// Where Favorites and Now Playing sit in the sidebar / top bar, set by moving them in Settings → Libraries.
+/// Where Favorites and Now Playing sit in the sidebar / top bar, set by moving them in Settings → Home & Libraries.
 /// Saved as one comma-separated order of library ids and the two section ids. Sections above the first
 /// library stay in their usual place after Home; the others follow the library just above them.
 enum NavOrder {
@@ -294,7 +294,7 @@ enum NavOrder {
     }
 
     /// One-time move (owner, v1.19.6): Activity becomes the last item of the top bar / sidebar. Later drags in
-    /// Settings → Libraries are kept.
+    /// Settings → Home & Libraries are kept.
     static func moveActivityLastOnce(_ d: UserDefaults = .standard) {
         let flag = "navOrderActivityLast1"
         guard !d.bool(forKey: flag) else { return }
@@ -592,9 +592,9 @@ final class Emby: ObservableObject {
         }
     }
 
-    /// The list goes to the preferences file, its sign-in tokens sealed (ServerStore). Keychain storage is
-    /// paused until Cove is signed with an Apple Developer ID: with our self-signed certificate macOS ties each
-    /// Keychain item to one exact build, so every update would ask for Keychain access.
+    /// The list goes to the preferences file, its sign-in tokens sealed (ServerStore). Keychain storage tested in
+    /// v1.20.4-beta.12/13 and dropped: self-signed builds get a Keychain permission prompt after every update
+    /// (errSecAuthFailed -25293).
     private func saveServers() { ServerStore.save(servers, to: d) }
 
     private func upsert(_ e: SavedServer) {
@@ -629,6 +629,12 @@ final class Emby: ObservableObject {
         // Removing the server we're signed in to (Classic settings allow it) signs out first: its token is revoked
         if e.id == server.lowercased(), loggedIn { logout() }
         else if let t = e.token { revoke(server: e.url, token: t) }
+        // Other users' sign-ins kept for this server (profile menu → switch user) end on the server too
+        let others = TokenHygiene.otherUserTokens(server: e.url, skipping: e.token, ProfileUserStore.all())
+        for t in others { revoke(server: e.url, token: t, quiet: true) }
+        for k in ProfileUserStore.all().keys where ProfileUserStore.split(k)?.server == e.id {
+            if let p = ProfileUserStore.split(k) { ProfileUserStore.forget(server: e.url, userId: p.userId) }
+        }
         servers.removeAll { $0.id == e.id }
         saveServers()
         ImageCache.shared.clear()
@@ -638,15 +644,36 @@ final class Emby: ObservableObject {
     }
 
     /// Ends the session on the server too, so the token stops working there (and leaves its Devices list).
-    /// Best effort and in the background: signing out must still work when the server can't be reached.
-    private func revoke(server s: String, token t: String) {
-        guard !t.isEmpty, let url = URL(string: s + "/Sessions/Logout") else { return }
-        var r = URLRequest(url: url, timeoutInterval: 10)
-        r.httpMethod = "POST"
+    /// In the background: signing out must still work when the server can't be reached. When the server doesn't
+    /// confirm it (offline, error), a short message says so, because the sign-in may still be valid there.
+    func revoke(server s: String, token t: String, quiet: Bool = false) {
+        guard var r = TokenHygiene.logoutRequest(server: s, token: t) else { return }
         authorize(&r, token: t)
         let req = r
-        Task.detached { _ = try? await Net.session.data(for: req) }
+        Task.detached {
+            let status = await Emby.revokeStatus(req)
+            DebugLog.write("sign-out: revoke token, server answered \(status.map(String.init) ?? "no answer")")
+            guard !Emby.revokeConfirmed(status: status), !quiet else { return }
+            await MainActor.run { GlassMessage.show(Emby.signOutUnconfirmedTitle, Emby.signOutUnconfirmedText) }
+        }
     }
+
+    /// HTTP status of the sign-out call, nil when the server couldn't be reached.
+    nonisolated static func revokeStatus(_ r: URLRequest) async -> Int? {
+        guard let (_, resp) = try? await Net.session.data(for: r) else { return nil }
+        return (resp as? HTTPURLResponse)?.statusCode
+    }
+
+    /// The server ended the session (Emby answers 204/200, Jellyfin 204).
+    nonisolated static func revokeConfirmed(status: Int?) -> Bool {
+        guard let status else { return false }
+        return (200..<300).contains(status)
+    }
+
+    nonisolated static let signOutUnconfirmedTitle = "Signed out"
+    nonisolated static let signOutUnconfirmedText =
+        "Signed out on this Mac; the server didn't confirm the sign-out. To be sure, remove this Mac in the server's Devices page."
+
 
     static func hasScheme(_ s: String) -> Bool {
         let l = s.lowercased()
@@ -744,6 +771,28 @@ final class Emby: ObservableObject {
         if !server.isEmpty { Task { await refreshServerKind() } }
         updateImageAuth()      // didSet doesn't run inside init
         syncPlay.attach(to: self)
+        // The Keychain test's own switches/counters (UserDefaults only; Keychain items are never touched)
+        KeychainTrialLeftovers.clean(in: d)
+        // Opt-in Keychain storage: a failed write shows a toast; a refused launch read asks once what to do
+        KeychainVault.shared.onWriteFailed = { [weak self] s in
+            Task { @MainActor in
+                self?.toast = Toast(text: "Couldn't save to the macOS Keychain (error \(s)). Cove tries again later.", icon: "key.fill")
+            }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            await self?.askAfterKeychainRefusal()
+        }
+    }
+
+    /// "macOS Keychain access was refused": shown once per launch, never repeated, Cove keeps working signed out.
+    func askAfterKeychainRefusal() async {
+        guard KeychainVault.shared.takeDeniedAlert() else { return }
+        let (i, _) = await GlassMessage.choose("Keychain access refused", KeychainVaultText.deniedText,
+                                               choices: ["Sign in again", "Stop using the Keychain", "Later"], offerDontAsk: false)
+        let choice = KeychainVaultText.choice(i)
+        KeychainVault.shared.handle(choice)
+        if choice == .signInAgain, !loggedIn { switchServer() }
     }
 
     /// The server lists Cove under Devices / Activity with this version: the installed app's own number
@@ -821,7 +870,8 @@ final class Emby: ObservableObject {
         authorize(&r)
         let v: T
         do {
-            let (data, resp) = try await Net.session.data(for: r)
+            // Capped (ResponseCap.json): an endless body from a broken server is stopped, not buffered
+            let (data, resp) = try await ResponseCap.data(for: r, session: Net.session, limit: ResponseCap.json, what: "GET")
             // Errors used to be decoded as if they were answers, so screens just stayed empty
             switch (resp as? HTTPURLResponse)?.statusCode ?? 200 {
             case 200..<300: break
@@ -1062,9 +1112,9 @@ final class Emby: ObservableObject {
     func loadHome() async -> [Row] {
         lastFailure = nil
         await ensureLibs()
-        // Settings → Libraries → Sections → Up Next row (on by default)
+        // Settings → Home & Libraries → Sections → Up Next row (on by default)
         let showUp = UserDefaults.standard.object(forKey: "showUpNextRow") as? Bool ?? true
-        // Libraries and saved views in Settings → Libraries' order (a view's Home box adds its row)
+        // Libraries and saved views in Settings → Home & Libraries' order (a view's Home box adds its row)
         let order = NavOrder.stored(server: server, libIds: libs.map(\.id))   // this server's order
         let views = SavedViewStore.load(from: SavedViewStore.defaultURL)
         let entries = SavedViewOrder.entries(order, libs: libs, views: views, server: server, home: true)
@@ -1705,14 +1755,14 @@ final class Emby: ObservableObject {
         if sid == nil { sid = await full(itemId)?.MediaSources?.first?.Id }
         guard let sid else { return nil }
         if let c = cachedCues(itemId, sid, index) { return c }
-        let path = upTo.map { "\(server)/Videos/\(itemId)/\(sid)/Subtitles/\(index)/0/Stream.srt?EndPositionTicks=\(Int64($0 * 10_000_000))" }
-            ?? "\(server)/Videos/\(itemId)/\(sid)/Subtitles/\(index)/Stream.srt"
-        guard let u = URL(string: path) else { return nil }
+        guard let u = URL(string: Self.subtitleStreamPath(server: server, itemId: itemId, sourceId: sid, index: index, upTo: upTo))
+        else { return nil }
         // Embedded subtitles are extracted from the whole video file the first time, which can take minutes.
         var r = URLRequest(url: u)
         authorize(&r)
         r.timeoutInterval = 600
-        guard let (data, resp) = try? await Net.session.data(for: r),
+        guard let (data, resp) = try? await ResponseCap.data(for: r, session: Net.session, limit: ResponseCap.subtitles,
+                                                             what: "subtitle"),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
         let cues = Cue.parseSRT(text)
@@ -1726,10 +1776,27 @@ final class Emby: ObservableObject {
         // The track's identity is part of the key: adding a subtitle file renumbers the tracks, and the old
         // cue file of another track at the same number was used (owner: an added subtitle out of sync)
         let fp = subtitleFingerprints[Self.subKey(itemId, sourceId, index)] ?? ""
-        return SubtitleCache.shared.file("\(server)|\(itemId)|\(sourceId)|\(index)" + (fp.isEmpty ? "" : "|" + fp))
+        return SubtitleCache.shared.file(Self.cueCacheKey(server: server, itemId: itemId, sourceId: sourceId, index: index, fingerprint: fp))
     }
 
     nonisolated static func subKey(_ itemId: String, _ sourceId: String, _ index: Int) -> String { "\(itemId)|\(sourceId)|\(index)" }
+
+    /// Where a track's cues come from (embedded and external alike: the server converts embedded SubRip/ASS/SSA/
+    /// mov_text/WebVTT to SRT). The track index is part of the path, so track 4 never reads track 0.
+    nonisolated static func subtitleStreamPath(server: String, itemId: String, sourceId: String, index: Int, upTo: Double?) -> String {
+        if let upTo { return "\(server)/Videos/\(itemId)/\(sourceId)/Subtitles/\(index)/0/Stream.srt?EndPositionTicks=\(Int64(upTo * 10_000_000))" }
+        return "\(server)/Videos/\(itemId)/\(sourceId)/Subtitles/\(index)/Stream.srt"
+    }
+
+    /// The same, without the server (for the log).
+    nonisolated static func subtitleSourceKey(_ itemId: String, _ sourceId: String, _ index: Int) -> String {
+        "\(itemId)/\(sourceId)/Subtitles/\(index)"
+    }
+
+    /// The disk-cache key of a track's cues: server, item, source, index and the track's identity (fingerprint).
+    nonisolated static func cueCacheKey(server: String, itemId: String, sourceId: String, index: Int, fingerprint: String) -> String {
+        "\(server)|\(itemId)|\(sourceId)|\(index)" + (fingerprint.isEmpty ? "" : "|" + fingerprint)
+    }
 
     /// What a subtitle track is (external file or embedded, format, language, title): remembered from the item's
     /// streams so the cached cues of one track are never served for another.

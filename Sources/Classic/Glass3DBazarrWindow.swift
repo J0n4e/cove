@@ -14,7 +14,11 @@ enum BazarrWindow {
         let model = BazarrWindowModel(item: item, emby: emby, onChange: onChange)
         emby.toast = Emby.Toast(text: "Looking up \u{201C}\(item.Name)\u{201D} in Bazarr\u{2026}", icon: "captions.bubble")
         Task { @MainActor in
+            let sf = model.serverFiles   // the server's list, in parallel (Glass3DSubtitleFiles.swift)
+            async let files: Void = sf.load()
             await model.load()
+            await files
+            model.repair.openRunningRepair()   // a repair running / ready in the background for this title
             emby.toast = nil
             ItemAdminWindows.show(id(item), title: "Subtitles \u{2014} \(item.Name)",
                                   size: NSSize(width: 640, height: model.preferredHeight), emby: emby,
@@ -26,12 +30,14 @@ enum BazarrWindow {
 @MainActor
 final class BazarrWindowModel: ObservableObject {
     enum Phase: Equatable { case loading, notFound(String), ready }
-    enum Open: Equatable { case sync(String), translate(String), delete(String) }
+    enum Open: Equatable { case sync(String), translate(String), delete(String), repair(String) }
 
     let item: Item
     let emby: Emby
     let onChange: () -> Void
     private var conn: BazarrConnection { .shared }
+    /// The server's own external files that Bazarr doesn't list (Glass3DSubtitleFiles.swift)
+    lazy var serverFiles = ServerSubtitleFilesModel(item: item, emby: emby, onChange: onChange)
 
     @Published var phase: Phase = .loading
     @Published var target: BazarrAPI.Target?
@@ -57,6 +63,10 @@ final class BazarrWindowModel: ObservableObject {
     @Published var searching = false
     @Published var searchError: String?
     private var searchTask: Task<Void, Never>?
+    /// Running actions (Translate / Sync wait for Bazarr's job): cancelled when the window closes.
+    private var actionTasks: [String: Task<Void, Never>] = [:]
+    /// Repair… (Glass3DSubtitleRepair.swift)
+    lazy var repair = SubtitleRepairModel(host: self)
 
     init(item: Item, emby: Emby, onChange: @escaping () -> Void) {
         self.item = item; self.emby = emby; self.onChange = onChange
@@ -67,7 +77,9 @@ final class BazarrWindowModel: ObservableObject {
     /// Compact: sized to what is listed (the window clamps it to the screen).
     var preferredHeight: CGFloat {
         if case .notFound = phase { return 300 }
-        return CGFloat(330 + 52 * max(1, subs.count) + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0))
+        let base: Int = 330 + 52 * max(1, subs.count) + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0)
+        let others: Int = 52 * serverFiles.files.count   // Other subtitle files (Glass3DSubtitleFiles.swift)
+        return CGFloat(base + others)
     }
 
     func load() async {
@@ -117,19 +129,27 @@ final class BazarrWindowModel: ObservableObject {
     // MARK: Actions
 
     /// Every action: busy row, Bazarr's call, plain error — or the reload pipeline + toast.
-    private func perform(_ key: String, _ action: BazarrAPI.Action, _ req: BazarrAPI.Request?, deleted: BazarrSubtitle? = nil) {
+    /// `job` names the subtitle (and the languages for Translate) so the wait finds Bazarr's job for THIS file.
+    private func perform(_ key: String, _ action: BazarrAPI.Action, _ req: BazarrAPI.Request?, deleted: BazarrSubtitle? = nil,
+                         job: (path: String?, from: String?, to: String?) = (nil, nil, nil)) {
         guard let req else { rowError[key] = "This subtitle can't be changed from Cove."; return }
         busy.insert(key); rowError[key] = nil; notice = nil
-        Task { @MainActor in
-            defer { busy.remove(key) }
+        let toName = translateName
+        actionTasks[key] = Task { @MainActor in
+            defer { busy.remove(key); actionTasks[key] = nil }
             // Translate / Sync run as a background job in Bazarr: note the queue first, then wait for that job
             let lastJob = BazarrJobs.waits(action) ? await conn.lastJobId() : 0
+            if Task.isCancelled { return }
             if let err = await conn.run(req, action) { rowError[key] = err; return }
+            if Task.isCancelled { return }
             open = nil
             if BazarrJobs.waits(action) {
-                emby.toast = Emby.Toast(text: BazarrReload.workingMessage(action, name: item.Name, to: translateName),
+                emby.toast = Emby.Toast(text: BazarrReload.workingMessage(action, name: item.Name, to: toName),
                                         icon: "captions.bubble")
-                if let err = await conn.waitForJobs(after: lastJob, action: action) {
+                let err = await conn.waitForJobs(after: lastJob, action: action, subtitlePath: job.path, from: job.from, to: job.to)
+                // Window closed while waiting: stop quietly (no toast, no rescan)
+                if Task.isCancelled { return }
+                if let err {
                     rowError[key] = err
                     emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
                     return
@@ -168,7 +188,7 @@ final class BazarrWindowModel: ObservableObject {
         guard let t = target else { return }
         var o = syncOptions
         o.reference = syncRef.isEmpty ? nil : syncRef
-        perform(s.id, .sync, BazarrAPI.sync(t, s, o))
+        perform(s.id, .sync, BazarrAPI.sync(t, s, o), job: (s.path, nil, nil))
     }
 
     /// "Romanian" for the toast while Bazarr translates.
@@ -176,7 +196,7 @@ final class BazarrWindowModel: ObservableObject {
 
     func translate(_ s: BazarrSubtitle) {
         guard let t = target else { return }
-        perform(s.id, .translate, BazarrAPI.translate(t, s, to: translateTo))
+        perform(s.id, .translate, BazarrAPI.translate(t, s, to: translateTo), job: (s.path, s.code2, translateTo))
     }
 
     /// Only after the confirmation; the request is nil (nothing sent) for a file outside the title's folder.
@@ -207,6 +227,12 @@ final class BazarrWindowModel: ObservableObject {
         }
     }
 
+    /// The window closed: stop waiting for Bazarr's jobs (Bazarr itself carries on).
+    func cancelActions() {
+        for t in actionTasks.values { t.cancel() }
+        actionTasks = [:]
+    }
+
     func cancelSearch() {
         searchTask?.cancel(); searchTask = nil
         searching = false
@@ -231,8 +257,11 @@ struct BazarrWindowView: View {
                 case .notFound(let why):
                     EmptyState(symbol: "questionmark.folder", title: "Not in Bazarr", message: why, compact: true)
                         .frame(maxWidth: .infinity)
+                    ServerSubtitleFilesSection(files: model.serverFiles, bazarrPaths: [])
                 case .ready:
+                    SubtitleRepairBackupsSection(model: model, repair: model.repair)
                     BazarrFilesSection(model: model)
+                    ServerSubtitleFilesSection(files: model.serverFiles, bazarrPaths: model.subs.compactMap(\.path))
                     BazarrTitleActions(model: model)
                     BazarrManualSearchSection(model: model)
                 }
@@ -242,7 +271,7 @@ struct BazarrWindowView: View {
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
         .dropdownLayer()
-        .keepsWindowOpen(model.anyBusy || model.open != nil)
+        .keepsWindowOpen(model.anyBusy || model.open != nil || !model.serverFiles.busy.isEmpty || model.serverFiles.confirm != nil)
         .modifier(BazarrWindowLifecycle(model: model))
     }
 }
@@ -253,7 +282,8 @@ private struct BazarrWindowLifecycle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear { BazarrPages.shared.windowsOpen += 1 }
-            .onDisappear { BazarrPages.shared.windowsOpen = max(0, BazarrPages.shared.windowsOpen - 1); model.cancelSearch() }
+            .onDisappear { BazarrPages.shared.windowsOpen = max(0, BazarrPages.shared.windowsOpen - 1); model.cancelSearch(); model.cancelActions(); model.repair.cancelAll() }
+            .task { await model.repair.detectAll() }
             .onReceive(NotificationCenter.default.publisher(for: BazarrLive.changed)) { _ in
                 Task { @MainActor in await model.reloadTitle() }
             }
@@ -320,11 +350,13 @@ private struct BazarrSubtitleRow: View {
                     }
                     Text(sub.fileName).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
                         .help(sub.fileName)
+                    SubtitleRepairRowBadges(repair: model.repair, sub: sub)
                 }
                 Spacer(minLength: Glass3DTokens.Space.s)
                 if model.busy.contains(sub.id) { Spinner().controlSize(.small) }
                 Button("Sync\u{2026}") { model.toggle(.sync(sub.id), sub: sub) }
                 Button("Translate\u{2026}") { model.toggle(.translate(sub.id), sub: sub) }.disabled(model.languages.isEmpty)
+                if SubtitleRepairModel.canRepair(sub) { Button("Repair\u{2026}") { model.toggle(.repair(sub.id), sub: sub) } }
                 if BazarrMatcher.canDelete(sub, mediaPath: model.mediaPath) {
                     Button { model.toggle(.delete(sub.id), sub: sub) } label: { Image(systemName: "trash") }
                         .help("Delete this subtitle file")
@@ -351,6 +383,7 @@ private struct BazarrRowPanel: View {
         case .sync(let id)? where id == sub.id: BazarrSyncPanel(model: model, sub: sub)
         case .translate(let id)? where id == sub.id: BazarrTranslatePanel(model: model, sub: sub)
         case .delete(let id)? where id == sub.id: BazarrDeleteConfirm(model: model, sub: sub)
+        case .repair(let id)? where id == sub.id: SubtitleRepairPanel(model: model, repair: model.repair, sub: sub)
         default: EmptyView()
         }
     }

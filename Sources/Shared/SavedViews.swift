@@ -2,7 +2,7 @@ import Foundation
 import Combine
 
 // Saved views: a library's filters + sort + layout saved under a name, shown as its own tab in the top bar (and the
-// sidebar). They are rows of Settings → Libraries like the libraries: dragged into place there (the same `navOrder`
+// sidebar). They are rows of Settings → Home & Libraries like the libraries: dragged into place there (the same `navOrder`
 // list), with a Sidebar box (tab shown) and a Home box (a Home row). A new view sits right after its library.
 // Stored on this Mac only (JSON in Application Support), no sync. Pure decisions (matching a view to a server's
 // library, the merged order, the selection id, the Home query) are tested in Tests/SavedViewsTests.swift.
@@ -49,11 +49,11 @@ struct SavedView: Codable, Identifiable, Equatable {
     var filters: LibraryFilters
     /// Set when "Only on this server" was ticked: the server's address as Cove stores it.
     var onlyServer: String?
-    /// Order among new views placed after the same library (until they are dragged in Settings → Libraries).
+    /// Order among new views placed after the same library (until they are dragged in Settings → Home & Libraries).
     var order: Int = 0
-    /// Settings → Libraries → Sidebar: the view's tab shows in the top bar / sidebar.
+    /// Settings → Home & Libraries → Sidebar: the view's tab shows in the top bar / sidebar.
     var sidebar: Bool = true
-    /// Settings → Libraries → Home: a Home row with the view's items.
+    /// Settings → Home & Libraries → Home: a Home row with the view's items.
     var onHome: Bool = false
 }
 
@@ -109,7 +109,7 @@ enum SavedViewNav {
     static func viewId(_ sel: String) -> String? { sel.hasPrefix(prefix) ? String(sel.dropFirst(prefix.count)) : nil }
 }
 
-/// One line of the merged order (Settings → Libraries, top bar, sidebar, Home).
+/// One line of the merged order (Settings → Home & Libraries, top bar, sidebar, Home).
 enum NavEntry: Identifiable {
     case section(String)
     case library(LibPref)
@@ -152,7 +152,7 @@ enum SavedViewOrder {
     /// The order for a new view: after every view already next to that library.
     static func nextOrder(_ views: [SavedView]) -> Int { (views.map(\.order).max() ?? -1) + 1 }
 
-    /// Settings → Libraries' rows: libraries and sections (NavOrder.rows) plus every saved view as `view:<id>`.
+    /// Settings → Home & Libraries' rows: libraries and sections (NavOrder.rows) plus every saved view as `view:<id>`.
     /// A view dragged before keeps its saved place (after the nearest earlier line still in the table); a view never
     /// placed goes right after its library (behind views already there); a view with no library here goes last.
     static func rows(_ saved: String, libIds: [String], views: [SavedView], libs: [LibPref], server: String) -> [String] {
@@ -177,7 +177,7 @@ enum SavedViewOrder {
         return r
     }
 
-    /// Settings → Libraries shows only the views that open a library on this server (respecting Only on this
+    /// Settings → Home & Libraries shows only the views that open a library on this server (respecting Only on this
     /// server); the rest stay stored and come back on their server.
     static func visibleRows(_ rows: [String], views: [SavedView], libs: [LibPref], server: String) -> [String] {
         let byView = Dictionary(views.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -203,7 +203,7 @@ enum SavedViewOrder {
         return out
     }
 
-    /// The line under Settings → Libraries for views not listed there; nil when every view is listed.
+    /// The line under Settings → Home & Libraries for views not listed there; nil when every view is listed.
     static func hiddenNote(_ views: [SavedView], libs: [LibPref], server: String) -> String? {
         let hidden = views.filter { SavedViewMatch.library(for: $0, libs: libs, server: server) == nil }
         guard !hidden.isEmpty else { return nil }
@@ -284,13 +284,13 @@ final class SavedViewStore: ObservableObject {
         views[i] = v; persist()
     }
 
-    /// Removes the view and its place in Settings → Libraries' order.
+    /// Removes the view and its place in Settings → Home & Libraries' order.
     func delete(_ id: String, defaults: UserDefaults = .standard) {
         views.removeAll { $0.id == id }; persist()
         NavOrder.removeEverywhere(SavedViewNav.prefix + id, defaults: defaults)
     }
 
-    /// Settings → Libraries' Sidebar / Home boxes.
+    /// Settings → Home & Libraries' Sidebar / Home boxes.
     func set(_ id: String, sidebar: Bool? = nil, onHome: Bool? = nil) {
         guard let i = views.firstIndex(where: { $0.id == id }) else { return }
         if let sidebar { views[i].sidebar = sidebar }

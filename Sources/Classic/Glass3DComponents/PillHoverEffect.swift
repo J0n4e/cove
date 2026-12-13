@@ -2,10 +2,10 @@ import SwiftUI
 
 // The ONE hover / press effect every glass pill and button shares (GlassButtonStyle text / icon / lift kinds,
 // HoverButton, ClassicGlassPillStyle, the top bar items and the segment tabs). Chosen in
-// Settings → Appearance → Pill hover. It only draws on top of each pill's own look: nothing changes at rest, the
+// Settings → General → Pill hover. It only draws on top of each pill's own look: nothing changes at rest, the
 // layout never moves (scale is visual only) and the hit area stays the caller's contentShape.
 
-/// Settings → Appearance → Pill hover → Hover effect (key "pillHover").
+/// Settings → General → Pill hover → Hover effect (key "pillHover").
 enum PillHoverStyle: String, CaseIterable {
     case edge, sweep, glow, lift, none
 
@@ -137,7 +137,7 @@ private struct PillLiftShadow: ViewModifier {
 }
 
 extension View {
-    /// The shared pill hover / press effect (Settings → Appearance → Pill hover).
+    /// The shared pill hover / press effect (Settings → General → Pill hover).
     func pillHoverEffect<S: InsettableShape>(hover: Bool, pressed: Bool = false, in shape: S) -> some View {
         modifier(PillHoverEffect(hover: hover, pressed: pressed, shape: shape))
     }

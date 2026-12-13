@@ -88,11 +88,37 @@ final class ImageCache: @unchecked Sendable {
     /// NSImage(data:) kept the picture compressed and unpacked it on the main thread the first time it was
     /// drawn, so a row of new posters made scrolling stutter; and its cost was counted as 4 × the compressed
     /// size, while an unpacked picture takes 10–20 × that, so the 200 MB limit let memory grow far past it.
+    ///
+    /// Decoded at most `maxPixelSize` on the long side (a full-window backdrop on a 5K display needs about that,
+    /// so nothing on screen gets softer), and a picture whose header claims more than `maxSourcePixels` is
+    /// refused before decoding: a few KB of PNG can claim 50000 × 50000 pixels, about 10 GB once unpacked.
     static func decode(_ data: Data) -> (NSImage, Int)? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let cg = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-        else { return NSImage(data: data).map { ($0, data.count * 10) } }   // a format Image I/O can't read
+              CGImageSourceGetCount(src) > 0 else { return nil }
+        if let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+           let h = (p[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+           !acceptsSource(width: w, height: h) {
+            DebugLog.write("images: refused a \(w)×\(h) picture (over \(maxSourcePixels / 1_000_000) MP)")
+            return nil
+        }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceShouldCacheImmediately: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: maxPixelSize]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
         return (NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)), cg.bytesPerRow * cg.height)
+    }
+
+    /// Longest side of a decoded picture, in pixels (about twice the largest size Cove shows one at).
+    static let maxPixelSize = 3840
+    /// Pictures whose header claims more pixels than this are not decoded at all.
+    static let maxSourcePixels = 100_000_000
+
+    /// A picture of this size may be decoded (false for empty or absurd sizes).
+    static func acceptsSource(width: Int, height: Int) -> Bool {
+        guard width > 0, height > 0 else { return false }
+        return width.multipliedReportingOverflow(by: height).overflow == false && width * height <= maxSourcePixels
     }
 
     /// Already decoded and in memory (no waiting, no flash).
@@ -115,7 +141,8 @@ final class ImageCache: @unchecked Sendable {
             var r = URLRequest(url: url)
             r.cachePolicy = .reloadIgnoringLocalCacheData
             for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-            guard let (data, resp) = try? await session.data(for: r),
+            guard let (data, resp) = try? await ResponseCap.data(for: r, session: session, limit: ResponseCap.images,
+                                                                 what: "image"),
                   (resp as? HTTPURLResponse)?.statusCode ?? 200 == 200,
                   let (img, cost) = ImageCache.decode(data) else { return nil }
             // Saved copies are kept no matter what caching rules the server sends

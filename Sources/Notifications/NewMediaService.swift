@@ -539,6 +539,20 @@ final class SystemNotifier: NSObject, NewMediaNotifier, UNUserNotificationCenter
         NotificationImages.prune()
     }
 
+    /// Subtitle Repair: ready / failed (RepairAnnouncer). A click opens the Subtitles window at the repair.
+    func postRepair(title: String, body: String, jobId: UUID) async {
+        guard let c = center else { return }
+        if await permission() == .notDetermined { _ = await requestPermission() }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.threadIdentifier = "subtitle-repair"
+        content.userInfo = ["repairJob": jobId.uuidString]
+        let r = UNNotificationRequest(identifier: "repair-" + jobId.uuidString, content: content, trigger: nil)
+        do { try await c.add(r) } catch { DebugLog.write("Notifications: repair post failed \((error as NSError).domain) \((error as NSError).code)") }
+    }
+
     // Banners also while Cove is the front app
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -556,6 +570,11 @@ final class SystemNotifier: NSObject, NewMediaNotifier, UNUserNotificationCenter
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { completionHandler(); return }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
+                if let r = strings["repairJob"], let id = UUID(uuidString: r) {
+                    NSApp.activate(ignoringOtherApps: true)
+                    RepairQueue.shared.openReview(id)
+                    return
+                }
                 Task { await NewMediaService.shared.bannerClicked(strings, title: title) }
             }
             completionHandler()

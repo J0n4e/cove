@@ -22,7 +22,7 @@ struct ItemAdminButton: View {
             GlassListButton(list: {
                 let films = emby.boxFilms[item.id]?.count
                 let m = ItemMoreMenu.layout(watch: watch.map { Rewatch.title($0, type: item.`Type`, name: item.Name, filmCount: films) },
-                                            admin: actions.map(\.title), delete: canDelete)
+                                            admin: actions.map { ItemAdminAPI.menuTitle($0, bazarr: bazarr.configured) }, delete: canDelete)
                 return (m.options, [], m.headers, { i in
                     switch m.target(i) {
                     case .watch(let k): RewatchActions.run(watch[k], item: item, emby: emby)
@@ -100,7 +100,8 @@ enum ItemAdminWindows {
     private static var windows: [String: NSWindow] = [:]
 
     static func show<V: View>(_ id: String, title: String, size wanted: NSSize, emby: Emby, _ view: V) {
-        windows[id]?.close()
+        // Already open for this item: bring it to the front (keeps its edits; never a second copy)
+        if let w = windows[id], w.isVisible { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); return }
         // Never taller than the screen's free area (owner: the editor's Save row was cut off at the bottom)
         let free = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? wanted.height
         let size = NSSize(width: wanted.width, height: min(wanted.height, free - 60))
@@ -143,7 +144,9 @@ enum ItemAdminWindows {
                     onChange()
                 }
             }
-        case .bazarr: BazarrWindow.open(item, emby: emby, onChange: onChange)   // Glass3DBazarrWindow.swift
+        case .bazarr:   // Subtitles (Bazarr)… / Subtitles… (no Bazarr: only the server's files, Glass3DSubtitleFiles.swift)
+            if BazarrConnection.shared.configured { BazarrWindow.open(item, emby: emby, onChange: onChange) }   // Glass3DBazarrWindow.swift
+            else { SubtitleFilesWindow.open(item, emby: emby, onChange: onChange) }
         case .identify: identify(item, emby: emby, onChange: onChange)
         case .images: images(item, emby: emby, onChange: onChange)
         case .web: ItemAdminService.openWeb(item.id, emby: emby)

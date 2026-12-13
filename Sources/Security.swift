@@ -231,7 +231,20 @@ enum SealedPrefs {
         return derive("random." + r)
     }
 
+    /// With "Keep sign-ins in the macOS Keychain" on, the app's own secrets live only in KeychainVault.
     static func get(_ name: String, in d: UserDefaults = .standard) -> String? {
+        if d === UserDefaults.standard, KeychainVault.shared.covers(name) { return KeychainVault.shared.get(name) }
+        return sealedGet(name, in: d)
+    }
+
+    /// nil (or empty) removes it.
+    static func set(_ value: String?, for name: String, in d: UserDefaults = .standard) {
+        if d === UserDefaults.standard, KeychainVault.shared.covers(name) { KeychainVault.shared.set(value, for: name); return }
+        sealedSet(value, for: name, in: d)
+    }
+
+    /// Only Cove's own sealed storage in `d`.
+    static func sealedGet(_ name: String, in d: UserDefaults) -> String? {
         guard let data = d.data(forKey: name), let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
         for k in [key(d), legacyKey] {
             if let plain = try? AES.GCM.open(box, using: k) { return String(data: plain, encoding: .utf8) }
@@ -239,12 +252,22 @@ enum SealedPrefs {
         return nil
     }
 
-    /// nil (or empty) removes it.
-    static func set(_ value: String?, for name: String, in d: UserDefaults = .standard) {
+    /// Only Cove's own sealed storage; nil (or empty) removes it.
+    static func sealedSet(_ value: String?, for name: String, in d: UserDefaults) {
         guard let value, !value.isEmpty else { d.removeObject(forKey: name); return }
         guard let box = try? AES.GCM.seal(Data(value.utf8), using: key(d)).combined else {
             coveLog.error("Could not seal \(name, privacy: .public)"); return
         }
         d.set(box, forKey: name)
+    }
+}
+
+/// The Keychain test (v1.20.4-beta.12/13) kept its switch and counters in the preferences; remove them on launch.
+/// Only these UserDefaults keys: Keychain items are never read or deleted (that could show a prompt).
+enum KeychainTrialLeftovers {
+    static let keys = ["keychainTrial", "keychainTrialMigrated", "keychainTrialFallbacks", "keychainTrialLastFallback",
+                       "keychainTrialSwitchedBack", "keychainTrialNotice"]
+    static func clean(in d: UserDefaults) {
+        for k in keys where d.object(forKey: k) != nil { d.removeObject(forKey: k) }
     }
 }

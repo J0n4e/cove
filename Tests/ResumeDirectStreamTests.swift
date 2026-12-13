@@ -39,7 +39,7 @@ final class ResumeDirectStreamTests: XCTestCase {
         let src = try String(contentsOfFile: #filePath.replacingOccurrences(of: "Tests/ResumeDirectStreamTests.swift",
                                                                           with: "Sources/PlayerModel.swift"), encoding: .utf8)
         // subtitles off restarts only when they were burned in
-        XCTAssertTrue(src.contains("if wasBurned { await restart(emby) { $0.sub = nil; $0.noSub = true; $0.burnIn = false } }"))
+        XCTAssertTrue(src.contains("if wasBurned { await restartKeepingPosition { $0.sub = nil; $0.noSub = true; $0.burnIn = false } }"))
         XCTAssertTrue(src.contains("coveDrawnSub: coveDrawn"))
     }
 

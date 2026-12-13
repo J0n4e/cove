@@ -36,7 +36,7 @@ final class Trakt: ObservableObject {
     private let renewal = SingleFlight<Void>()
     private var flushing = false
 
-    /// The Client ID of the user's Trakt app, from Settings → Connect.
+    /// The Client ID of the user's Trakt app, from Settings → Integrations → Advanced.
     @Published private(set) var clientId: String
     var isConfigured: Bool { !clientId.isEmpty }
     var isConnected: Bool { user != nil && accessToken != nil }
@@ -202,7 +202,7 @@ final class Trakt: ObservableObject {
         }
     }
 
-    // MARK: - Scrobbling and watched status (Settings → Connect switches, both off by default because the
+    // MARK: - Scrobbling and watched status (Settings → Integrations → Trakt switches, both off by default because the
     // server's Trakt plugin may already do the same, which would log every play twice)
 
     var scrobbleOn: Bool { isConnected && d.bool(forKey: "traktScrobble") }
@@ -321,9 +321,9 @@ final class Trakt: ObservableObject {
         let episode: RatedEntry.Media?
     }
 
-    // MARK: - Stats (Settings → Trakt)
+    // MARK: - Stats (Settings → Integrations → Trakt → Show stats)
 
-    /// What Settings → Trakt shows; kept between launches so the tab opens with the last numbers at once.
+    /// What the Trakt stats window shows; kept between launches so the tab opens with the last numbers at once.
     struct Stats: Codable, Equatable {
         struct Totals: Codable, Equatable { var plays = 0; var watched = 0; var minutes = 0 }
         struct Month: Codable, Equatable { var key: String; var movies = 0; var episodes = 0; var minutes = 0 }

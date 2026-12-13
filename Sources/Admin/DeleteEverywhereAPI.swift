@@ -203,7 +203,7 @@ enum NexcrateAPI {
         default: break
         }
         switch status {
-        case 401: return "nexcrate didn't accept the key. Connect again in Settings → Connect."
+        case 401: return "nexcrate didn't accept the key. Connect again in Settings → Integrations → nexcrate."
         case 403: return "The nexcrate key may not do this. It needs the read and request scopes."
         case 404: return "nexcrate doesn't have this title."
         case 409: return "nexcrate refused this right now\(code.map { " (\($0))" } ?? ""). Try again in a minute."
@@ -276,7 +276,7 @@ enum NexcrateAPI {
         let button: String
     }
 
-    static let connectHint = "Connect nexcrate in Settings → Connect for a 7-day undo."
+    static let connectHint = "Connect nexcrate in Settings → Integrations → nexcrate for a 7-day undo."
     static let permanentWarning = "\u{26A0} This is permanent. This title is not in nexcrate, so the files are deleted from the server's disk right away and can't be restored."
 
     /// "Movie", "Series with 3 seasons", "Season 2", "S2:E4", "Specials".

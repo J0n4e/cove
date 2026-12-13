@@ -136,7 +136,7 @@ final class LivingCardHoverTests: XCTestCase {
     }
 
     func testSettingAndHelp() throws {
-        XCTAssertTrue(try source("Sources/Settings.swift").contains("PrefRow(label: \"Poster hover\") { menuPicker($posterHover, PosterHoverStyle.options) }"))
-        XCTAssertTrue(try source("Sources/Help/HelpTopics.swift").contains(".place(\"Settings → Appearance → Poster hover\")"))
+        XCTAssertTrue(try SettingsSource.all().contains("PrefRow(label: \"Poster hover\") { menuPicker($posterHover, PosterHoverStyle.options) }"))
+        XCTAssertTrue(try source("Sources/Help/HelpTopics.swift").contains(".place(\"Settings → General → Advanced → Poster hover\")"))
     }
 }

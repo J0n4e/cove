@@ -222,6 +222,20 @@ enum ServerAdminSessions {
         guard let a = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
         return a.filter { $0["NowPlayingItem"] is [String: Any] }.count
     }
+
+    /// Playing sessions the server converts (PlayState.PlayMethod == "Transcode").
+    static func transcoding(_ data: Data) -> Int? {
+        guard let a = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+        return a.filter { s in
+            guard s["NowPlayingItem"] is [String: Any] else { return false }
+            return ((s["PlayState"] as? [String: Any])?["PlayMethod"] as? String)?.lowercased() == "transcode"
+        }.count
+    }
+
+    /// GET /Users → how many accounts.
+    static func userCount(_ data: Data) -> Int? {
+        ((try? JSONSerialization.jsonObject(with: data)) as? [Any])?.count
+    }
 }
 
 // MARK: - Restart wait
@@ -301,6 +315,9 @@ final class ServerAdmin: ObservableObject {
     @Published var info: ServerAdminInfo?
     @Published var infoError: String?
     @Published var streams: Int?
+    /// Overview → Now: playing sessions the server converts, and the number of accounts (nil = unknown).
+    @Published var transcoding: Int?
+    @Published var userCount: Int?
     @Published var tasks: [ServerTask] = []
     @Published var tasksLoaded = false
     @Published var tasksError: String?
@@ -343,6 +360,18 @@ final class ServerAdmin: ObservableObject {
         else { infoError = "Couldn't read the server info." }
         let (sd, sst) = await api.call("GET", "/Sessions?ActiveWithinSeconds=960")
         streams = sst == 200 ? sd.flatMap(ServerAdminSessions.activeStreams) : nil
+        transcoding = sst == 200 ? sd.flatMap(ServerAdminSessions.transcoding) : nil
+    }
+
+    /// Overview → Now: the account count (one cheap call; nil when the server doesn't answer).
+    func loadUserCount() async {
+        let (d, st) = await api.call("GET", "/Users")
+        userCount = st == 200 ? d.flatMap(ServerAdminSessions.userCount) : nil
+    }
+
+    /// The library scan running right now (the "Scan media library" task), for Overview → Server.
+    var runningScan: ServerTask? {
+        tasks.first { $0.running && ServerTaskGrouping.commonRank($0) == 0 }
     }
 
     func loadTasks() async {
