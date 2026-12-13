@@ -231,19 +231,7 @@ enum SealedPrefs {
         return derive("random." + r)
     }
 
-    /// The app's own defaults go through the Keychain trial (Keychain copy first, this sealed copy as the
-    /// fallback that is always kept); any other defaults (tests, suites) use only the sealed copy.
     static func get(_ name: String, in d: UserDefaults = .standard) -> String? {
-        d === UserDefaults.standard ? KeychainTrial.shared.get(name) : sealedGet(name, in: d)
-    }
-
-    /// nil (or empty) removes it. With the Keychain trial on, the Keychain copy is written (or removed) too.
-    static func set(_ value: String?, for name: String, in d: UserDefaults = .standard) {
-        if d === UserDefaults.standard { KeychainTrial.shared.set(value, for: name) } else { sealedSet(value, for: name, in: d) }
-    }
-
-    /// Only the sealed copy in the preferences file.
-    static func sealedGet(_ name: String, in d: UserDefaults) -> String? {
         guard let data = d.data(forKey: name), let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
         for k in [key(d), legacyKey] {
             if let plain = try? AES.GCM.open(box, using: k) { return String(data: plain, encoding: .utf8) }
@@ -251,12 +239,22 @@ enum SealedPrefs {
         return nil
     }
 
-    /// Only the sealed copy; nil (or empty) removes it.
-    static func sealedSet(_ value: String?, for name: String, in d: UserDefaults) {
+    /// nil (or empty) removes it.
+    static func set(_ value: String?, for name: String, in d: UserDefaults = .standard) {
         guard let value, !value.isEmpty else { d.removeObject(forKey: name); return }
         guard let box = try? AES.GCM.seal(Data(value.utf8), using: key(d)).combined else {
             coveLog.error("Could not seal \(name, privacy: .public)"); return
         }
         d.set(box, forKey: name)
+    }
+}
+
+/// The Keychain test (v1.20.4-beta.12/13) kept its switch and counters in the preferences; remove them on launch.
+/// Only these UserDefaults keys: Keychain items are never read or deleted (that could show a prompt).
+enum KeychainTrialLeftovers {
+    static let keys = ["keychainTrial", "keychainTrialMigrated", "keychainTrialFallbacks", "keychainTrialLastFallback",
+                       "keychainTrialSwitchedBack", "keychainTrialNotice"]
+    static func clean(in d: UserDefaults) {
+        for k in keys where d.object(forKey: k) != nil { d.removeObject(forKey: k) }
     }
 }

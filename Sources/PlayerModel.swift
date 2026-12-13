@@ -94,6 +94,9 @@ final class PlayerModel: ObservableObject {
     var playT0 = Date()
     /// The in-stream rendition was selected (after the video started): don't deselect it again
     var inStreamSelected = false
+    /// Jellyfin in-stream subtitle: stall watcher while no caption came yet, and how often it deselected (SubtitlePrewarm.swift)
+    var subStallObs: NSObjectProtocol?
+    var subStallDeselects = 0
     /// The last real playback position (a clock reading ~0 during an AirPlay route change doesn't count)
     var lastGoodTime: Double = 0
     // ↑ in-stream subtitles
@@ -203,7 +206,7 @@ final class PlayerModel: ObservableObject {
         self.emby = emby
         Self.active = self
         self.req = req
-        playT0 = Date(); lastGoodTime = pendingSeek; inStreamSelected = false
+        playT0 = Date(); lastGoodTime = pendingSeek; inStreamSelected = false; subStallDeselects = 0
         dlog("play: \(req.item.Name) (\(req.item.Id))\(pendingSeek > 0 ? " from \(fmt(pendingSeek))" : "")\(req.collection.map { " · collection film \($0.index + 1) of \($0.items.count)" } ?? "")")
         sub = req.sub; quality = req.maxBitrate ?? 0
         // Playback Insight: asked in parallel with the usual work, waited for at most 1.5 s (never blocks playback)
@@ -1157,6 +1160,7 @@ final class PlayerModel: ObservableObject {
         if airPlayActive, let p = player { Self.stashAirPlay(p) }   // next episode / restart keeps the TV
         else if !Self.airPlayHandoffFresh { AirPlaySleep.set(false) }
         legible?.detach(); legible = nil; legibleGroup = nil; inStreamSub = nil; inStreamDecided = false
+        if let o = subStallObs { NotificationCenter.default.removeObserver(o); subStallObs = nil }
         endAirPlayLocal()
         // An AirPlay subtitle restart keeps the AVPlayer playing and set (the picker keeps routing it): pausing or
         // clearing it dropped the route (owner: AirPlay started and stopped at once). start() takes it back.

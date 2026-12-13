@@ -168,8 +168,9 @@ extension PlayerModel {
             if let g, let k = Self.pickLegible(self.legibleOptions, title: st?.DisplayTitle, lang: st?.Language, requested: true,
                                                trackTitle: st?.Title, defaultIndex: g.defaultOption.flatMap { g.options.firstIndex(of: $0) },
                                                usable: self.legibleUsable) {
-                // Selected once the video runs: the start never waits for subtitle segments (Player/StartWaits.swift)
-                self.selectLegibleWhenStarted(item, g.options[k], in: g, idx: idx, gen: gen)
+                // Selected once the video runs and (Jellyfin) the track is ready: the start never waits for subtitle
+                // segments (Player/StartWaits.swift, Player/SubtitlePrewarm.swift)
+                self.selectWhenSubtitleReady(item, g.options[k], in: g, idx: idx, gen: gen)
                 self.dlog("subs: in-stream (HLS) track \(idx): \(g.options.count) rendition(s), chose '\(g.options[k].displayName)'")
                 if let emby = self.embyRef { Self.hlsSubsMissing.remove(emby.server) }   // this server does carry them
             } else {

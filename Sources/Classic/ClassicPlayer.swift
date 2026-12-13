@@ -397,6 +397,7 @@ struct ClassicPlayerView: View {
             await ui.loadEpisodes(emby, item)
         }
         .task { if await playIntrosFirst() { return }; await model.start(emby, req) }
+        .modifier(SubtitlePrewarmNext(emby: emby, ui: ui, item: item))   // Jellyfin: next film's subtitle ready in time
         .onDisappear { model.stop(); if emby.playing == nil { RemoteControls.detach() } }   // keep keys when switching episodes
         // Closing the player window (red button or ⌘W) stops playback, like Esc (the Glass player does the same)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { n in
