@@ -1,7 +1,7 @@
 import XCTest
 @testable import Cove
 
-/// Settings redesign: 7 tabs, every one of the 104 settings still reachable (inventory + search index), search
+/// Settings redesign: 7 tabs, every one of the 106 settings still reachable (inventory + search index), search
 /// behaviour, admin-only results, window size tokens, About Cove, and Help naming only tabs that exist.
 final class SettingsRedesignTests: XCTestCase {
     private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -26,18 +26,18 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(SettingsTab.from(stored: SettingsTab.maintenance.rawValue), .maintenance)
     }
 
-    // MARK: Inventory (plan: 102 settings + 2 from beta 15 = 104)
+    // MARK: Inventory (plan: 102 settings + 2 from beta 15 + 2 taste recommendations = 106)
 
     func testEveryInventorySettingIsIndexedOnce() {
         let ns = SettingsIndex.all.map(\.n)
-        XCTAssertEqual(ns.count, 104)
-        XCTAssertEqual(Set(ns), Set(1...104))
+        XCTAssertEqual(ns.count, 106)
+        XCTAssertEqual(Set(ns), Set(1...106))
     }
 
     func testPerTabCounts() {
         func count(_ t: SettingsTab) -> Int { SettingsIndex.all.filter { $0.tab == t && !$0.aboutWindow }.count }
         XCTAssertEqual(count(.general), 19)
-        XCTAssertEqual(count(.homeLibraries), 29)
+        XCTAssertEqual(count(.homeLibraries), 31)
         XCTAssertEqual(count(.playback), 12)
         XCTAssertEqual(count(.subtitles), 10)
         XCTAssertEqual(count(.servers), 6)

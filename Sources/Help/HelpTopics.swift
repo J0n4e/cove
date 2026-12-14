@@ -143,9 +143,20 @@ enum HelpTopics {
                     HelpSection(heading: "Rows", blocks: [
                         .bullets(["Continue Watching: things you started. Press Return to open the selected card.",
                                   "Up Next: the next episode of shows you watch (can be turned off).",
+                                  "For you, Because you watched and More with: picked from your own taste (see below).",
                                   "One row per library, and Recently Added if you turn it on."]),
                         .text("Continue Watching and the other sections can each be a row or a grid. Which libraries appear on Home is set per library."),
                         .place("Settings → Home & Libraries → Home and Your libraries"),
+                    ]),
+                    HelpSection(heading: "Recommendations from your taste", blocks: [
+                        .text("Home can show rows picked from your own taste, not from what is popular: For you (20 titles), Because you watched <a title you finished lately> (one or two rows, the server's similar titles sorted by your taste) and More with <the actor or director you watch most>. They sit right after Continue Watching and Up Next and only suggest titles you haven't watched or started."),
+                        .bullets(["How it learns: from what you watch and ♡ on this server. A finished title counts most, more than half watched counts too, watching again adds a little, and stopping in the first minutes counts against it. Recent plays weigh more than old ones.",
+                                  "It looks at genres, actors and directors, studios, decades, collections and tags of those titles. The more you watch, the better the rows get.",
+                                  "The rows appear once you have finished about ten movies or shows on this server. Until then they stay hidden.",
+                                  "Each server and each user has its own taste: switching server or user switches it.",
+                                  "Privacy: learned on this Mac from your watching on this server; nothing leaves your Mac. It is not part of the settings file you save.",
+                                  "Reset what Cove learned starts again from nothing for this server and user (your plays and favourites on the server stay)."]),
+                        .place("Settings → Home & Libraries → Home → Recommendations from your taste / Reset what Cove learned"),
                     ]),
                     HelpSection(heading: "Shortcuts", blocks: [
                         .keys([HelpKey(keys: ["H"], what: "Go to Home (when you are not typing)"),
@@ -409,7 +420,7 @@ enum HelpTopics {
                   sections: [
                     HelpSection(heading: "Tabs", blocks: [
                         .bullets(["General: Look (accent color, background, Glass, App text size, font), Navigation (Sidebar or Top bar, what the top bar shows, toolbar style) and Notifications (new movies and episodes). Advanced: the hover effects (top bar, pill hover, soft press, poster hover), notifications per library, Server alerts (admins) and Send test notification.",
-                                  "Home & Libraries: Your libraries (order and visibility of your libraries, saved views, Discover, Favorites and Activity; drag the ≡ handle; click a row for its options: name, view, sort, filter, Home row; Discover can be renamed there), Home (banner style and what it shows, Continue Watching, Up Next, Recently Added), Posters (title and year, Dim watched posters) and Movie & show pages. Advanced: banner navigation and refresh, other Home sections, caption alignment, season and episode layouts, episode descriptions, More Like This, Cast & Crew and how new libraries open.",
+                                  "Home & Libraries: Your libraries (order and visibility of your libraries, saved views, Discover, Favorites and Activity; drag the ≡ handle; click a row for its options: name, view, sort, filter, Home row; Discover can be renamed there), Home (banner style and what it shows, Continue Watching, Up Next, Recently Added, Recommendations from your taste and Reset what Cove learned), Posters (title and year, Dim watched posters) and Movie & show pages. Advanced: banner navigation and refresh, other Home sections, caption alignment, season and episode layouts, episode descriptions, More Like This, Cast & Crew and how new libraries open.",
                                   "Playback: Player (clicking the video, starting quality, skip length, audio language), Automatically (next episode, skip intros) and TV (Play on a TV with). Advanced: starting speed, Are you still watching?, Cinema mode (intros before a movie) and MKV files.",
                                   "Subtitles: your subtitle language, Style (Subtitle size and color, with a preview) and, for admins, Repair (Gemini API key). Advanced: shadow, Subtitle background, distance from the bottom, Restore Defaults and the picture subtitle warning.",
                                   "Servers: this server (Sign Out), saved servers (3 shown, Show all; Add Server) and Sign-in security (Keychain, Cove's sign-ins on other devices). Advanced: the live connection.",

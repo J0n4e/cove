@@ -242,6 +242,8 @@ struct Row: Identifiable {
     /// What the row's "›" title opens: a feed page, a library or a saved view (`view:<id>`, a navigation id).
     var feed: Feed? = nil
     var libId: String? = nil
+    /// Home's "For you" / "Because you watched" / "More with" rows (TasteHome): kept out of the banner.
+    var taste = false
 }
 
 /// Full-page lists behind the home rows and the sidebar's Recently Added.
