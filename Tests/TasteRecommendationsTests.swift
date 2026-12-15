@@ -217,4 +217,101 @@ final class TasteRecommendationsTests: XCTestCase {
         XCTAssertTrue(home?.sections.contains { $0.heading == "Recommendations from your taste" } ?? false)
         XCTAssertTrue(TasteSettingsRows.hint.contains("nothing leaves your Mac"))
     }
+
+    // MARK: Quality (ratings, floor, recency)
+
+    private func rated(_ id: String, _ genres: [String] = ["Drama"], community: Double? = nil, critic: Double? = nil,
+                       daysOld: Double = 3000, coll: String? = nil) -> TasteCandidate {
+        var f = facts(id, genres)
+        f.community = community; f.critic = critic; f.premiere = daysAgo(daysOld)
+        return TasteCandidate(facts: f, collectionId: coll)
+    }
+    private func ids(_ cs: [TasteCandidate]) -> [String] { cs.map(\.facts.id) }
+
+    func testQualityBlend() {
+        XCTAssertEqual(TasteQuality.quality(facts("a", [])) ?? -1, -1)
+        var f = facts("a", []); f.community = 8
+        XCTAssertEqual(TasteQuality.quality(f)!, 0.8, accuracy: 1e-9)
+        f.critic = 50
+        XCTAssertEqual(TasteQuality.quality(f)!, 0.8 * 0.7 + 0.5 * 0.3, accuracy: 1e-9)
+        f.community = nil
+        XCTAssertEqual(TasteQuality.quality(f)!, 0.5, accuracy: 1e-9)
+    }
+
+    func testLowRatedDropped() {
+        let p = dramaProfile(12)
+        let cs = (0..<10).map { rated("g\($0)", community: 7) } + [rated("bad", community: 4.2), rated("critics", critic: 20)]
+        let r = TasteRows.rerankedWithStats(cs, profile: p, hidden: [], excluded: [], now: now)
+        XCTAssertEqual(r.items.count, 10)
+        XCTAssertFalse(ids(r.items).contains("bad"))
+        XCTAssertFalse(ids(r.items).contains("critics"))
+        XCTAssertEqual(r.stats.dropped, 2)
+        XCTAssertEqual(TasteQuality.logLine(r.stats), "taste: quality filter dropped 2, unrated 0, recent capped 0")
+    }
+
+    func testLowRatedKeptAtEndWhenRowShort() {
+        let p = dramaProfile(12)
+        let cs = [rated("bad", community: 3.8), rated("g1", community: 7), rated("g2", community: 6), rated("meh", community: 5)]
+        let r = TasteRows.rerankedWithStats(cs, profile: p, hidden: [], excluded: [], now: now)
+        XCTAssertEqual(ids(r.items), ["g1", "g2", "meh", "bad"])
+        XCTAssertEqual(r.stats.dropped, 0)
+    }
+
+    func testUnratedRanksBelowRatedEqual() {
+        let p = dramaProfile(12)
+        let cs = [rated("a-unrated"), rated("b-rated", community: 6.5)]
+        XCTAssertEqual(ids(TasteRows.reranked(cs, profile: p, hidden: [], excluded: [], now: now)), ["b-rated", "a-unrated"])
+        // ...but an unrated title still beats a poorly rated one that's kept for length
+        let cs2 = [rated("u"), rated("low", community: 5.0)]
+        XCTAssertEqual(ids(TasteRows.reranked(cs2, profile: p, hidden: [], excluded: [], now: now)), ["u", "low"])
+    }
+
+    func testRecentCapFour() {
+        let p = dramaProfile(12)
+        let fresh = (0..<8).map { rated("new\($0)", community: 8.5, daysOld: 30) }
+        let old = (0..<8).map { rated("old\($0)", community: 6.5) }
+        let r = TasteRows.rerankedWithStats(fresh + old, profile: p, hidden: [], excluded: [], now: now)
+        let out = ids(r.items)
+        XCTAssertEqual(out.count, 16)
+        XCTAssertEqual(out.prefix(4).allSatisfy { $0.hasPrefix("new") }, true)
+        // The fifth and later new releases come only after every older title
+        XCTAssertEqual(Array(out[4..<12]).allSatisfy { $0.hasPrefix("old") }, true)
+        XCTAssertEqual(r.stats.recentCapped, 4)
+        // In a full row they drop out
+        let many = (0..<20).map { rated("o\($0)", community: 6.5) }
+        let full = TasteRows.reranked(fresh + many, profile: p, hidden: [], excluded: [], now: now)
+        XCTAssertEqual(full.filter { $0.facts.id.hasPrefix("new") }.count, 4)
+    }
+
+    func testFinalOrderBlendsTasteAndQuality() {
+        // Drama is liked (taste 1), Comedy unknown (taste 0)
+        let p = dramaProfile(12)
+        let cs = [rated("comedy-great", ["Comedy"], community: 9.5), rated("drama-ok", community: 6.0),
+                  rated("drama-great", community: 9.0)]
+        XCTAssertEqual(ids(TasteRows.reranked(cs, profile: p, hidden: [], excluded: [], now: now)),
+                       ["drama-great", "drama-ok", "comedy-great"])
+        XCTAssertEqual(TasteQuality.blended(1, cs[1].facts), 0.75 + 0.6 * 0.25, accuracy: 1e-9)
+    }
+
+    func testDieHardLikeRowRatedFirst() {
+        let p = dramaProfile(12)
+        let cs = [rated("Due Justice", community: 3.8, daysOld: 60), rated("S.W.A.T. Under Siege", community: 4.6, critic: 24, daysOld: 200),
+                  rated("Protector", community: 5.3, critic: 21, daysOld: 100), rated("Lethal Weapon", community: 7.1),
+                  rated("Speed", community: 6.4), rated("Cliffhanger", community: 6.4), rated("Unknown One")]
+        let out = ids(TasteRows.reranked(cs, profile: p, hidden: [], excluded: [], now: now))
+        // Row is short (4 good), so the low-rated ones stay, but at the end, worst last
+        XCTAssertEqual(out, ["Lethal Weapon", "Cliffhanger", "Speed", "Unknown One", "Protector", "S.W.A.T. Under Siege", "Due Justice"])
+        // With enough decent titles they are gone
+        let more = cs + (0..<6).map { rated("x\($0)", community: 6.8) }
+        let out2 = ids(TasteRows.reranked(more, profile: p, hidden: [], excluded: [], now: now))
+        XCTAssertFalse(out2.contains("Due Justice") || out2.contains("Protector") || out2.contains("S.W.A.T. Under Siege"))
+        XCTAssertEqual(out2.first, "Lethal Weapon")
+    }
+
+    func testForYouKeepsCollectionCapWithQuality() {
+        let p = dramaProfile(12)
+        let cs = (0..<4).map { rated("c\($0)", community: 8, coll: "saga") } + (0..<8).map { rated("o\($0)", community: 6) }
+        let r = TasteQuality.arrange(TasteScorer.rank(cs, profile: p), count: 20, now: now, diversify: true)
+        XCTAssertEqual(r.items.filter { $0.collectionId == "saga" }.count, 2)
+    }
 }

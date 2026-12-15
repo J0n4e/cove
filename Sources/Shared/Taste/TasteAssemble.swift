@@ -14,6 +14,9 @@ struct TasteWire: Decodable, Hashable, Sendable {
     var ProductionYear: Int? = nil
     var Tags: [String]? = nil
     var RunTimeTicks: Int64? = nil
+    var CommunityRating: Double? = nil
+    var CriticRating: Double? = nil
+    var PremiereDate: String? = nil
     var UserData: UD? = nil
 
     struct Person: Decodable, Hashable, Sendable { var Id: String? = nil; var Name: String? = nil; var `Type`: String? = nil }
@@ -50,7 +53,8 @@ struct TasteWire: Decodable, Hashable, Sendable {
         }
         return TasteFacts(id: Id, name: Name ?? "", type: `Type` ?? "Movie", genres: Genres ?? [], people: people,
                           studios: (Studios ?? []).map(\.Name), year: ProductionYear,
-                          tags: Array((Tags ?? []).prefix(TasteFacts.maxTags)), runtime: runtime, peopleLoaded: peopleLoaded)
+                          tags: Array((Tags ?? []).prefix(TasteFacts.maxTags)), runtime: runtime, peopleLoaded: peopleLoaded,
+                          community: CommunityRating, critic: CriticRating, premiere: TasteAssemble.serverDate(PremiereDate))
     }
 }
 struct TasteWireList: Decodable { var Items: [TasteWire] }
