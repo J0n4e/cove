@@ -366,6 +366,12 @@ enum HelpTopics {
         HelpTopic(id: "collections", group: .watching, title: "Collections", symbol: "square.stack",
                   intro: "A collection groups films, such as all films of a series. You find them under a library's Collections tab.",
                   sections: [
+                    HelpSection(heading: "The collection page", blocks: [
+                        .bullets(["Under the title: the years of the films, the most common age rating, the number of films, their total length and the main genre.",
+                                  "The TMDB rating is the average community rating of the films (Average of N films).",
+                                  "Under the story: the directors and writers of the films (those with the most films first) and the genres.",
+                                  "Cast & Crew lists everyone across the films once — Director(s), then Writers, then Cast — with how many films they are in."]),
+                    ]),
                     HelpSection(heading: "Playing a collection", blocks: [
                         .bullets(["Play collection starts the first film and plays the others one after another.",
                                   "Resume goes on with the film you stopped in.",
@@ -591,7 +597,7 @@ enum HelpTopics {
                         .bullets(["Edit metadata…: title, story, dates, genres and other fields.",
                                   "Refresh metadata…: fetch the information and images again.",
                                   "Look for new subtitles: one click; picks up subtitle files you added next to the video (movies, shows, seasons, episodes). Look for new subtitles also reloads subtitles you edited or re-synced. The page updates by itself after the scan (a few seconds), and a title that is playing gets the new timing without restarting.",
-                                  "Subtitles (Bazarr)… / Subtitles…: a movie's or episode's subtitle window. The name tells you whether Bazarr is connected: Subtitles (Bazarr)… has Bazarr's list and tools plus Other subtitle files; Subtitles… (no Bazarr) lists the subtitle files the server knows next to the video. 🗑 deletes a file on the server after a confirmation — that works without Bazarr. Subtitles inside the video are never offered.",
+                                  "Subtitles (Bazarr)… / Subtitles…: a movie's or episode's subtitle window. The name tells you whether Bazarr is connected: Subtitles (Bazarr)… has Bazarr's list and tools plus Subtitle files on the server; Subtitles… (no Bazarr) lists the subtitle files the server knows next to the video. 🗑 deletes a file on the server after a confirmation — that works without Bazarr. Subtitles inside the video are never offered.",
                                   "Identify…: search by name, year or IMDb/TMDb/TVDb id and pick the right match (movies and shows).",
                                   "Edit images…: change the poster, backdrops, logo and more.",
                                   "Open in web dashboard.",
@@ -695,7 +701,7 @@ enum HelpTopics {
                                   "Search missing and Scan disk: Bazarr looks for the missing languages, or reads the files on the disk again. On an episode both work on the whole show (Bazarr has no per-episode version).",
                                   "Manual search: Search providers asks every provider Bazarr uses (10 to 60 seconds; Cancel stops waiting). Results are sorted by score, with the release name and HI / Forced marks; Download fetches one.",
                                   "Repair…: Bazarr's fixes and, for Romanian, missing or broken diacritics, with a backup and Undo (see the Subtitle Repair topic).",
-                                  "Other subtitle files: the subtitle files the media server lists for the title that Bazarr's list doesn't show (for example \"1.srt\"). 🗑 asks once, then the server deletes the file; a title playing that subtitle switches subtitles off, and the page and player reload. This works without Bazarr too: with Bazarr not connected the menu entry is called Subtitles… and shows only these files."]),
+                                  "Subtitle files on the server: the subtitle files the media server lists for the title that Bazarr's list doesn't show (for example \"1.srt\"), each with its language, format and External as small tags. 🗑 asks once, then the server deletes the file; a title playing that subtitle switches subtitles off, and the page and player reload. This works without Bazarr too: with Bazarr not connected the menu entry is called Subtitles… and shows only these files."]),
                         .place("A movie's or episode's page → ⋯ → Subtitles (Bazarr)…"),
                         .text("After every action Cove asks the media server to rescan the title, forgets its saved copy of the subtitles, refreshes the page and, if the title is playing, reloads the subtitle in place (a deleted one is switched off). A note confirms it: Subtitle downloaded / synced / translated / deleted."),
                     ]),
@@ -706,7 +712,7 @@ enum HelpTopics {
                         .place("Settings → Integrations → Advanced → Follow Bazarr changes live"),
                     ]),
                     HelpSection(heading: "Not in Bazarr", blocks: [
-                        .text("Cove finds the title in Bazarr by its IMDb id (shows: TVDB, then IMDb; episodes by season and number). When Bazarr has no such title, the window says Not in Bazarr with the reason: Bazarr only knows the titles its Radarr / Sonarr source hands it."),
+                        .text("Cove finds the title in Bazarr by its IMDb id (shows: TVDB, then IMDb; episodes by season and number). When Bazarr has no such title, the window shows a Not in Bazarr card: Bazarr only knows the titles that nexcrate (or, without nexcrate, Radarr / Sonarr) sends it, so add the title there and try again. The technical reason (for example the IMDb id it looked for) is written to the debug log."),
                     ]),
                     HelpSection(heading: "Files in other folders", blocks: [
                         .text("Bazarr sometimes lists subtitle files of other titles. Cove only shows and changes the title's own files: in its own folder and named after the video, so in a folder shared by several films or by a season's episodes the other titles' files stay out. The others are counted but hidden, and can never be deleted or used as a Sync reference from Cove."),

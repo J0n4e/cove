@@ -12,6 +12,8 @@ final class DetailModel: ObservableObject {
     @Published var full: Full?
     /// A series' episodes, or a collection's titles
     @Published var kids: [Item] = []
+    /// A collection's films with people, genres, rating and length (CollectionTextBlock)
+    @Published var collectionFilms: [CollectionFilm] = []
     @Published var seasonItems: [Item] = []
     /// Subtitle languages of the first episode (the Subtitles menu above a series' episodes)
     @Published var epLangs: [(code: String, name: String)] = []
@@ -131,6 +133,7 @@ final class DetailModel: ObservableObject {
         async let ssR: [Item] = Self.when(series, []) { await source.seasons(id) }
         async let nextR: Item? = Self.when(series, nil) { await source.nextUp(id) }
         async let kidsR: [Item] = Self.when(box, []) { await source.children(id) }
+        async let filmsR: [CollectionFilm] = Self.when(box, []) { await source.collectionFilms(id) }
         async let inR: [Item] = Self.when(!episode && !box, []) { await source.collections(containing: id) }
         async let simR: [Item] = Self.when(!episode, []) { await source.similar(id) }
         let f = await fullR
@@ -161,6 +164,9 @@ final class DetailModel: ObservableObject {
             guard !Task.isCancelled else { return }
             kids = c
             source.noteCollection(id, c)
+            let f = await filmsR
+            guard !Task.isCancelled else { return }
+            collectionFilms = f
         }
         let c = await inR
         guard !Task.isCancelled else { return }

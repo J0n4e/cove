@@ -242,4 +242,25 @@ extension Emby {
                                                                     "SortBy": "PremiereDate,ProductionYear,SortName", "SortOrder": "Ascending"])
         return r?.Items ?? []
     }
+
+    /// A collection's films with their people, genres, rating and length for the page's info block and Cast & Crew
+    /// (CollectionTextBlock): ONE request, kept per user + collection for the session.
+    func collectionFilms(_ boxId: String) async -> [CollectionFilm] {
+        let key = userId + "|" + boxId
+        if let hit = CollectionFilmsCache.store[key] { return hit }
+        struct List: Decodable { let Items: [CollectionFilm] }
+        let r: List? = try? await get("/Users/\(userId)/Items", ["ParentId": boxId,
+                                                                   "Fields": "People,Genres,OfficialRating,ProductionYear,CommunityRating",
+                                                                   "SortBy": "PremiereDate,ProductionYear,SortName", "SortOrder": "Ascending"])
+        guard let films = r?.Items else { return [] }
+        CollectionFilmsCache.store[key] = films
+        DebugLog.write("collection \(boxId): \(films.count) films with people for the info block")
+        return films
+    }
+}
+
+/// Collection films with their people (Emby.collectionFilms), per user + collection, for this session.
+@MainActor
+enum CollectionFilmsCache {
+    static var store: [String: [CollectionFilm]] = [:]
 }
