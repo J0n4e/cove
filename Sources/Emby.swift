@@ -222,6 +222,10 @@ struct Full: Decodable {
     let `Type`: String?
     let SeriesId: String?
     let IndexNumber: Int?
+    // Detail page chips (series year range); optional so older fixtures decode
+    var ProductionYear: Int? = nil
+    var EndDate: String? = nil
+    var Status: String? = nil
     struct Named: Decodable { let Name: String }
     struct Person: Decodable, Identifiable {
         let Id: String

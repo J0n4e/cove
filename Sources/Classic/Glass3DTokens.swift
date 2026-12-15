@@ -8,9 +8,9 @@ enum Glass3DTokens {
     // MARK: Corner radius
     enum Radius {
         static let card: CGFloat = 12
-        /// Cast & Crew portrait cards on detail pages (owner)
-        static let castCard: CGFloat = 10
-        /// Library grid posters (PosterGrid): soft corners, the same as the cast cards (owner)
+        /// Cast & Crew portrait cards on detail pages (owner, v1.20.5: 12 pt as in the approved mockup)
+        static let castCard: CGFloat = 12
+        /// Library grid posters (PosterGrid): soft corners (owner)
         static let poster: CGFloat = 10
         static let panel: CGFloat = 14
         static let row: CGFloat = 10
@@ -235,6 +235,35 @@ enum Glass3DTokens {
 
     // MARK: Detail page, below the fold (Cast & Crew, About)
     /// The light specular edges of the cast cards and the About card (brighter top-left, low opacity).
+    /// Detail page info block: fact chips, rating line, tagline, credits line, Cast & Crew group dividers (owner, v1.20.5)
+    enum DetailText {
+        static let chipRadius: CGFloat = 7
+        static let chipGap: CGFloat = 8
+        static let chipPadH: CGFloat = 9
+        static let chipPadV: CGFloat = 3
+        static let chipFont: CGFloat = 11
+        static let chipKerning: CGFloat = 0.5
+        static let chipFill = 0.08
+        static let chipStroke = 0.22
+        static let lineGap: CGFloat = 16
+        static let rowGap: CGFloat = 8
+        static let taglineFont: CGFloat = 14
+        static let tagline = Color(red: 200 / 255, green: 200 / 255, blue: 208 / 255)
+        /// The community rating badge ("TMDB" on TMDB blue, as in the approved mockup)
+        static let tmdb = Color(red: 1 / 255, green: 180 / 255, blue: 228 / 255)
+        static let badgeText = Color(red: 0, green: 0.07, blue: 0.13)
+        static let badgeFont: CGFloat = 10.5
+        static let badgeRadius: CGFloat = 5
+        static let badgePadV: CGFloat = 2
+        static let creditsFont: CGFloat = 12.5
+        static let creditsNames = Color.white.opacity(0.9)
+        /// Cast row: the thin divider + vertical small-caps label before Writers / Cast
+        static let groupLabelFont: CGFloat = 10
+        static let groupLabelKerning: CGFloat = 2
+        static let groupLabelWidth: CGFloat = 14
+        static let groupGap: CGFloat = 8
+    }
+
     enum DetailRim {
         /// Cast cards: one 1 pt gradient stroke
         static let castTop = 0.32
