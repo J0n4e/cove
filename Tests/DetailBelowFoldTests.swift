@@ -8,7 +8,7 @@ final class DetailBelowFoldTests: XCTestCase {
 
     // MARK: Tokens
     func testTokens() {
-        XCTAssertEqual(T.Radius.castCard, 10)
+        XCTAssertEqual(T.Radius.castCard, 12)
         XCTAssertEqual(T.Space.moreLikeThis, 12)
         XCTAssertEqual(T.Motion.castHoverScale, 1.03)
         XCTAssertEqual(T.DetailRim.width, 1)
@@ -81,7 +81,7 @@ final class DetailBelowFoldTests: XCTestCase {
         XCTAssertTrue(s.contains("RoundedRectangle(cornerRadius: Glass3DTokens.Radius.castCard"))
         XCTAssertTrue(s.contains(".scaleEffect(hover ? Glass3DTokens.Motion.castHoverScale : 1)"))
         XCTAssertTrue(s.contains(".animation(Glass3DTokens.Motion.castHover, value: hover)"))
-        XCTAssertTrue(s.contains("weight: .bold).foregroundColor(.white)"))
+        XCTAssertTrue(s.contains("weight: .semibold).foregroundColor(.white)"))
         XCTAssertTrue(s.contains("spacing: Glass3DTokens.Space.moreLikeThis) { ClassicPosterCard(item: model.similar"))
         XCTAssertFalse(s.contains("itemWidth: 150, spacing: Glass3DTokens.Space.l) { ClassicPosterCard(item: model.similar"))
         for size in ["normal", "large"] {

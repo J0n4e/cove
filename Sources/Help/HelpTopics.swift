@@ -776,7 +776,7 @@ enum HelpTopics {
                     ]),
                   ]),
         HelpTopic(id: "watch-history", group: .watching, title: "Watch history", symbol: "clock.arrow.circlepath",
-                  intro: "On a movie or episode page, \u{201C}✓ Watched 3×\u{201D} in the line under the title shows how often you watched it. On a show's page it reads \u{201C}34 of 52 episodes watched\u{201D}.",
+                  intro: "On a movie or episode page, \u{201C}✓ Watched 3×\u{201D} in the row of facts under the title (year, rating, length, quality) shows how often you watched it. On a show's page it reads \u{201C}34 of 52 episodes watched\u{201D}.",
                   sections: [
                     HelpSection(heading: "The history panel", blocks: [
                         .bullets(["Click the label once to open the panel below it with every viewing, date and time, newest first. Click again to close it.",
