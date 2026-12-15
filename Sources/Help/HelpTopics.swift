@@ -149,7 +149,7 @@ enum HelpTopics {
                         .place("Settings → Home & Libraries → Home and Your libraries"),
                     ]),
                     HelpSection(heading: "Recommendations from your taste", blocks: [
-                        .text("Home can show rows picked from your own taste, not from what is popular: For you (20 titles), Because you watched <a title you finished lately> (one or two rows, the server's similar titles sorted by your taste) and More with <the actor or director you watch most>. They sit right after Continue Watching and Up Next and only suggest titles you haven't watched or started."),
+                        .text("Home can show rows picked from your own taste, not from what is popular: For you (20 titles), Because you watched <a title you finished lately> (one or two rows, the server's similar titles sorted by your taste) and More with <the actor or director you watch most>. They sit right after Continue Watching and Up Next and only suggest titles you haven't watched or started. Well-rated titles come first; very low-rated ones are left out, and only a few brand-new releases appear per row."),
                         .bullets(["How it learns: from what you watch and ♡ on this server. A finished title counts most, more than half watched counts too, watching again adds a little, and stopping in the first minutes counts against it. Recent plays weigh more than old ones.",
                                   "It looks at genres, actors and directors, studios, decades, collections and tags of those titles. The more you watch, the better the rows get.",
                                   "The rows appear once you have finished about ten movies or shows on this server. Until then they stay hidden.",

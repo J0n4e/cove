@@ -25,10 +25,10 @@ enum TasteQuery {
     static let similarLimit = 40
     static let personLimit = 40
     static let maxCollections = 80
-    static let metaFields = "Genres,People,Studios,Tags,ProductionYear"
+    static let metaFields = "Genres,People,Studios,Tags,ProductionYear,CommunityRating,CriticRating,PremiereDate"
     /// Emby leaves play counts / dates out of list answers unless asked (Jellyfin ignores these).
     static let userDataFields = "UserDataPlayCount,UserDataLastPlayedDate"
-    static let candidateFields = "Genres,Studios,Tags,ProductionYear,Overview"
+    static let candidateFields = "Genres,Studios,Tags,ProductionYear,Overview,CommunityRating,CriticRating,PremiereDate"
 
     nonisolated static func list(_ extra: [String: String]) -> [String: String] {
         var q = ["Recursive": "true", "Fields": userDataFields]
@@ -164,7 +164,11 @@ final class TasteHome {
         let colls = file.collections
         var facts = file.facts
         func candidate(_ e: TasteEntry, lib: String?) -> TasteCandidate {
-            let f = facts[e.wire.Id] ?? e.wire.facts(peopleLoaded: false)
+            var f = facts[e.wire.Id] ?? e.wire.facts(peopleLoaded: false)
+            // Ratings and release date always from the live answer (cached facts may predate them)
+            let live = e.wire.facts(peopleLoaded: false)
+            f.community = live.community; f.critic = live.critic; f.premiere = live.premiere
+            if f.year == nil { f.year = live.year }
             return TasteCandidate(facts: f, played: e.wire.played || e.wire.partlyWatched || watchedSeries.contains(e.wire.Id),
                                   inProgress: e.wire.inProgress || inProgress.contains(e.wire.Id), libraryId: lib,
                                   collectionId: colls[e.wire.Id])
@@ -182,9 +186,14 @@ final class TasteHome {
         }
         let shortSet = Set(first)
         let short = pool.filter { shortSet.contains($0.item.Id) }.map { candidate($0, lib: nil) }
-        let forYou = await Task.detached(priority: .utility) {
-            TasteScorer.diversify(TasteScorer.rank(short, profile: profile, hidden: hidden), count: TasteScorer.forYouCount)
+        let now = Date()
+        var quality = TasteQuality.Stats()
+        let arranged = await Task.detached(priority: .utility) {
+            TasteQuality.arrange(TasteScorer.rank(short, profile: profile, hidden: hidden), count: TasteScorer.forYouCount,
+                                 now: now, diversify: true)
         }.value
+        let forYou = arranged.items
+        quality.add(arranged.stats)
         var rows: [Row] = []
         if forYou.count >= TasteRows.minRowItems {
             rows.append(Row(title: TasteRows.forYouTitle, items: forYou.compactMap { items[$0.facts.id] }, taste: true))
@@ -201,7 +210,9 @@ final class TasteHome {
             let cs = sim.filter { poolIds.contains($0.item.Id) }.map { e -> TasteCandidate in
                 var c = candidate(e, lib: nil); c.facts = e.wire.facts(peopleLoaded: true); return c
             }
-            let ranked = TasteRows.reranked(cs, profile: profile, hidden: hidden, excluded: shown)
+            let r = TasteRows.rerankedWithStats(cs, profile: profile, hidden: hidden, excluded: shown, now: now)
+            let ranked = r.items
+            quality.add(r.stats)
             guard ranked.count >= TasteRows.minRowItems else { continue }
             rows.append(Row(title: TasteRows.becauseTitle(seed.name), items: ranked.compactMap { items[$0.facts.id] }, taste: true))
             because += 1
@@ -215,7 +226,9 @@ final class TasteHome {
             let cs = list.filter { poolIds.contains($0.item.Id) }.map { e -> TasteCandidate in
                 var c = candidate(e, lib: nil); c.facts = e.wire.facts(peopleLoaded: true); return c
             }
-            let ranked = TasteRows.reranked(cs, profile: profile, hidden: hidden, excluded: [])
+            let r = TasteRows.rerankedWithStats(cs, profile: profile, hidden: hidden, excluded: [], now: now)
+            let ranked = r.items
+            quality.add(r.stats)
             if ranked.count >= TasteRows.minRowItems {
                 rows.append(Row(title: TasteRows.personTitle(p.name), items: ranked.compactMap { items[$0.facts.id] }, taste: true))
                 person = 1
@@ -223,6 +236,7 @@ final class TasteHome {
         }
         DebugLog.write(TasteRows.logLine(profile, forYou: rows.first?.title == TasteRows.forYouTitle ? rows[0].items.count : 0,
                                          because: because, person: person))
+        DebugLog.write(TasteQuality.logLine(quality))
         return rows
     }
 

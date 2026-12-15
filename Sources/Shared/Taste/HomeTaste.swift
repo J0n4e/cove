@@ -23,6 +23,10 @@ struct TasteFacts: Codable, Hashable, Sendable {
     var runtime: Int = 0
     /// false = People were not asked for yet (candidates get them only when they reach the shortlist).
     var peopleLoaded = false
+    /// Server ratings (CommunityRating 0…10, CriticRating 0…100) and release date; nil = not rated / unknown.
+    var community: Double? = nil
+    var critic: Double? = nil
+    var premiere: Date? = nil
 
     static let maxActors = 5
     static let maxTags = 6
@@ -320,6 +324,103 @@ enum TasteScorer {
     }
 }
 
+// MARK: - Quality
+
+/// Rating-aware ordering of a taste row: well-rated titles first, very low-rated ones left out, unrated ones a
+/// little lower, and only a few brand-new releases per row. All tunables are here.
+enum TasteQuality {
+    /// final = taste × tasteShare + quality × qualityShare (taste is the 0…1 rank score).
+    static let tasteShare = 0.75
+    static let qualityShare = 0.25
+    /// quality = community/10 × communityShare + critic/100 × criticShare (only the one present if just one).
+    static let communityShare = 0.7
+    static let criticShare = 0.3
+    /// Quality of a title without any rating (below average: ranks lower but stays).
+    static let unratedQuality = 0.45
+    /// Floors: community under 5.5, or (no community) critic under 35 %, are left out...
+    static let minCommunity = 5.5
+    static let minCritic = 35.0
+    /// ...unless the row would have fewer than this many titles; then they go at its end.
+    static let minRowBeforeLow = 8
+    /// At most this many titles released within `recentDays` per row (the rest move after the older ones).
+    static let maxRecent = 4
+    static let recentDays = 365.0
+
+    struct Stats: Equatable, Sendable {
+        var dropped = 0, unrated = 0, recentCapped = 0
+        mutating func add(_ o: Stats) { dropped += o.dropped; unrated += o.unrated; recentCapped += o.recentCapped }
+    }
+
+    /// 0…1, nil when the title has no rating.
+    nonisolated static func quality(_ f: TasteFacts) -> Double? {
+        let c = f.community.map { min(1, max(0, $0 / 10)) }
+        let k = f.critic.map { min(1, max(0, $0 / 100)) }
+        switch (c, k) {
+        case let (c?, k?): return c * communityShare + k * criticShare
+        case let (c?, nil): return c
+        case let (nil, k?): return k
+        default: return nil
+        }
+    }
+
+    nonisolated static func isLow(_ f: TasteFacts) -> Bool {
+        if let c = f.community { return c < minCommunity }
+        if let k = f.critic { return k < minCritic }
+        return false
+    }
+
+    nonisolated static func isRecent(_ f: TasteFacts, now: Date) -> Bool {
+        let cutoff = now.addingTimeInterval(-recentDays * 86_400)
+        if let d = f.premiere { return d > cutoff }
+        // Year only: taken as mid-year (1 July, UTC)
+        guard let y = f.year else { return false }
+        var c = DateComponents(); c.year = y; c.month = 7; c.day = 1
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        return (cal.date(from: c) ?? .distantPast) > cutoff
+    }
+
+    nonisolated static func blended(_ taste: Double, _ f: TasteFacts) -> Double {
+        taste * tasteShare + (quality(f) ?? unratedQuality) * qualityShare
+    }
+
+    /// Taste-ranked candidates → the row: blended score, low-rated left out (or at the end of a short row),
+    /// recent releases capped, optional diversity pass (collections / genres), `count` max.
+    nonisolated static func arrange(_ ranked: [(TasteCandidate, Double)], count: Int, now: Date,
+                                    diversify: Bool) -> (items: [TasteCandidate], stats: Stats) {
+        var st = Stats()
+        let scored = ranked.map { ($0.0, blended($0.1, $0.0.facts)) }.sorted { a, b in
+            if a.1 != b.1 { return a.1 > b.1 }
+            if a.0.facts.name != b.0.facts.name { return a.0.facts.name < b.0.facts.name }
+            return a.0.facts.id < b.0.facts.id
+        }
+        let good = scored.filter { !isLow($0.0.facts) }
+        let low = scored.filter { isLow($0.0.facts) }
+        var main: [(TasteCandidate, Double)] = [], late: [(TasteCandidate, Double)] = []
+        var recent = 0
+        for e in good {
+            if isRecent(e.0.facts, now: now) {
+                if recent >= maxRecent { late.append(e); continue }
+                recent += 1
+            }
+            main.append(e)
+        }
+        st.recentCapped = late.count
+        var out = diversify ? TasteScorer.diversify(main + late, count: count) : Array((main + late).prefix(count).map(\.0))
+        var lowUsed = 0
+        if out.count < minRowBeforeLow {
+            let ids = Set(out.map(\.facts.id))
+            for (c, _) in low where out.count < count && !ids.contains(c.facts.id) { out.append(c); lowUsed += 1 }
+        }
+        st.dropped = low.count - lowUsed
+        st.unrated = out.filter { quality($0.facts) == nil }.count
+        return (out, st)
+    }
+
+    nonisolated static func logLine(_ s: Stats) -> String {
+        "taste: quality filter dropped \(s.dropped), unrated \(s.unrated), recent capped \(s.recentCapped)"
+    }
+}
+
 // MARK: - Rows
 
 enum TasteRows {
@@ -338,8 +439,15 @@ enum TasteRows {
 
     /// Similar or person titles re-ranked by taste (no diversity pass: they're about one seed), `rowLength` max.
     nonisolated static func reranked(_ cs: [TasteCandidate], profile p: HomeTasteProfile, hidden: Set<String>,
-                                     excluded: Set<String>) -> [TasteCandidate] {
-        Array(TasteScorer.rank(cs, profile: p, hidden: hidden, excluded: excluded).prefix(rowLength).map(\.0))
+                                     excluded: Set<String>, now: Date = Date()) -> [TasteCandidate] {
+        rerankedWithStats(cs, profile: p, hidden: hidden, excluded: excluded, now: now).items
+    }
+
+    /// The same, with the quality pass's counts (rating blend, low-rated floor, recent cap).
+    nonisolated static func rerankedWithStats(_ cs: [TasteCandidate], profile p: HomeTasteProfile, hidden: Set<String>,
+                                              excluded: Set<String>, now: Date) -> (items: [TasteCandidate], stats: TasteQuality.Stats) {
+        TasteQuality.arrange(TasteScorer.rank(cs, profile: p, hidden: hidden, excluded: excluded), count: rowLength,
+                             now: now, diversify: false)
     }
 
     /// The debug line (titles / genres only, no ids or names of people beyond the row title).
