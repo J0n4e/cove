@@ -71,11 +71,15 @@ struct ServerSubtitleFilesSection: View {
     var body: some View {
         let shown = SubtitleFilesAPI.others(files.files, bazarrPaths: bazarrPaths ?? [])
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-            Text(bazarrPaths == nil ? "Subtitle files" : "Other subtitle files").cvFont(13, weight: .semibold)
+            // Small caps section heading, as Bazarr's own sections (owner, beta 6)
+            Text((bazarrPaths == nil ? "Subtitle files" : "Subtitle files on the server").uppercased())
+                .cvFont(11, weight: .semibold).kerning(Glass3DTokens.DetailText.chipKerning * 2)
+                .foregroundColor(Glass3DTokens.Grey.secondary)
             if !files.loaded {
                 SkeletonShimmer().frame(height: 44).skeletonCrossfade()
             } else if let e = files.loadError {
-                Text(e).cvFont(12).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
+                SubtitleMessageCard(symbol: "exclamationmark.triangle.fill", tint: Glass3DTokens.Status.warning,
+                                    title: "Couldn't read the server's list", text: e)
             } else if shown.isEmpty {
                 Text(bazarrPaths == nil ? "The server lists no subtitle files next to this video."
                                         : "None: the server lists no other subtitle files for this video.")
@@ -93,9 +97,12 @@ private struct ServerSubtitleFileRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
             HStack(spacing: Glass3DTokens.Space.m) {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
                     Text(file.fileName).cvFont(13, weight: .semibold).lineLimit(1).truncationMode(.middle).help(file.path)
-                    Text(detail).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                    // LANGUAGE · FORMAT · EXTERNAL (+ HI / FORCED) as chips (owner, beta 6)
+                    HStack(spacing: Glass3DTokens.Space.xs) {
+                        ForEach(SubtitleFilesAPI.chips(file), id: \.self) { DetailFactChip(text: $0) }
+                    }.help(file.title)
                 }
                 Spacer(minLength: Glass3DTokens.Space.s)
                 if files.busy.contains(file.index) { Spinner().controlSize(.small) }
@@ -111,10 +118,6 @@ private struct ServerSubtitleFileRow: View {
         }
         .itemAdminCard()
         .focusEffectDisabled()
-    }
-
-    private var detail: String {
-        [file.title, file.hi ? "HI" : "", file.forced ? "Forced" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -166,5 +169,28 @@ struct SubtitleFilesWindowView: View {
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
         .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil)
+    }
+}
+
+/// One message in the subtitle windows (owner, beta 6): a small tinted icon tile, a bold title and a grey line,
+/// left-aligned in a card. Used for "Not in Bazarr", "Nothing found" and load/search errors.
+struct SubtitleMessageCard: View {
+    let symbol: String
+    var tint: Color = Glass3DTokens.Status.warning
+    let title: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Glass3DTokens.Space.m) {
+            Image(systemName: symbol).cvFont(15, weight: .bold).foregroundColor(tint)
+                .frame(width: 34, height: 34)
+                .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.row, style: .continuous).fill(tint.opacity(0.2)))
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                Text(title).cvFont(14, weight: .bold)
+                Text(text).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .itemAdminCard()
     }
 }

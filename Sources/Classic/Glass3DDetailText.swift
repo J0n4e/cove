@@ -25,6 +25,8 @@ struct DetailFactsBlock<Pills: View>: View {
     let critic: Double?
     let endsAt: String?
     let added: Date?
+    /// Grey text before "Added …" (collections: "Average of 8 films")
+    var note: String? = nil
     @ViewBuilder let pills: () -> Pills
 
     var body: some View {
@@ -33,7 +35,7 @@ struct DetailFactsBlock<Pills: View>: View {
                 ForEach(Array(chips.enumerated()), id: \.offset) { DetailFactChip(text: $0.element) }
                 pills()
             }.cvFont(11, weight: .regular).foregroundColor(.secondary)
-            if community != nil || critic != nil || endsAt != nil || added != nil {
+            if community != nil || critic != nil || endsAt != nil || added != nil || note != nil {
                 HStack(spacing: DT.lineGap) {
                     if let r = community {
                         HStack(spacing: Glass3DTokens.Space.s) {
@@ -42,10 +44,10 @@ struct DetailFactsBlock<Pills: View>: View {
                                 .padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, DT.badgePadV)
                                 .background(RoundedRectangle(cornerRadius: DT.badgeRadius, style: .continuous).fill(DT.tmdb))
                             Text(String(format: "%.1f", r)).cvFont(15, weight: .bold).foregroundColor(.white)
-                        }.help("Community rating")
+                        }.help(note == nil ? "Community rating" : "Average community rating of the films")
                     }
                     if let c = critic { Text("🍅 \(Int(c))%").cvFont(15, weight: .bold).foregroundColor(.white) }
-                    let grey = [endsAt.map { "Ends at " + $0 }, added.map { "Added " + $0.formatted(date: .abbreviated, time: .omitted) }]
+                    let grey = [note, endsAt.map { "Ends at " + $0 }, added.map { "Added " + $0.formatted(date: .abbreviated, time: .omitted) }]
                         .compactMap { $0 }.joined(separator: " · ")
                     if !grey.isEmpty {
                         Text(grey).tip(added.map { "Date added: " + $0.formatted(date: .abbreviated, time: .shortened) } ?? grey)

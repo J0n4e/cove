@@ -329,8 +329,7 @@ struct ClassicDetailView: View {
                 if !item.isSeries, let tag = model.full?.Taglines?.first { DetailTagline(text: tag) }
                 Text(item.Overview ?? "").cvFont(15).lineLimit(3)
                     .foregroundColor(.white.opacity(0.85)).frame(maxWidth: 520, alignment: .leading)
-                DetailCreditsLine(parts: DetailTextBlock.credits(isSeries: item.isSeries, full: model.full))
-                    .frame(maxWidth: 520, alignment: .leading)
+                DetailCreditsLine(parts: creditParts).frame(maxWidth: 520, alignment: .leading)
             }
             .modifier(DetailInfoPanel())   // layered depth: the info on a glass panel over the backdrop
             .padding(.leading, 80).padding(.bottom, 56).padding(.trailing, item.isSeries || item.isBox ? 600 : 80)
@@ -414,8 +413,7 @@ struct ClassicDetailView: View {
                 resumeProgress
                 if let tag = model.full?.Taglines?.first { DetailTagline(text: tag) }
                 Text(item.Overview ?? "").frame(maxWidth: 760, alignment: .leading)
-                DetailCreditsLine(parts: DetailTextBlock.credits(isSeries: item.isSeries, full: model.full))
-                    .frame(maxWidth: 760, alignment: .leading)
+                DetailCreditsLine(parts: creditParts).frame(maxWidth: 760, alignment: .leading)
             }
             .modifier(DetailInfoPanel())   // layered depth: the info on a glass panel over the backdrop
         }.padding(.horizontal, Glass3DTokens.Space.pageWide).padding(.top, Glass3DTokens.Space.pageWide)
@@ -423,13 +421,25 @@ struct ClassicDetailView: View {
 
     /// Fact chips + the watch pills, then the rating line (owner, v1.20.5; Glass3DDetailText.swift)
     var meta: some View {
-        DetailFactsBlock(chips: DetailTextBlock.chips(item: item, full: model.full, model: model),
-                         community: model.full?.CommunityRating, critic: model.full?.CriticRating,
-                         endsAt: item.isSeries || model.simple ? nil : model.full?.RunTimeTicks.map(endsAtText),
-                         added: classicParseDate(model.full?.DateCreated)) {
+        // Collections: chips, average rating and credits worked out across the films (CollectionTextBlock, beta 6)
+        let films = item.isBox ? model.collectionFilms : []
+        let avg = CollectionTextBlock.averageRating(films)
+        return DetailFactsBlock(chips: films.isEmpty ? DetailTextBlock.chips(item: item, full: model.full, model: model)
+                                                     : CollectionTextBlock.chips(films),
+                                community: films.isEmpty ? model.full?.CommunityRating : avg?.value,
+                                critic: films.isEmpty ? model.full?.CriticRating : nil,
+                                endsAt: item.isSeries || model.simple ? nil : model.full?.RunTimeTicks.map(endsAtText),
+                                added: classicParseDate(model.full?.DateCreated),
+                                note: avg.map { CollectionTextBlock.averageNote(count: $0.count) }) {
             WatchActivityPill(item: item)   // admins only: who watched it (Glass3DWatchActivity.swift)
             WatchHistoryPill(item: item)   // "✓ Watched 3×" → Watch history panel (Glass3DWatchHistory.swift)
         }
+    }
+
+    /// The credits line under the overview; collections list the people of all their films.
+    var creditParts: [DetailTextBlock.CreditPart] {
+        if item.isBox && !model.collectionFilms.isEmpty { return CollectionTextBlock.credits(model.collectionFilms) }
+        return DetailTextBlock.credits(isSeries: item.isSeries, full: model.full)
     }
 
     /// Wraps onto more lines when the window is narrow, so long version names can't widen the page.
@@ -815,7 +825,10 @@ struct ClassicDetailView: View {
     @AppStorage("castSize") private var castSize = "normal"
     @ViewBuilder var castSection: some View {
         // Director(s) first, then | WRITERS, then | CAST; each person once (owner, v1.20.5)
-        let people = DetailTextBlock.groupCast(model.full?.People ?? [], id: { $0.Id }, type: { $0.`Type` })
+        // Collections: everyone across the films, each once, with their film count (CollectionTextBlock, beta 6)
+        let people = item.isBox && !model.collectionFilms.isEmpty
+            ? CollectionTextBlock.castEntries(model.collectionFilms)
+            : DetailTextBlock.groupCast(model.full?.People ?? [], id: { $0.Id }, type: { $0.`Type` })
         if !people.isEmpty {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                 Glass3DRowHeading(title: "Cast & Crew").padding(.horizontal, Glass3DTokens.Space.pageWide)

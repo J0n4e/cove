@@ -24,6 +24,8 @@ protocol DetailSource: AnyObject {
     func children(_ parentId: String) async -> [Item]
     /// A collection page loaded its titles: remember its films, so the collection's ✓ follows them
     func noteCollection(_ boxId: String, _ children: [Item])
+    /// A collection's films with people, genres, rating and length (the page's info block and Cast & Crew)
+    func collectionFilms(_ boxId: String) async -> [CollectionFilm]
     func collections(containing id: String) async -> [Item]
     func similar(_ id: String) async -> [Item]
     func isPlayed(_ it: Item) -> Bool
@@ -39,5 +41,6 @@ extension Emby: DetailSource {}
 
 extension DetailSource {
     func noteCollection(_ boxId: String, _ children: [Item]) {}
+    func collectionFilms(_ boxId: String) async -> [CollectionFilm] { [] }
     func notePlayed(_ ids: [String], _ v: Bool) {}
 }

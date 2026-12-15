@@ -76,7 +76,8 @@ final class BazarrWindowModel: ObservableObject {
 
     /// Compact: sized to what is listed (the window clamps it to the screen).
     var preferredHeight: CGFloat {
-        if case .notFound = phase { return 300 }
+        // Not in Bazarr: header + the message card + the server's files, so there's no empty gap and no scrollbar
+        if case .notFound = phase { return CGFloat(BazarrWindowText.notFoundHeight(files: serverFiles.files.count)) }
         let base: Int = 330 + 52 * max(1, subs.count) + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0)
         let others: Int = 52 * serverFiles.files.count   // Other subtitle files (Glass3DSubtitleFiles.swift)
         return CGFloat(base + others)
@@ -85,7 +86,10 @@ final class BazarrWindowModel: ObservableObject {
     func load() async {
         let m = await BazarrStore.shared.match(item, emby: emby)
         guard let t = m.target else {
-            if case .notFound(let why) = m { phase = .notFound(why) }
+            if case .notFound(let why) = m {
+                DebugLog.write("bazarr: \(item.id) not matched: \(why)")   // the technical reason (IMDb id …) stays in the log
+                phase = .notFound(why)
+            }
             return
         }
         target = t
@@ -238,6 +242,20 @@ final class BazarrWindowModel: ObservableObject {
         searching = false
     }
 
+    var isSeriesTitle: Bool { item.isEpisode || item.isSeries }
+
+    /// "Aliens (1986)" / "Show · S1:E2 · Pilot" under the window's title.
+    var subtitleLine: String {
+        BazarrWindowText.subtitle(name: item.Name, year: item.ProductionYear, seriesName: item.isEpisode ? item.SeriesName : nil,
+                                  season: item.ParentIndexNumber, episode: item.IndexNumber)
+    }
+
+    /// The Not in Bazarr card's line (nexcrate named when it's connected in cove, else Radarr / Sonarr).
+    func notFoundText(_ why: String) -> String {
+        BazarrWindowText.notFoundMessage(why: why, title: item.isEpisode ? (item.SeriesName ?? item.Name) : item.Name,
+                                         series: isSeriesTitle, nexcrate: NexcrateConnection.shared.configured)
+    }
+
     func languageName(_ code2: String) -> String {
         languages.first { $0.code2 == code2 }?.name ?? subs.first { $0.code2 == code2 }?.name ?? code2.uppercased()
     }
@@ -251,12 +269,12 @@ struct BazarrWindowView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
-                ItemAdminHeader(title: "Subtitles", subtitle: model.item.Name)
+                ItemAdminHeader(title: "Subtitles", subtitle: model.subtitleLine)
                 switch model.phase {
                 case .loading: SkeletonShimmer().frame(height: 120).skeletonCrossfade()
                 case .notFound(let why):
-                    EmptyState(symbol: "questionmark.folder", title: "Not in Bazarr", message: why, compact: true)
-                        .frame(maxWidth: .infinity)
+                    // One left-aligned card instead of the big centred icon + repeated heading (owner, beta 6)
+                    SubtitleMessageCard(symbol: "exclamationmark", title: "Not in Bazarr", text: model.notFoundText(why))
                     ServerSubtitleFilesSection(files: model.serverFiles, bazarrPaths: [])
                 case .ready:
                     SubtitleRepairBackupsSection(model: model, repair: model.repair)
@@ -505,12 +523,13 @@ private struct BazarrManualSearchSection: View {
                 }
             }
             .buttonStyle(GlassButtonStyle(.secondary))
-            if let e = model.searchError { Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning) }
+            if let e = model.searchError {
+                SubtitleMessageCard(symbol: "exclamationmark.triangle.fill", title: "Search failed", text: e)
+            }
             if let list = model.candidates {
                 if list.isEmpty {
-                    EmptyState(symbol: "magnifyingglass", title: "Nothing found",
-                               message: "No provider has a subtitle for this title in Bazarr's languages.", compact: true)
-                        .frame(maxWidth: .infinity)
+                    SubtitleMessageCard(symbol: "magnifyingglass", tint: Glass3DTokens.Grey.secondary, title: "Nothing found",
+                                        text: "No provider has a subtitle for this title in Bazarr's languages.")
                 }
                 ForEach(list) { c in BazarrCandidateRow(model: model, c: c) }
             }
