@@ -100,13 +100,22 @@ enum NavArrange {
         let same = shown.indices.filter { g[shown[$0]] == mine }
         guard let lo = same.first, let hi = same.last else { return nil }
         let t = min(max(target, lo), hi)
-        let candidates = (lo...hi).sorted { abs($0 - t) < abs($1 - t) || (abs($0 - t) == abs($1 - t) && abs($0 - from) < abs($1 - from)) }
-        for c in candidates {
-            let s = moved(shown, id, to: c)
+        for c in candidates(lo: lo, hi: hi, target: t, from: from) {
             if c == from { return shown }
+            let s = moved(shown, id, to: c)
             if groups(entries: SavedViewOrder.merge(s, into: entries), shown: s) == g { return s }
         }
         return nil
+    }
+
+    /// Places lo...hi nearest the target first (ties: nearest the start).
+    static func candidates(lo: Int, hi: Int, target: Int, from: Int) -> [Int] {
+        func key(_ c: Int) -> (Int, Int) {
+            let toTarget: Int = abs(c - target)
+            let toFrom: Int = abs(c - from)
+            return (toTarget, toFrom)
+        }
+        return Array(lo...hi).sorted { (a: Int, b: Int) -> Bool in key(a) < key(b) }
     }
 }
 
