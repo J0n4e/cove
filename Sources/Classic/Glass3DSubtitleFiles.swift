@@ -109,6 +109,9 @@ private struct ServerSubtitleFileRow: View {
             HStack(spacing: Glass3DTokens.Space.m) {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
                     Text(file.fileName).cvFont(13, weight: .semibold).lineLimit(1).truncationMode(.middle).help(file.path)
+                    if let b = RepairBackupStore.serverBackup(for: file.path, in: files.backups) {
+                        Text(RepairMethod.badge(b.method)).cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
+                    }
                     // LANGUAGE · FORMAT · EXTERNAL (+ HI / FORCED) as chips (owner, beta 6)
                     HStack(spacing: Glass3DTokens.Space.xs) {
                         ForEach(SubtitleFilesAPI.chips(file), id: \.self) { DetailFactChip(text: $0) }

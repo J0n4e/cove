@@ -313,6 +313,38 @@ final class SubtitleRepairTests: XCTestCase {
         XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
     }
 
+    func testServerRepairBackupNotesMethodAndFollowsNewFile() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cove-repair-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = RepairBackupStore(dir: dir)
+        let old = "/media/Film/Film.rum.srt", new = "/media/Film/Film.rum.0.srt"
+        let b = RepairBackup(server: "https://s", itemId: "i1", itemName: "Film", code2: "rum", forced: false, hi: false,
+                             fileName: "Film.rum.srt", created: Date(), text: "ORIGINAL", method: nil, viaServer: true, serverPath: old)
+        XCTAssertTrue(store.saveIfNew(b))
+        // Legacy / not saved yet: plain "Repaired"
+        XCTAssertEqual(RepairMethod.badge(store.load(b.key)?.method), "Repaired \u{00B7} backup kept")
+        for (m, label) in [(RepairMethod.gemini, "Repaired with Gemini"), (.geminiAndWordList, "Repaired with Gemini + word list"),
+                           (.wordList, "Repaired with word list")] {
+            store.setServerResult(b.key, path: new, method: m)
+            let saved = store.load(b.key)
+            XCTAssertEqual(saved?.method, m)
+            XCTAssertEqual(RepairMethod.label(saved?.method), label)
+            XCTAssertEqual(saved?.serverPath, new)                 // follows the uploaded file
+            XCTAssertEqual(saved?.fileName, "Film.rum.0.srt")
+            XCTAssertEqual(saved?.text, "ORIGINAL")                // the original stays for Undo
+            XCTAssertEqual(saved?.key, b.key)                      // key has no path: same backup
+            XCTAssertEqual(RepairBackupStore.serverBackup(for: new, in: store.all())?.method, m)
+            XCTAssertNil(RepairBackupStore.serverBackup(for: old, in: store.all()))
+        }
+        // New file not listed yet: the old path stays, the method is still noted
+        store.setServerResult(b.key, path: nil, method: .gemini)
+        XCTAssertEqual(store.load(b.key)?.serverPath, new)
+        XCTAssertEqual(store.load(b.key)?.method, .gemini)
+        // A Bazarr backup never badges a server row
+        var bz = b; bz.viaServer = nil; bz.serverPath = new
+        XCTAssertNil(RepairBackupStore.serverBackup(for: new, in: [bz]))
+    }
+
     // MARK: Gemini key
 
     func testGeminiKeyIsASecretNeverExported() throws {
