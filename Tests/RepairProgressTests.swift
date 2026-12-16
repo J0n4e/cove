@@ -99,6 +99,14 @@ final class RepairProgressTests: XCTestCase {
         XCTAssertTrue(WindowFit.shouldResize(from: 500, to: 700))
     }
 
+    func testWindowFitFrameHeightAddsTitlebarInset() {
+        XCTAssertEqual(WindowFit.frameHeight(content: 500, topInset: 28, screenFree: 1000), 528)   // content + inset exactly
+        XCTAssertEqual(WindowFit.frameHeight(content: 300, topInset: 28, screenFree: 1000), 328)   // shrinks too
+        XCTAssertEqual(WindowFit.frameHeight(content: 2000, topInset: 28, screenFree: 1000), 940)  // clamps to the screen
+        XCTAssertEqual(WindowFit.frameHeight(content: 50, topInset: 28, screenFree: 1000), WindowFit.minHeight)
+        XCTAssertEqual(WindowFit.frameHeight(content: 500, topInset: -5, screenFree: 1000), 500)   // never negative
+    }
+
     func testOtherFilesHeadingAndHelp() throws {
         let src = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/Classic/Glass3DSubtitleFiles.swift"), encoding: .utf8)
