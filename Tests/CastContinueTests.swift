@@ -49,7 +49,7 @@ final class CastContinueTests: XCTestCase {
     func testUpNextFromMarkers() {
         // collection: the marker, else 5 min before the end, never before half
         XCTAssertEqual(CastContinue.upNextStart(collection: true, marker: 6000, duration: 7000), 6000)
-        XCTAssertEqual(CastContinue.upNextStart(collection: true, marker: nil, duration: 7000), 6700)
+        XCTAssertEqual(CastContinue.upNextStart(collection: true, marker: nil, duration: 7000), 6440)   // 8 % = 560 s
         XCTAssertEqual(CastContinue.upNextStart(collection: true, marker: nil, duration: 400), 200)
         // episode: its credits marker (in the second half), else the last 30 s like the local player
         XCTAssertEqual(CastContinue.upNextStart(collection: false, marker: 2500, duration: 2700), 2500)

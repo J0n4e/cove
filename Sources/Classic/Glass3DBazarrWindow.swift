@@ -51,6 +51,9 @@ final class BazarrWindowModel: ObservableObject {
     @Published var busy: Set<String> = []
     @Published var rowError: [String: String] = [:]
     @Published var notice: String?
+    /// Not in Bazarr → "Sync Bazarr now": nil = not started, true = syncing, false = still not found
+    @Published var resyncing: Bool?
+    private var resyncTask: Task<Void, Never>?
 
     // Sync / translate choices
     @Published var references: [BazarrSyncReference] = []
@@ -233,7 +236,37 @@ final class BazarrWindowModel: ObservableObject {
     }
 
     /// The window closed: stop waiting for Bazarr's jobs (Bazarr itself carries on).
+    /// Not in Bazarr → "Sync Bazarr now": Bazarr re-reads its source (Radarr / Sonarr, fed by nexcrate), then the
+    /// title is matched again every 5 s for up to 60 s. Found → the normal window; else the "still not" line.
+    func syncBazarrNow() {
+        guard resyncing != true else { return }
+        resyncing = true
+        let series = isSeriesTitle
+        resyncTask = Task { @MainActor in
+            if let err = await conn.run(BazarrAPI.runSyncTask(series: series), .load) {
+                DebugLog.write("bazarr: sync now failed to start")
+                notice = err; resyncing = false; return
+            }
+            let start = Date()
+            for _ in 0..<BazarrWindowText.resyncAttempts() {
+                try? await Task.sleep(nanoseconds: UInt64(BazarrWindowText.resyncInterval * 1_000_000_000))
+                if Task.isCancelled { return }
+                BazarrStore.shared.forgetTitles(series: series)
+                let m = await BazarrStore.shared.match(item, emby: emby)
+                if m.target != nil {
+                    DebugLog.write(BazarrWindowText.resyncLog(series: series, found: true, seconds: Int(Date().timeIntervalSince(start))))
+                    resyncing = nil
+                    await load()   // the normal ready window
+                    return
+                }
+            }
+            DebugLog.write(BazarrWindowText.resyncLog(series: series, found: false, seconds: Int(Date().timeIntervalSince(start))))
+            resyncing = false
+        }
+    }
+
     func cancelActions() {
+        resyncTask?.cancel()
         for t in actionTasks.values { t.cancel() }
         actionTasks = [:]
     }
@@ -276,7 +309,10 @@ struct BazarrWindowView: View {
                 case .loading: SkeletonShimmer().frame(height: 120).skeletonCrossfade()
                 case .notFound(let why):
                     // One left-aligned card instead of the big centred icon + repeated heading (owner, beta 6)
-                    SubtitleMessageCard(symbol: "exclamationmark", title: "Not in Bazarr", text: model.notFoundText(why))
+                    SubtitleMessageCard(symbol: "exclamationmark", title: "Not in Bazarr",
+                                        text: model.resyncing == false ? BazarrWindowText.stillMissing : model.notFoundText(why))
+                    BazarrResyncRow(model: model)
+                    ServerSubtitleRepairBackupsSection(files: model.serverFiles)
                     ServerSubtitleFilesSection(files: model.serverFiles, bazarrPaths: [])
                 case .ready:
                     SubtitleRepairBackupsSection(model: model, repair: model.repair)
@@ -296,8 +332,31 @@ struct BazarrWindowView: View {
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
         .dropdownLayer()
-        .keepsWindowOpen(model.anyBusy || model.open != nil || !model.serverFiles.busy.isEmpty || model.serverFiles.confirm != nil)
+        .keepsWindowOpen(model.anyBusy || model.open != nil || !model.serverFiles.busy.isEmpty || model.serverFiles.confirm != nil
+                         || model.serverFiles.repairOpen != nil || model.serverFiles.busyBackup != nil)
         .modifier(BazarrWindowLifecycle(model: model))
+    }
+}
+
+/// "Sync Bazarr now" under the Not in Bazarr card (beta 13).
+private struct BazarrResyncRow: View {
+    @ObservedObject var model: BazarrWindowModel
+    var body: some View {
+        HStack(spacing: Glass3DTokens.Space.s) {
+            Button("Sync Bazarr now") { model.syncBazarrNow() }
+                .buttonStyle(GlassButtonStyle(.secondary))
+                .disabled(model.resyncing == true)
+                .help("Ask Bazarr to read its \(model.isSeriesTitle ? "shows" : "films") again, then look for this title")
+            if model.resyncing == true {
+                Spinner().controlSize(.small)
+                Text(BazarrWindowText.syncing).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+            }
+            if let n = model.notice, model.resyncing == false {
+                Text(n).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .keepsWindowOpen(model.resyncing == true)
     }
 }
 

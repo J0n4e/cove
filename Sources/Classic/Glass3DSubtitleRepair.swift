@@ -215,7 +215,8 @@ final class SubtitleRepairModel: ObservableObject {
 
     func loadBackups() {
         guard let h = host else { return }
-        backups = RepairBackupStore.shared.forItem(server: server, itemId: h.item.id)
+        // Server Repair's backups (Jellyfin, no Bazarr) have their own list and Undo (Glass3DServerSubtitleRepair.swift)
+        backups = RepairBackupStore.shared.forItem(server: server, itemId: h.item.id).filter { $0.viaServer != true }
     }
 
     // MARK: Reading the file (the media server's copy of the external subtitle)
@@ -666,7 +667,8 @@ struct SubtitleRepairPanel: View {
                 if let id = repair.job(for: sub)?.id { RepairProgressBar(jobId: id) }
                 Text("You can close this window: the repair keeps running and Cove tells you when it's ready.")
                     .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary).fixedSize(horizontal: false, vertical: true)
-            case .preview(let plan): SubtitleRepairPreview(repair: repair, sub: sub, plan: plan)
+            case .preview(let plan):
+                RepairPlanPreview(jobId: repair.job(for: sub)?.id, plan: plan, onCancel: { repair.cancel(sub) }, onSave: { repair.save(sub) })
             case .done(let line):
                 Text(line).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack { Spacer(); Button("Close") { repair.cancel(sub) }.buttonStyle(GlassButtonStyle(.secondary)) }
@@ -728,13 +730,13 @@ private struct SubtitleRepairChoices: View {
 /// The review: every changed cue with a tick (on by default), the old line struck through and the new one,
 /// only the changed words marked. Save uploads the ticked changes; an unticked cue keeps its original words
 /// (with the automatic fixes — broken characters, ş ţ → ș ț, UTF-8 — which always apply).
-private struct SubtitleRepairPreview: View {
-    @ObservedObject var repair: SubtitleRepairModel
+/// The review of a ready repair (Bazarr files and server files alike): method, summary, tick list, Cancel / Save.
+struct RepairPlanPreview: View {
     @ObservedObject var queue = RepairQueue.shared
-    let sub: BazarrSubtitle
+    let jobId: UUID?
     let plan: RepairPlan
-
-    private var jobId: UUID? { repair.job(for: sub)?.id }
+    let onCancel: () -> Void
+    let onSave: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
@@ -749,8 +751,8 @@ private struct SubtitleRepairPreview: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { repair.cancel(sub) }.buttonStyle(GlassButtonStyle(.secondary))
-                Button("Save") { repair.save(sub) }.buttonStyle(GlassButtonStyle(.primary))
+                Button("Cancel") { onCancel() }.buttonStyle(GlassButtonStyle(.secondary))
+                Button("Save") { onSave() }.buttonStyle(GlassButtonStyle(.primary))
             }
         }
     }

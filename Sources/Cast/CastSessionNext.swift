@@ -23,6 +23,7 @@ extension CastSession {
     /// The series' episodes and the credits marker, loaded beside the LOAD (they only matter near the end).
     func loadContinuation(_ emby: Emby, _ item: Item, chapters: [Chapter]) {
         creditsMarker = chapters.first { $0.MarkerType == "CreditsStart" }?.start
+        creditsChapters = chapters
         Task {
             if creditsMarker == nil, let m = await emby.creditsSegment(item.Id), self.item?.Id == item.Id { creditsMarker = m }
             if collection == nil, item.isEpisode, episodes.isEmpty, let sid = item.SeriesId {
@@ -37,7 +38,8 @@ extension CastSession {
         let n = nextItem
         let show = phase == .active && !reconnecting &&
             CastContinue.showUpNext(hasNext: n != nil, cancelled: upNextCancelled, collection: collection != nil,
-                                    time: time, duration: duration, marker: creditsMarker)
+                                    time: time, duration: duration, marker: creditsMarker,
+                                    chapters: creditsChapters)
         let want = show ? n : nil
         if want?.Id != upNext?.Id { upNext = want }
     }

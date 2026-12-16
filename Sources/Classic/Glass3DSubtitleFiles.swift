@@ -19,6 +19,13 @@ final class ServerSubtitleFilesModel: ObservableObject {
     @Published var confirm: Int?
     @Published var busy: Set<Int> = []
     @Published var rowError: [Int: String] = [:]
+    /// Server Repair (Glass3DServerSubtitleRepair.swift): the account is an administrator (nil = unknown yet)
+    @Published var isAdmin: Bool?
+    /// The file whose Repair panel is open
+    @Published var repairOpen: Int?
+    @Published var backups: [RepairBackup] = []
+    @Published var busyBackup: String?
+    @Published var backupError: [String: String] = [:]
 
     init(item: Item, emby: Emby, onChange: @escaping () -> Void) {
         self.item = item; self.emby = emby; self.onChange = onChange
@@ -33,6 +40,7 @@ final class ServerSubtitleFilesModel: ObservableObject {
         }
         if let rec { files = SubtitleFilesAPI.externalFiles(rec); loadError = nil } else { loadError = err }
         loaded = true
+        await loadServerRepairState()
         DebugLog.write("subs: server lists \(files.count) external subtitle file(s) for \(item.id)")
     }
 
@@ -85,7 +93,9 @@ struct ServerSubtitleFilesSection: View {
                                         : "None: the server lists no other subtitle files for this video.")
                     .cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
             }
-            ForEach(shown) { f in ServerSubtitleFileRow(files: files, file: f) }
+            ForEach(shown) { f in
+                ServerSubtitleFileRow(files: files, file: f)
+            }
         }
     }
 }
@@ -106,12 +116,14 @@ private struct ServerSubtitleFileRow: View {
                 }
                 Spacer(minLength: Glass3DTokens.Space.s)
                 if files.busy.contains(file.index) { Spinner().controlSize(.small) }
+                ServerRepairButton(files: files, file: file)   // Repair… or the one-line reason it's not offered
                 Button { files.confirm = files.confirm == file.index ? nil : file.index } label: { Image(systemName: "trash") }
                     .buttonStyle(GlassButtonStyle(.secondary))
                     .help("Delete this subtitle file on the server")
                     .disabled(files.busy.contains(file.index))
             }
             if files.confirm == file.index { ServerSubtitleDeleteConfirm(files: files, file: file) }
+            if files.repairOpen == file.index { ServerSubtitleRepairPanel(files: files, file: file) }
             if let e = files.rowError[file.index] {
                 Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
             }
@@ -157,6 +169,7 @@ struct SubtitleFilesWindowView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
                 ItemAdminHeader(title: "Subtitles", subtitle: files.item.Name)
+                ServerSubtitleRepairBackupsSection(files: files)
                 ServerSubtitleFilesSection(files: files)
                 HStack(spacing: Glass3DTokens.Space.s) {
                     Text(SubtitleFilesAPI.connectNote).cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
@@ -168,7 +181,7 @@ struct SubtitleFilesWindowView: View {
         }
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
-        .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil)
+        .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil || files.repairOpen != nil || files.busyBackup != nil)
     }
 }
 
