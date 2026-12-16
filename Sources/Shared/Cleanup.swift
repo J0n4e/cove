@@ -283,11 +283,28 @@ enum Cleanup {
 
     /// Adds one user's page to the items (titles the admin can't see are skipped).
     nonisolated static func merge(_ userItems: [[String: Any]], user: WatchActivityUser, into items: inout [String: CleanupItem]) {
-        for o in userItems {
-            guard let id = o["Id"] as? String, items[id] != nil else { continue }
-            let (e, _) = WatchActivity.entry(item: o, user: user)
-            items[id]!.entries.removeAll { $0.user.id == user.id }
-            items[id]!.entries.append(e)
+        merge(userRows(userItems, user: user), user: user, into: &items)
+    }
+
+    /// One user's page row, already parsed (Sendable, so it can leave the per-user task).
+    struct UserRow: Sendable, Equatable {
+        let id: String
+        let entry: WatchActivityEntry
+    }
+
+    /// A user's raw page → the parsed rows (rows without an "Id" are dropped, in order).
+    nonisolated static func userRows(_ userItems: [[String: Any]], user: WatchActivityUser) -> [UserRow] {
+        userItems.compactMap { o in
+            guard let id = o["Id"] as? String else { return nil }
+            return UserRow(id: id, entry: WatchActivity.entry(item: o, user: user).0)
+        }
+    }
+
+    nonisolated static func merge(_ rows: [UserRow], user: WatchActivityUser, into items: inout [String: CleanupItem]) {
+        for r in rows {
+            guard items[r.id] != nil else { continue }
+            items[r.id]!.entries.removeAll { $0.user.id == user.id }
+            items[r.id]!.entries.append(r.entry)
         }
     }
 
@@ -512,12 +529,15 @@ final class CleanupStore: ObservableObject {
         let users = WatchActivity.users(ud).filter { !$0.disabled }
         var done = 0
         progress = Cleanup.progressText(done: 0, total: users.count)
-        await withTaskGroup(of: (WatchActivityUser, [[String: Any]]?).self) { g in
+        await withTaskGroup(of: (WatchActivityUser, [Cleanup.UserRow]?).self) { g in
             var i = 0
             func next() {
                 guard i < users.count else { return }
                 let u = users[i]; i += 1
-                g.addTask { (u, await pages({ Cleanup.userPath(userId: u.id, start: $0) })) }
+                g.addTask {
+                    let rows = await pages({ Cleanup.userPath(userId: u.id, start: $0) })
+                    return (u, rows.map { Cleanup.userRows($0, user: u) })
+                }
             }
             for _ in 0..<Cleanup.maxConcurrentUsers { next() }
             while let (u, rows) = await g.next() {
