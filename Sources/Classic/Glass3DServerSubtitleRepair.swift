@@ -70,7 +70,10 @@ extension ServerSubtitleFilesModel {
 
     /// Upload, rescan, wait (≤ 30 s) for the NEW file, then delete `oldPath` — only when the upload succeeded and
     /// the new file is listed. Returns (error, new file).
-    func uploadReplacing(oldPath: String?, language: String?, forced: Bool, hi: Bool, text: String) async -> (String?, ServerSubtitleFile?) {
+    /// `uploaded`: runs once the new file is listed (or not), BEFORE the page reload, so the backup already
+    /// names the new file and the method when the windows read it again.
+    func uploadReplacing(oldPath: String?, language: String?, forced: Bool, hi: Bool, text: String,
+                         uploaded: (ServerSubtitleFile?) -> Void = { _ in }) async -> (String?, ServerSubtitleFile?) {
         await load()
         let before = files
         if let err = await ItemAdminService.send(ServerRepairAPI.upload(itemId: item.id, language: language, forced: forced, hi: hi, text: text),
@@ -87,6 +90,7 @@ extension ServerSubtitleFilesModel {
         }
         let steps = ServerRepairAPI.steps(uploadOK: true, oldPath: oldPath ?? "", before: before, after: files)
         DebugLog.write(ServerRepairAPI.logLine(steps))
+        uploaded(fresh)
         if let old = oldPath, let i = ServerRepairAPI.indexToDelete(uploadOK: true, oldPath: old, before: before, after: files) {
             for p in PlayerModel.live.allObjects
             where SubtitleFilesAPI.mustSwitchOff(playingItem: p.currentRequest?.item.id, playingSub: p.sub, itemId: item.id, index: i) {
@@ -186,10 +190,14 @@ final class ServerSubtitleRepairWork: RepairWork {
             DebugLog.write("server repair: save refused (damaged text)")
             return problem
         }
+        let key = backupKey, method = plan.kind
+        // Method + new file noted as soon as the upload is in (before the old file is deleted and the page reloads)
         let (err, fresh) = await files.uploadReplacing(oldPath: file.path, language: file.language, forced: file.forced,
-                                                       hi: file.hi, text: plan.text)
+                                                       hi: file.hi, text: plan.text) { new in
+            RepairBackupStore.shared.setServerResult(key, path: new?.path, method: method)
+            DebugLog.write("server repair: backup notes \(RepairMethod.label(method))")
+        }
         if let err, fresh == nil { return err }
-        RepairBackupStore.shared.setServerResult(backupKey, path: fresh?.path, method: plan.kind)
         createdBackup = nil
         files.loadServerBackups()
         files.repairOpen = nil

@@ -66,11 +66,22 @@ struct RepairBackupStore: Sendable {
         write(b)
     }
 
-    /// Server Repair: notes the repaired file's server path and method after a Save.
+    /// Server Repair: after a Save the backup follows the NEW file (its path and name; the old file is deleted)
+    /// and notes the method ("Repaired with Gemini · backup kept"). The key never contains a path, so Undo and
+    /// the label keep working. path nil (new file not listed yet): the old path stays.
     func setServerResult(_ key: String, path: String?, method: RepairMethod?) {
         guard var b = load(key) else { return }
-        b.serverPath = path; b.method = method
+        if let path {
+            b.serverPath = path
+            b.fileName = SubtitleFilesAPI.fileName(path)
+        }
+        b.method = method
         write(b)
+    }
+
+    /// The server-repair backup for a file listed on the server (matched by its path), for the row badge.
+    nonisolated static func serverBackup(for path: String, in backups: [RepairBackup]) -> RepairBackup? {
+        backups.first { $0.viaServer == true && $0.serverPath?.lowercased() == path.lowercased() }
     }
 
     @discardableResult
