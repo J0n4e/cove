@@ -20,6 +20,10 @@ struct RepairBackup: Codable, Equatable, Sendable {
     /// How the saved repair added the diacritics ("Repaired with Gemini"). nil = an older backup or only
     /// Bazarr's fixes: the file then says plain "Repaired".
     var method: RepairMethod? = nil
+    /// Server Repair (Jellyfin, no Bazarr): true = Undo re-uploads to the media server, not through Bazarr.
+    var viaServer: Bool? = nil
+    /// Server Repair: the repaired file's path on the server (Undo deletes it once the original is back).
+    var serverPath: String? = nil
 
     var key: String { RepairBackupStore.key(server: server, itemId: itemId, code2: code2, forced: forced, hi: hi) }
     /// "Romanian HI" style label for the list.
@@ -59,6 +63,13 @@ struct RepairBackupStore: Sendable {
     func setMethod(_ key: String, _ method: RepairMethod?) {
         guard var b = load(key), b.method != method else { return }
         b.method = method
+        write(b)
+    }
+
+    /// Server Repair: notes the repaired file's server path and method after a Save.
+    func setServerResult(_ key: String, path: String?, method: RepairMethod?) {
+        guard var b = load(key) else { return }
+        b.serverPath = path; b.method = method
         write(b)
     }
 

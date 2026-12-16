@@ -18,18 +18,20 @@ enum CastContinue {
     /// Seconds an episode's Up next card shows before the end without a credits marker (as in the local player).
     static let episodeLead: Double = 30
 
-    /// When the Up next card appears: in collection mode at the credits (CollectionPlay's rule: the marker, else
-    /// 5 min before the end but never before half); an episode at its credits marker, else its last 30 s.
-    static func upNextStart(collection: Bool, marker: Double?, duration: Double) -> Double {
+    /// When the Up next card appears: in collection mode at the credits (CollectionPlay.creditsStart: marker, credits
+    /// chapter, last chapter, else clamp(8 %, 5–12 min) before the end, never before half); an episode at its credits marker, else its last 30 s.
+    static func upNextStart(collection: Bool, marker: Double?, duration: Double, chapters: [Chapter] = []) -> Double {
         guard duration > 0 else { return .infinity }
-        if collection { return CollectionPlay.creditsStart(marker: marker, duration: duration) }
+        if collection { return CollectionPlay.creditsStart(marker: marker, chapters: chapters, duration: duration) }
         if let m = marker, m > duration / 2, m < duration { return m }
         return duration - episodeLead
     }
 
-    static func showUpNext(hasNext: Bool, cancelled: Bool, collection: Bool, time: Double, duration: Double, marker: Double?) -> Bool {
+    static func showUpNext(hasNext: Bool, cancelled: Bool, collection: Bool, time: Double, duration: Double, marker: Double?,
+                           chapters: [Chapter] = []) -> Bool {
         guard hasNext, !cancelled, duration > 120 else { return false }
-        return time >= upNextStart(collection: collection, marker: marker, duration: duration) && time < duration - 0.5
+        return time >= upNextStart(collection: collection, marker: marker, duration: duration, chapters: chapters)
+            && time < duration - 0.5
     }
 
     /// The remote's queue position: "Film 2 of 4" in collection mode, "S2:E5" for an episode.

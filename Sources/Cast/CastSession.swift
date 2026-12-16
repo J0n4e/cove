@@ -57,6 +57,8 @@ final class CastSession: ObservableObject {
     /// The series' episodes (next episode) and the credits marker (Emby chapter CreditsStart / Jellyfin Outro)
     var episodes: [Item] = []
     var creditsMarker: Double?
+    /// The playing item's chapters (collection mode: credits-named / last chapter hints).
+    var creditsChapters: [Chapter] = []
     // Reconnect state (CastSessionReconnect.swift)
     var awaitingReceiver = false
     var awaitingMedia = false
@@ -114,7 +116,7 @@ final class CastSession: ObservableObject {
         self.sub = sub
         self.subOffset = subOffset
         self.collection = collection
-        upNext = nil; upNextCancelled = false; creditsMarker = nil
+        upNext = nil; upNextCancelled = false; creditsMarker = nil; creditsChapters = []
         if !(item.isEpisode && collection == nil && episodes.contains { $0.Id == item.Id }) { episodes = [] }
         error = nil
         subRetryNoSubs = false
@@ -496,6 +498,6 @@ final class CastSession: ObservableObject {
         playerState = "IDLE"
         item = nil
         request = nil
-        collection = nil; upNext = nil; episodes = []; creditsMarker = nil
+        collection = nil; upNext = nil; episodes = []; creditsMarker = nil; creditsChapters = []
     }
 }

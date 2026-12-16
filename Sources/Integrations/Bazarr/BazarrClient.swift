@@ -75,6 +75,17 @@ enum BazarrAPI {
         Request(method: "GET", path: "/api/\(kind == .movie ? "movies" : "episodes")/history?start=0&length=\(length)", timeout: 20)
     }
 
+    // MARK: Sync with the source (Not in Bazarr → "Sync Bazarr now")
+
+    /// Bazarr's scheduler job ids (bazarr/app/scheduler.py: id='update_movies' "Sync with Radarr",
+    /// id='update_series' "Sync with Sonarr"); its source (Radarr / Sonarr, which nexcrate feeds) is read again.
+    nonisolated static func syncTaskId(series: Bool) -> String { series ? "update_series" : "update_movies" }
+
+    /// POST /api/system/tasks, form taskid=<job id> (bazarr/api/system/tasks.py: scheduler.execute_job_now).
+    nonisolated static func runSyncTask(series: Bool) -> Request {
+        Request(method: "POST", path: "/api/system/tasks", form: [("taskid", syncTaskId(series: series))], timeout: 30)
+    }
+
     // MARK: The title a window works on
 
     /// A film (radarrId) or an episode (sonarrEpisodeId + its show's sonarrSeriesId).
