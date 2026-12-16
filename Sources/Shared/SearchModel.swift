@@ -14,7 +14,7 @@ final class SearchModel: ObservableObject {
         }
     }
     /// How long typing has to pause before the server is asked (0.35 s).
-    static let debounce: UInt64 = 350_000_000
+    nonisolated static let debounce: UInt64 = 350_000_000
 
     @Published private(set) var results: [Item] = []
     @Published private(set) var people: [Item] = []

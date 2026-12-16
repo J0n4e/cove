@@ -16,7 +16,7 @@ extension Emby: ScreenSource {}
 
 /// What an item page (DetailModel) asks of the server and the app's playback state. `Emby` is the real one.
 @MainActor
-protocol DetailSource: AnyObject {
+protocol DetailSource: AnyObject, Sendable {   // Sendable: @MainActor conformers are
     func full(_ id: String) async -> Full?
     func episodes(_ seriesId: String) async -> [Item]
     func seasons(_ seriesId: String) async -> [Item]
