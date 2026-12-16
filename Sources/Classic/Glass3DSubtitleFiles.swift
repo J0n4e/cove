@@ -72,7 +72,7 @@ struct ServerSubtitleFilesSection: View {
         let shown = SubtitleFilesAPI.others(files.files, bazarrPaths: bazarrPaths ?? [])
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
             // Small caps section heading, as Bazarr's own sections (owner, beta 6)
-            Text((bazarrPaths == nil ? "Subtitle files" : "Subtitle files on the server").uppercased())
+            Text((bazarrPaths == nil ? "Subtitle files" : "Other files on the server").uppercased())
                 .cvFont(11, weight: .semibold).kerning(Glass3DTokens.DetailText.chipKerning * 2)
                 .foregroundColor(Glass3DTokens.Grey.secondary)
             if !files.loaded {

@@ -17,6 +17,9 @@ struct RepairBackup: Codable, Equatable, Sendable {
     var fileName: String
     var created: Date
     var text: String
+    /// How the saved repair added the diacritics ("Repaired with Gemini"). nil = an older backup or only
+    /// Bazarr's fixes: the file then says plain "Repaired".
+    var method: RepairMethod? = nil
 
     var key: String { RepairBackupStore.key(server: server, itemId: itemId, code2: code2, forced: forced, hi: hi) }
     /// "Romanian HI" style label for the list.
@@ -49,6 +52,18 @@ struct RepairBackupStore: Sendable {
     @discardableResult
     func saveIfNew(_ b: RepairBackup) -> Bool {
         if load(b.key) != nil { return false }
+        return write(b)
+    }
+
+    /// After a Save: the backup notes how this repair was done (the latest repair of the file).
+    func setMethod(_ key: String, _ method: RepairMethod?) {
+        guard var b = load(key), b.method != method else { return }
+        b.method = method
+        write(b)
+    }
+
+    @discardableResult
+    private func write(_ b: RepairBackup) -> Bool {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
