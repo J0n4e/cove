@@ -48,7 +48,8 @@ final class ImageCache: @unchecked Sendable {
     var currentServer: String { authLock.withLock { _auth.server?.absoluteString ?? "" } }
 
     /// A download and how many views are waiting for it (prefetches pin it, so it is never cancelled).
-    private final class Job { var task: Task<NSImage?, Never>!; var waiters = 0; var pinned = false }
+    // @unchecked: every field is read/written only while ImageCache.lock is held
+    private final class Job: @unchecked Sendable { var task: Task<NSImage?, Never>!; var waiters = 0; var pinned = false }
     private var jobs: [URL: Job] = [:]
     private var prefetchQueue: [URL] = []
     private var prefetchRunning = 0

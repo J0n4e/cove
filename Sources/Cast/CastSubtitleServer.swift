@@ -244,8 +244,10 @@ final class CastSubtitleServer: @unchecked Sendable {
                 guard let l = try? NWListener(using: params) else {
                     DebugLog.write("cast: subtitle server couldn't start"); cont.resume(returning: nil); return
                 }
-                var resumed = false
-                func done(_ p: UInt16?) { if !resumed { resumed = true; cont.resume(returning: p) } }
+                let resumed = Locked(false)
+                let done: @Sendable (UInt16?) -> Void = { p in
+                    if resumed.withLock({ r in defer { r = true }; return !r }) { cont.resume(returning: p) }
+                }
                 l.stateUpdateHandler = { [weak self] st in
                     guard let self else { return }
                     switch st {

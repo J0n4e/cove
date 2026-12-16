@@ -59,7 +59,7 @@ final class ItemChangeWatch {
 @MainActor
 final class PlaybackStopWatch {
     private let token = ObserverToken()
-    init(_ apply: @escaping @MainActor (String, Bool) -> Void) {
+    init(_ apply: @escaping @MainActor @Sendable (String, Bool) -> Void) {
         token.token = NotificationCenter.default.addObserver(forName: .covePlaybackStopped, object: nil, queue: .main) { n in
             let id = n.userInfo?["id"] as? String ?? ""
             let fin = n.userInfo?["finished"] as? Bool ?? false

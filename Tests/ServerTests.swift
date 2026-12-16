@@ -83,7 +83,7 @@ extension URLSessionConfiguration {
 /// Only talks to *.test hosts through ServerStub; nothing is saved to the preferences.
 @MainActor
 final class ServerTests: XCTestCase {
-    static let host = "https://media.test:8920"
+    nonisolated static let host = "https://media.test:8920"
     let token = "tok-123"
 
     override class func setUp() {

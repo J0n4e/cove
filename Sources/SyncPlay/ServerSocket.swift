@@ -199,7 +199,7 @@ struct SocketEnvelope: Decodable {
 @MainActor
 final class ServerSocket {
     /// Jellyfin's WebSocketLostTimeout (SessionWebSocketListener), used until the server says otherwise.
-    static let defaultTimeout = 60
+    nonisolated static let defaultTimeout = 60
     static let keepAliveText = #"{"MessageType":"KeepAlive"}"#
 
     /// 1, 2, 4 … seconds, at most 60.

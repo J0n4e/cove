@@ -125,7 +125,7 @@ enum CastTranscode {
 }
 
 /// "The copied video failed on this TV" per Cast device + item, kept across launches (last `cap` entries).
-final class CastCopyMemory: Sendable {
+final class CastCopyMemory: @unchecked Sendable {   // @unchecked: only an immutable UserDefaults, which is documented thread-safe
     static let shared = CastCopyMemory()
     static let key = "castCopyFailed"
     static let cap = 200
