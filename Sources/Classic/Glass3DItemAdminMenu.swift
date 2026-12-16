@@ -136,9 +136,11 @@ enum ItemAdminWindows {
     static func fit(_ id: String, contentHeight: CGFloat, animate: Bool = true) {
         guard let w = windows[id] else { pendingFit[id] = contentHeight; return }
         let free = (w.screen ?? NSScreen.main)?.visibleFrame.height ?? contentHeight
-        let h = WindowFit.height(content: contentHeight, screenFree: free)
+        // Full-size content view: the titlebar strip sits inside the content and the ScrollView's top safe-area inset
+        // isn't in the measured height, so add it (frame minus the layout rect under the titlebar)
+        let topInset = max(0, w.frame.height - w.contentLayoutRect.height)
+        let target = WindowFit.frameHeight(content: contentHeight, topInset: topInset, screenFree: free)
         let old = w.frame.height
-        let target = w.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: w.frame.width, height: h))).height
         guard WindowFit.shouldResize(from: old, to: target) else { return }
         var f = w.frame
         f.origin.y += f.height - target

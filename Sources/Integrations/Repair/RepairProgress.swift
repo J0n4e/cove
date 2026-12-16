@@ -116,6 +116,14 @@ enum WindowFit {
         return min(max(content.rounded(.up), minHeight), top)
     }
 
+    /// The window frame height for a measured SwiftUI content height. The windows use a full-size content view
+    /// under a transparent titlebar, so the ScrollView insets its content by the titlebar (`topInset`), which the
+    /// measured content height doesn't include (beta 11: the last row was cut off by that much).
+    nonisolated static func frameHeight(content: CGFloat, topInset: CGFloat, screenFree: CGFloat,
+                                        minHeight: CGFloat = minHeight) -> CGFloat {
+        height(content: content + max(0, topInset), screenFree: screenFree, minHeight: minHeight)
+    }
+
     /// Worth resizing (ignores sub-point jitter, so measuring never loops).
     nonisolated static func shouldResize(from old: CGFloat, to new: CGFloat) -> Bool { abs(old - new) >= 2 }
 }
