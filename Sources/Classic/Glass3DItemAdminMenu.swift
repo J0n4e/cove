@@ -99,7 +99,9 @@ struct ItemAdminLibraryButton: View {
 enum ItemAdminWindows {
     private static var windows: [String: NSWindow] = [:]
 
-    static func show<V: View>(_ id: String, title: String, size wanted: NSSize, emby: Emby, _ view: V) {
+    /// `fitsContent`: the window follows its content's measured height afterwards (`fit`), so the SwiftUI view
+    /// fills whatever height the window has instead of a fixed one.
+    static func show<V: View>(_ id: String, title: String, size wanted: NSSize, emby: Emby, fitsContent: Bool = false, _ view: V) {
         // Already open for this item: bring it to the front (keeps its edits; never a second copy)
         if let w = windows[id], w.isVisible { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); return }
         // Never taller than the screen's free area (owner: the editor's Save row was cut off at the bottom)
@@ -108,7 +110,8 @@ enum ItemAdminWindows {
         let accent = UserDefaults.standard.string(forKey: "accent") ?? "red"
         let host = NSHostingView(rootView: view.environmentObject(emby).tint(Theme.accent(accent))
             .preferredColorScheme(.dark).focusEffectDisabled()   // no blue macOS focus ring (as the main window)
-            .frame(width: size.width, height: size.height))
+            .frame(width: size.width, height: fitsContent ? nil : size.height)
+            .frame(maxHeight: fitsContent ? .infinity : nil, alignment: .top))
         host.sizingOptions = []
         let w = PanelWindow(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -118,12 +121,32 @@ enum ItemAdminWindows {
         w.standardWindowButton(.zoomButton)?.isHidden = true
         CoveWindowLook.applyGlass(w, content: host, size: size)
         windows[id] = w
+        if let h = pendingFit.removeValue(forKey: id) { fit(id, contentHeight: h, animate: false) }   // measured before it showed
         NSApp.activate(ignoringOtherApps: true)
         w.center()
         w.makeKeyAndOrderFront(nil)
     }
 
     static func close(_ id: String) { windows[id]?.close() }
+
+    private static var pendingFit: [String: CGFloat] = [:]
+
+    /// Sizes a `fitsContent` window to its content's measured height (clamped to the screen's free area),
+    /// growing AND shrinking; the top edge stays put. Before the window exists the height waits for `show`.
+    static func fit(_ id: String, contentHeight: CGFloat, animate: Bool = true) {
+        guard let w = windows[id] else { pendingFit[id] = contentHeight; return }
+        let free = (w.screen ?? NSScreen.main)?.visibleFrame.height ?? contentHeight
+        let h = WindowFit.height(content: contentHeight, screenFree: free)
+        let old = w.frame.height
+        let target = w.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: w.frame.width, height: h))).height
+        guard WindowFit.shouldResize(from: old, to: target) else { return }
+        var f = w.frame
+        f.origin.y += f.height - target
+        f.size.height = target
+        if let vis = w.screen?.visibleFrame, f.minY < vis.minY { f.origin.y = vis.minY }   // never below the Dock
+        w.setFrame(f, display: true, animate: animate && w.isVisible)
+        w.invalidateShadow()
+    }
 
     static func run(_ a: ItemAdminAPI.Action, item: Item, emby: Emby, onChange: @escaping () -> Void) {
         switch a {

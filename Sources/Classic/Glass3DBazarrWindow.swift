@@ -21,7 +21,7 @@ enum BazarrWindow {
             model.repair.openRunningRepair()   // a repair running / ready in the background for this title
             emby.toast = nil
             ItemAdminWindows.show(id(item), title: "Subtitles \u{2014} \(item.Name)",
-                                  size: NSSize(width: 640, height: model.preferredHeight), emby: emby,
+                                  size: NSSize(width: 640, height: model.preferredHeight), emby: emby, fitsContent: true,
                                   BazarrWindowView(model: model))
         }
     }
@@ -74,7 +74,8 @@ final class BazarrWindowModel: ObservableObject {
 
     var anyBusy: Bool { !busy.isEmpty || searching }
 
-    /// Compact: sized to what is listed (the window clamps it to the screen).
+    /// The first guess before the content is measured; afterwards the window follows the measured content
+    /// (BazarrWindowView → ItemAdminWindows.fit), growing and shrinking with it.
     var preferredHeight: CGFloat {
         // Not in Bazarr: header + the message card + the server's files, so there's no empty gap and no scrollbar
         if case .notFound = phase { return CGFloat(BazarrWindowText.notFoundHeight(files: serverFiles.files.count)) }
@@ -267,7 +268,8 @@ struct BazarrWindowView: View {
     @ObservedObject var model: BazarrWindowModel
 
     var body: some View {
-        ScrollView {
+        let windowId = BazarrWindow.id(model.item)
+        return ScrollView {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
                 ItemAdminHeader(title: "Subtitles", subtitle: model.subtitleLine)
                 switch model.phase {
@@ -285,6 +287,11 @@ struct BazarrWindowView: View {
                 }
             }
             .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl)
+            // The real content height: the window grows and shrinks with it (backup card, repair panel, lists)
+            .background(GeometryReader { g in Color.clear.preference(key: BazarrContentHeightKey.self, value: g.size.height) })
+        }
+        .onPreferenceChange(BazarrContentHeightKey.self) { h in
+            Task { @MainActor in ItemAdminWindows.fit(windowId, contentHeight: h) }
         }
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
@@ -292,6 +299,11 @@ struct BazarrWindowView: View {
         .keepsWindowOpen(model.anyBusy || model.open != nil || !model.serverFiles.busy.isEmpty || model.serverFiles.confirm != nil)
         .modifier(BazarrWindowLifecycle(model: model))
     }
+}
+
+private struct BazarrContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// Counts the window as open (live fallback checks) and reloads the list when Bazarr announces a change.

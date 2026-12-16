@@ -88,6 +88,9 @@ final class RepairQueue: ObservableObject {
     /// Per ready repair: the changed cues the admin UNticked in the review (they keep their original words).
     /// Kept here, not in the window, so closing and reopening the window keeps the ticks.
     @Published private(set) var unticked: [UUID: Set<Int>] = [:]
+    /// Per running repair: the progress bar under its line (RepairProgress.swift); kept here so a reopened
+    /// window continues where the bar was.
+    @Published private(set) var progress: [UUID: RepairProgressTracker] = [:]
     private var work: [UUID: RepairWork] = [:]
     private var runner: Task<Void, Never>?
     private var current: UUID?
@@ -130,6 +133,9 @@ final class RepairQueue: ObservableObject {
         runner = Task { @MainActor [weak self] in
             let out = await w.run(progress: { [weak self] line in
                 guard let self, self.current == id else { return }
+                var t = self.progress[id] ?? RepairProgressTracker()
+                t.update(line)
+                self.progress[id] = t.step == nil ? nil : t
                 self.set(id, .working(line))
             })
             guard let self, self.current == id else { return }   // cancelled meanwhile: Cancel already moved on
@@ -141,6 +147,7 @@ final class RepairQueue: ObservableObject {
     }
 
     private func finish(_ id: UUID, _ out: RepairOutcome) {
+        progress[id] = nil
         switch out {
         case .ready(let p):
             set(id, .ready(p))
@@ -161,6 +168,7 @@ final class RepairQueue: ObservableObject {
         jobs.removeAll { $0.id == id }
         work[id] = nil
         unticked[id] = nil
+        progress[id] = nil
     }
 
     // MARK: Review ticks (every changed cue starts ticked)
@@ -232,5 +240,6 @@ final class RepairQueue: ObservableObject {
         jobs = []
         work = [:]
         unticked = [:]
+        progress = [:]
     }
 }
