@@ -78,7 +78,7 @@ enum CollectionPlay {
 
     /// Where the credits start, in priority order (owner, beta 13):
     /// 1) the server's credits marker (Jellyfin Outro segment / Emby CreditsStart chapter marker), inside the film;
-    /// 2) a chapter named like credits ("End Credits", "Générique", "Abspann"…) in the last 25 % of the film;
+    /// 2) the FIRST chapter named like credits ("End Credits", "Générique"…) in the last 25 % (not a later "Post-credits");
     /// 3) the LAST chapter when it starts in the final 15 % and isn't the only chapter;
     /// 4) clamp(8 % of the film, 5 min, 12 min) before the end. Never earlier than half the film.
     nonisolated static func credits(marker: Double?, chapters: [Chapter] = [], duration: Double) -> Credits {
@@ -86,7 +86,7 @@ enum CollectionPlay {
         let half = duration / 2
         if let m = marker, m > 0, m < duration { return Credits(start: m, source: .marker) }
         let real = chapters.filter { !$0.isMarker }.sorted { $0.start < $1.start }
-        if let c = real.last(where: { isCreditsName($0.Name) && $0.start >= duration * 0.75 && $0.start < duration }) {
+        if let c = real.first(where: { isCreditsName($0.Name) && $0.start >= duration * 0.75 && $0.start < duration }) {
             return Credits(start: c.start, source: .namedChapter(c.Name ?? ""))
         }
         if real.count > 1, let last = real.last, last.start >= duration * 0.85, last.start < duration {
