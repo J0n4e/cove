@@ -80,7 +80,10 @@ final class BazarrUITests: XCTestCase {
     func testEveryActionRunsTheReloadPipeline() throws {
         let s = try source("Sources/Classic/Glass3DBazarrWindow.swift")
         // All actions go through perform(), which ends with BazarrReload.run
-        for a in ["perform(s.id, .sync,", "perform(s.id, .translate,", "perform(s.id, .delete,", "perform(c.id, .download,",
+        // Translate runs in TranslateQueue (live progress), which ends with the same BazarrReload.run
+        XCTAssertTrue(s.contains("TranslateQueue.shared.start("))
+        XCTAssertTrue(try source("Sources/Integrations/Bazarr/BazarrTranslateProgress.swift").contains("await BazarrReload.run(item, emby: emby"))
+        for a in ["perform(s.id, .sync,", "perform(s.id, .delete,", "perform(c.id, .download,",
                   "perform(a.rawValue,"] {
             XCTAssertTrue(s.contains(a), a)
         }
