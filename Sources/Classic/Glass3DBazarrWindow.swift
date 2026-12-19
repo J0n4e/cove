@@ -202,9 +202,20 @@ final class BazarrWindowModel: ObservableObject {
     /// "Romanian" for the toast while Bazarr translates.
     var translateName: String { languages.first { $0.code2 == translateTo }?.name ?? translateTo }
 
+    /// Translate runs in TranslateQueue (outlives the window): progress under the row, result when Bazarr is done.
     func translate(_ s: BazarrSubtitle) {
         guard let t = target else { return }
-        perform(s.id, .translate, BazarrAPI.translate(t, s, to: translateTo), job: (s.path, s.code2, translateTo))
+        guard let req = BazarrAPI.translate(t, s, to: translateTo) else {
+            rowError[s.id] = "This subtitle can't be changed from Cove."; return
+        }
+        let lang = translateTo, name = translateName
+        busy.insert(s.id); rowError[s.id] = nil; notice = nil
+        Task { @MainActor in
+            let err = await TranslateQueue.shared.start(item: item, emby: emby, sub: s, req: req, language: lang,
+                                                        languageName: name, onChange: onChange)
+            busy.remove(s.id)
+            if let err { rowError[s.id] = err } else { open = nil }
+        }
     }
 
     /// Only after the confirmation; the request is nil (nothing sent) for a file outside the title's folder.
@@ -326,6 +337,7 @@ struct BazarrWindowView: View {
             // The real content height: the window grows and shrinks with it (backup card, repair panel, lists)
             .background(GeometryReader { g in Color.clear.preference(key: BazarrContentHeightKey.self, value: g.size.height) })
         }
+        .modifier(BazarrTranslateReload(model: model))
         .onPreferenceChange(BazarrContentHeightKey.self) { h in
             Task { @MainActor in ItemAdminWindows.fit(windowId, contentHeight: h) }
         }
@@ -382,6 +394,7 @@ private struct BazarrWindowLifecycle: ViewModifier {
 /// The subtitle files in the title's folder.
 private struct BazarrFilesSection: View {
     @ObservedObject var model: BazarrWindowModel
+    @ObservedObject var translations = TranslateQueue.shared
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
             BazarrSectionTitle(text: "Subtitle files")
@@ -389,8 +402,13 @@ private struct BazarrFilesSection: View {
                 Text("No subtitle files next to this video.").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
             }
             ForEach(model.subs) { s in BazarrSubtitleRow(model: model, sub: s) }
-            if let line = BazarrMatcher.missingLine(model.missing) {
-                Text("Missing: " + line).cvFont(12).foregroundColor(Glass3DTokens.Status.warning)
+            let lines = TranslateProgress.missingLines(model.missing,
+                                                       translating: translations.translatingLanguages(itemId: model.item.id))
+            if let line = lines.missing {
+                Text(line).cvFont(12).foregroundColor(Glass3DTokens.Status.warning)
+            }
+            if let line = lines.translating {
+                Text(line).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
             }
             if model.foreign > 0 {
                 Text("\(model.foreign) more file\(model.foreign == 1 ? "" : "s") that Bazarr lists here sit\(model.foreign == 1 ? "s" : "") in another folder. Cove hides them and never changes them.")
@@ -427,6 +445,7 @@ private struct BazarrMarks: View {
 /// One subtitle file: language, marks, file name; Sync… · Translate… · 🗑, and the open panel under it.
 private struct BazarrSubtitleRow: View {
     @ObservedObject var model: BazarrWindowModel
+    @ObservedObject var translations = TranslateQueue.shared
     let sub: BazarrSubtitle
 
     var body: some View {
@@ -454,6 +473,9 @@ private struct BazarrSubtitleRow: View {
             .buttonStyle(GlassButtonStyle(.secondary))
             .disabled(model.busy.contains(sub.id))
             BazarrRowPanel(model: model, sub: sub)
+            ForEach(translations.runs(itemId: model.item.id).filter { $0.sourceId == sub.id }, id: \.key) { r in
+                BazarrTranslateProgressView(run: r)
+            }
             if let e = model.rowError[sub.id] {
                 Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
             }
@@ -652,5 +674,16 @@ enum BazarrCandidateText {
         if !c.dontMatches.isEmpty { parts.append("Doesn't match: " + c.dontMatches.joined(separator: ", ")) }
         if let u = c.uploader { parts.append("Uploader: " + u) }
         return parts.isEmpty ? "Score \(c.score)%" : parts.joined(separator: "\n")
+    }
+}
+
+/// A translation finished (in this window or an earlier one): reload the file list so the new file appears.
+private struct BazarrTranslateReload: ViewModifier {
+    @ObservedObject var model: BazarrWindowModel
+    @ObservedObject var translations = TranslateQueue.shared
+    func body(content: Content) -> some View {
+        content.onChange(of: translations.finished) { _, _ in
+            Task { @MainActor in await model.reloadTitle() }
+        }
     }
 }

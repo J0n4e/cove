@@ -211,7 +211,13 @@ enum BazarrPaths {
 struct BazarrJob: Equatable, Sendable {
     var id: Int
     var name: String       // "Translating from EN to RO using …", "Syncing /movies/…/x.ro.srt", "Synced …"
-    var status: String     // pending, running, failed, completed
+    var status: String     // pending, running, failed, canceled, completed
+    /// Bazarr's progress (app/jobs_queue.py `update_job_progress`): the translators set the line count as max and
+    /// the lines done as value; Lingarr only 0 → 1. nil = not sent (older Bazarr) .
+    var progressValue: Int? = nil
+    var progressMax: Int? = nil
+    /// "Translation failed: …", the source file name, … ("" = none).
+    var progressMessage: String = ""
 }
 
 /// Which jobs an action started, and whether they are done (Bazarr's job names: subtitles/tools/translate/main.py,
@@ -252,7 +258,7 @@ enum BazarrJobs {
     }
 
     nonisolated static func state(_ jobs: [BazarrJob]) -> State {
-        if jobs.contains(where: { $0.status == "failed" }) { return .failed }
+        if jobs.contains(where: { $0.status == "failed" || $0.status == "canceled" }) { return .failed }
         if jobs.allSatisfy({ $0.status == "completed" }) { return .done }
         return .running
     }
@@ -273,7 +279,9 @@ enum BazarrDecode {
               let arr = o["data"] as? [[String: Any]] else { return [] }
         return arr.compactMap { j in
             guard let id = (j["job_id"] as? Int) ?? (j["job_id"] as? NSNumber)?.intValue else { return nil }
-            return BazarrJob(id: id, name: j["job_name"] as? String ?? "", status: (j["status"] as? String ?? "").lowercased())
+            return BazarrJob(id: id, name: j["job_name"] as? String ?? "", status: (j["status"] as? String ?? "").lowercased(),
+                             progressValue: int(j["progress_value"]), progressMax: int(j["progress_max"]),
+                             progressMessage: (j["progress_message"] as? String) ?? "")
         }
     }
 
