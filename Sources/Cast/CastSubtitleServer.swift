@@ -381,7 +381,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Serves an AirPlay master playlist (built by `master(subsURI, link)`) and its WebVTT rendition cut from `cues`.
     /// Every server link in the master goes through the relay. Returns the master's URL on this Mac's LAN address
     /// (nil: no server / no address).
-    func serveHLS(master: (String, @escaping (URL) -> String) -> String?, cues: [Cue], duration: Double, offsetMs: Int,
+    func serveHLS(master: @Sendable (String, @escaping (URL) -> String) -> String?, cues: [Cue], duration: Double, offsetMs: Int,
                   mpegts: Int, start: Double = 0, server: URL?, auth: [String: String]) async -> URL? {
         guard let root = await startRelay(server: server, auth: auth) else { return nil }
         let (code, base): (String, String) = queue.sync { (hlsToken, root + "/hls/\(hlsToken)/") }
@@ -669,6 +669,7 @@ final class CastSubtitleServer: @unchecked Sendable {
 
 #if canImport(IOKit)
 /// Keeps the Mac from idle sleep while the TV may still fetch the subtitle from it.
+@MainActor
 enum CastSubAwake {
     private static var id: IOPMAssertionID = 0
     static func set(_ on: Bool) {

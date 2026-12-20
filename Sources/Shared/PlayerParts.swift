@@ -205,6 +205,7 @@ struct AVPlayerViewRep: NSViewRepresentable {
 
 /// Holds an IOKit assertion that stops the screen saver and display sleep while any player is playing.
 /// Each player is an "owner", so the old player closing can't release the assertion the next episode just took.
+@MainActor
 enum KeepAwake {
     private static var id: IOPMAssertionID = 0
     private static var owners = Set<ObjectIdentifier>()

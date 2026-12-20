@@ -295,7 +295,7 @@ final class CoveTests: XCTestCase {
             return 42
         }
         let results = try await withThrowingTaskGroup(of: Int.self, returning: [Int].self) { g in
-            for _ in 0..<8 { g.addTask { @MainActor in try await flight.run(op) } }
+            for _ in 0..<8 { g.addTask { try await flight.run(op) } }
             var all: [Int] = []
             for try await v in g { all.append(v) }
             return all
@@ -313,7 +313,7 @@ final class CoveTests: XCTestCase {
         var runs = 0
         let op: @MainActor () async throws -> Void = { runs += 1; try await Task.sleep(nanoseconds: 20_000_000); throw Boom() }
         let failures = await withTaskGroup(of: Bool.self, returning: Int.self) { g in
-            for _ in 0..<3 { g.addTask { @MainActor in do { try await flight.run(op); return false } catch { return error is Boom } } }
+            for _ in 0..<3 { g.addTask { do { try await flight.run(op); return false } catch { return error is Boom } } }
             var n = 0
             for await failed in g where failed { n += 1 }
             return n

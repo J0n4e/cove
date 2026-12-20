@@ -246,7 +246,7 @@ enum ServerRestartWait {
     /// Polls `isUp` (GET /System/Info/Public) until the server is back. The server can still answer for a moment
     /// after accepting the restart, so "back" needs either a seen outage followed by an answer, or an answer once
     /// `graceUp` seconds have passed. Gives up after `timeout` (3 min).
-    static func wait(isUp: () async -> Bool, sleep: (Double) async -> Void, elapsed: () -> TimeInterval,
+    static func wait(isolation: isolated (any Actor)? = #isolation, isUp: () async -> Bool, sleep: (Double) async -> Void, elapsed: () -> TimeInterval,
                      interval: Double = 2, graceUp: TimeInterval = 20, timeout: TimeInterval = 180) async -> Outcome {
         var sawDown = false
         while elapsed() < timeout {
@@ -264,10 +264,10 @@ enum ServerRestartWait {
 
 struct ServerAdminAPI {
     /// (method, path) → (body, HTTP status; 0 = no answer). Paths start with "/".
-    var call: (_ method: String, _ path: String) async -> (Data?, Int)
+    var call: @MainActor (_ method: String, _ path: String) async -> (Data?, Int)
     var userId: String
     /// With a JSON body (phase 2). nil: falls back to `call` without a body (tests of phase 1).
-    var send: ((_ method: String, _ path: String, _ body: Data?) async -> (Data?, Int))? = nil
+    var send: (@MainActor (_ method: String, _ path: String, _ body: Data?) async -> (Data?, Int))? = nil
 
     func request(_ r: AdminRequest) async -> (Data?, Int) {
         if let send { return await send(r.method, r.path, r.body) }

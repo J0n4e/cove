@@ -25,7 +25,8 @@ enum NotifFixtures {
     """
 }
 
-final class StubNewMediaSource: NewMediaSource {
+// @unchecked: test double; the service awaits its calls one at a time, never in parallel
+final class StubNewMediaSource: NewMediaSource, @unchecked Sendable {
     var libs: [NewMediaLibrary]? = [NewMediaLibrary(id: "L1", name: "Movies", kind: "movies"),
                                     NewMediaLibrary(id: "L2", name: "Shows", kind: "tvshows")]
     var latestByLib: [String: [NewMediaItem]] = [:]
@@ -42,7 +43,8 @@ final class StubNewMediaSource: NewMediaSource {
     var imageAsked: [[NewMediaImage]] = []
 }
 
-final class StubNotifier: NewMediaNotifier {
+// @unchecked: test double; the service awaits its calls one at a time, never in parallel
+final class StubNotifier: NewMediaNotifier, @unchecked Sendable {
     var status: NotificationPermission = .allowed
     var grant = true
     var asked = 0

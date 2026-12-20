@@ -437,10 +437,10 @@ final class PlayerModel: ObservableObject {
         obs = it.observe(\.status, options: [.new]) { [weak self] i, _ in
             if i.status == .failed {
                 let code = (i.error as NSError?).map { "\($0.domain) \($0.code)" } ?? "unknown error"
-                Task { @MainActor in self?.playbackFailed(code, gen: gen) }
+                Task { @MainActor [weak self] in self?.playbackFailed(code, gen: gen) }
             }
             if i.status == .readyToPlay {
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     // A stale event from a stream that was restarted meanwhile must not mark the new one ready
                     guard let self, gen == self.startGen, self.player?.currentItem === i else { return }
                     self.isReady = true

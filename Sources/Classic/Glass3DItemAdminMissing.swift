@@ -92,23 +92,29 @@ struct ItemMissingView: View {
         .itemAdminCard()
     }
 
+    /// One row of `refreshAll`: search for missing metadata, then whether the picture is there now.
+    /// (A main-actor function rather than a `@MainActor in` closure, which the region checker can't follow.)
+    @MainActor static func refreshOne(_ id: String, _ name: String, _ k: ItemAdminAPI.Missing, _ emby: Emby) async -> (String, Bool) {
+        _ = await ItemAdminService.refresh(id, name: name, mode: .missing, replaceImages: false,
+                                           emby: emby, toast: false)
+        let rec = await ItemAdminService.record(id, emby: emby)
+        return (id, rec.map { !ItemAdminAPI.isMissing($0, k) } ?? false)
+    }
+
     /// "Search for missing metadata" on every listed item, two at a time; rows that got the picture get a ✓.
     func refreshAll() {
         refreshing = true; done = 0
         let list = rows
         let k = kind
+        let emby = self.emby
         Task { @MainActor in
             var i = 0
             while i < list.count {
                 let batch = Array(list[i..<min(i + 2, list.count)])
                 await withTaskGroup(of: (String, Bool).self) { g in
                     for r in batch {
-                        g.addTask { @MainActor in
-                            _ = await ItemAdminService.refresh(r.id, name: r.name, mode: .missing, replaceImages: false,
-                                                               emby: emby, toast: false)
-                            let rec = await ItemAdminService.record(r.id, emby: emby)
-                            return (r.id, rec.map { !ItemAdminAPI.isMissing($0, k) } ?? false)
-                        }
+                        let id = r.id, name = r.name
+                        g.addTask { await Self.refreshOne(id, name, k, emby) }
                     }
                     for await (id, ok) in g { done += 1; if ok { fixed.insert(id) } }
                 }

@@ -183,7 +183,7 @@ struct LivingCardFocus {
     var set: (String?) -> Void
 }
 
-private struct LivingCardFocusKey: EnvironmentKey { static let defaultValue: LivingCardFocus? = nil }
+private struct LivingCardFocusKey: EnvironmentKey { static var defaultValue: LivingCardFocus? { nil } }
 extension EnvironmentValues {
     var livingCardFocus: LivingCardFocus? {
         get { self[LivingCardFocusKey.self] }

@@ -20,7 +20,7 @@ final class TipCenter: ObservableObject {
     func hide(_ id: UUID) { if tip?.id == id { tip = nil } }
 }
 
-private struct TipCenterKey: EnvironmentKey { static let defaultValue: TipCenter? = nil }
+private struct TipCenterKey: EnvironmentKey { static var defaultValue: TipCenter? { nil } }
 extension EnvironmentValues {
     var tipCenter: TipCenter? {
         get { self[TipCenterKey.self] }

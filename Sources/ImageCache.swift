@@ -379,7 +379,8 @@ enum BlurHash {
     /// Oldest first when full (it used to clear every hash at 2,000, which a 1,000-movie library passes while scrolling)
     static let hashes = Locked(BoundedMap<String>(cap: hashCap))
     static let hashCap = 20_000
-    static let cache: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 1_000; return c }()
+    // NSCache is thread-safe; the reference itself never changes after init
+    nonisolated(unsafe) static let cache: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 1_000; return c }()
 
     static func remember(_ id: String, _ kind: String, _ hash: String) {
         hashes.withLock { $0[id + "|" + kind] = hash }
