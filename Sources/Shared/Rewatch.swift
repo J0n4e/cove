@@ -1,6 +1,6 @@
 import Foundation
 
-/// Rewatch “<name>”… on a series or collection page's ⋯ menu (every user, not only admins): everything is marked
+/// Rewatch series… / Rewatch collection… (full name in the row's tooltip) on a series or collection page's ⋯ menu (every user, not only admins): everything is marked
 /// unwatched after a confirmation, then playback starts from the beginning (series: the first episode that isn't
 /// a special; collection: collection mode from film 1). Below it: Mark whole series as unwatched / watched, or a
 /// collection's Mark all N films unwatched / watched. Rewatch never talks to Trakt (Cove never removes Trakt
@@ -31,12 +31,25 @@ enum Rewatch {
     /// The menu row's text. `filmCount`: a collection's films when known.
     static func title(_ e: Entry, type: String?, name: String, filmCount: Int? = nil) -> String {
         switch e {
-        case .rewatch: return "Rewatch \u{201C}\(shortName(name))\u{201D}\u{2026}"
+        case .rewatch: return type == "BoxSet" ? "Rewatch collection\u{2026}" : "Rewatch series\u{2026}"
         case .markUnwatched:
             return type == "BoxSet" ? CollectionWatched.tip(played: true, count: filmCount) : "Mark whole series as unwatched\u{2026}"
         case .markWatched:
             return type == "BoxSet" ? CollectionWatched.tip(played: false, count: filmCount) : "Mark whole series as watched"
         }
+    }
+
+    /// The menu row's tooltip: the full name the row no longer shows (labels stay name-free so long titles never
+    /// widen or cut the menu). Collections name the film playback starts with, when it is known. Nil for rows
+    /// that need none.
+    static func tip(_ e: Entry, type: String?, name: String, firstFilm: String? = nil) -> String? {
+        guard e == .rewatch else { return nil }
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if type == "BoxSet" {
+            let f = (firstFilm ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return f.isEmpty ? "Starts \(n) again from the first film" : "Starts again with \(f)"
+        }
+        return "Starts \(n) again from the first episode"
     }
 
     // MARK: Counts

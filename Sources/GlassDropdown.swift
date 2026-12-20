@@ -17,6 +17,8 @@ final class DropdownCenter: ObservableObject {
         var headers: Set<Int> = []
         /// Closes as soon as the pointer leaves it (the player's subtitle and quality lists)
         var closeOnLeave = false
+        /// Tooltips of single rows (the full name a short row label leaves out)
+        var tips: [Int: String] = [:]
     }
     @Published var list: List? {
         didSet { Self.openLists += (list != nil ? 1 : 0) - (oldValue != nil ? 1 : 0) }
@@ -91,6 +93,7 @@ private struct DropdownLayer: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .tip(l.tips[i] ?? "")
                     .onHover { hover = $0 ? i : (hover == i ? nil : hover) }
                     }
                 }
@@ -188,6 +191,8 @@ struct GlassMenuButton: View {
 /// Any label (a glass pill or button) that opens the glass list; `list` builds it when clicked.
 struct GlassListButton<L: View>: View {
     let list: () -> (options: [String], checked: Set<Int>, headers: Set<Int>, pick: (Int) -> Void)
+    /// Row tooltips (index → text), built when the list opens
+    var tips: () -> [Int: String] = { [:] }
     @ViewBuilder let label: () -> L
     @Environment(\.dropdownCenter) private var center
     @State private var frame: CGRect = .zero
@@ -200,7 +205,7 @@ struct GlassListButton<L: View>: View {
             if center.list != nil { center.close(); return }
             let l = list()
             center.list = .init(anchor: frame, options: l.options, selected: -1, pick: l.pick,
-                                checked: l.checked, headers: l.headers)
+                                checked: l.checked, headers: l.headers, tips: tips())
             openID = center.list?.id
         } label: {
             if let center { DropdownOpenReader(center: center, listID: openID, content: label()) } else { label() }

@@ -1,7 +1,7 @@
 import XCTest
 @testable import Cove
 
-/// Rewatch “<name>”… in the ⋯ menu (series + collections, every user) and the series Play target that follows the
+/// Rewatch series… / collection… in the ⋯ menu (series + collections, every user) and the series Play target that follows the
 /// most recently watched episode instead of the furthest one.
 @MainActor
 final class RewatchTests: XCTestCase {
@@ -98,7 +98,7 @@ final class RewatchTests: XCTestCase {
 
     func testMenuLayoutWatchFirstForEveryone() {
         // Non-admin: only the Watch section
-        let user = ItemMoreMenu.layout(watch: ["Rewatch \u{201C}Seinfeld\u{201D}\u{2026}", "a", "b"], admin: [], delete: false)
+        let user = ItemMoreMenu.layout(watch: ["Rewatch series\u{2026}", "a", "b"], admin: [], delete: false)
         XCTAssertEqual(user.options.first, "Watch")
         XCTAssertEqual(user.headers, [0])
         XCTAssertEqual(user.target(1), .watch(0))
@@ -116,7 +116,8 @@ final class RewatchTests: XCTestCase {
     }
 
     func testTitlesAndTruncation() {
-        XCTAssertEqual(Rewatch.title(.rewatch, type: "Series", name: "Seinfeld"), "Rewatch \u{201C}Seinfeld\u{201D}\u{2026}")
+        XCTAssertEqual(Rewatch.title(.rewatch, type: "Series", name: "Seinfeld"), "Rewatch series\u{2026}")
+        XCTAssertEqual(Rewatch.title(.rewatch, type: "BoxSet", name: "X"), "Rewatch collection\u{2026}")
         XCTAssertEqual(Rewatch.title(.markUnwatched, type: "Series", name: "Seinfeld"), "Mark whole series as unwatched\u{2026}")
         XCTAssertEqual(Rewatch.title(.markWatched, type: "Series", name: "Seinfeld"), "Mark whole series as watched")
         XCTAssertEqual(Rewatch.title(.markUnwatched, type: "BoxSet", name: "X", filmCount: 4), "Mark all 4 films unwatched")
@@ -125,6 +126,26 @@ final class RewatchTests: XCTestCase {
         XCTAssertTrue(long.hasSuffix("\u{2026}"))
         XCTAssertLessThanOrEqual(long.count, Rewatch.maxNameLength)
         XCTAssertEqual(Rewatch.shortName("Seinfeld"), "Seinfeld")
+    }
+
+    func testRewatchLabelsAreNameFreeAndTipHasFullName() {
+        let box = "The Chronicles of Riddick Collection (Extended Director's Cut Edition)"
+        let film = "The Chronicles of Riddick: Pitch Black (Unrated Director's Cut)"
+        for type in ["Series", "BoxSet"] {
+            for e in Rewatch.entries(type: type) {
+                let label = Rewatch.title(e, type: type, name: box, filmCount: 3)
+                XCTAssertFalse(label.contains("Riddick"), label)
+                XCTAssertFalse(label.contains("\u{201C}"), label)
+            }
+        }
+        XCTAssertEqual(Rewatch.tip(.rewatch, type: "BoxSet", name: box, firstFilm: film), "Starts again with \(film)")
+        XCTAssertEqual(Rewatch.tip(.rewatch, type: "BoxSet", name: box), "Starts \(box) again from the first film")
+        XCTAssertEqual(Rewatch.tip(.rewatch, type: "Series", name: box), "Starts \(box) again from the first episode")
+        XCTAssertNil(Rewatch.tip(.markWatched, type: "BoxSet", name: box))
+        let tips = ItemMoreMenu.tips(watch: [Rewatch.tip(.rewatch, type: "BoxSet", name: box, firstFilm: film), nil, nil])
+        XCTAssertEqual(tips, [1: "Starts again with \(film)"])
+        let m = ItemMoreMenu.layout(watch: ["Rewatch collection\u{2026}", "a", "b"], admin: [], delete: false)
+        XCTAssertEqual(m.target(1), .watch(0))   // tip index 1 is the Rewatch row
     }
 
     func testConfirmationCountsExcludeSpecials() {
