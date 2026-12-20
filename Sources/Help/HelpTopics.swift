@@ -376,7 +376,8 @@ enum HelpTopics {
                                   "Cast & Crew lists everyone across the films once — Director(s), then Writers, then Cast — with how many films they are in."]),
                     ]),
                     HelpSection(heading: "Playing a collection", blocks: [
-                        .bullets(["Play collection starts the first film and plays the others one after another.",
+                        .bullets(["Play collection plays the films one after another. It goes on with the first unwatched film after the last one you watched (hover it to see which); when none or all are watched it starts with the first film.",
+                                  "⋯ → Play collection from the beginning always starts with the first film and changes nothing.",
                                   "Resume goes on with the film you stopped in.",
                                   "A collection counts as watched when all its films are watched. ✓ on the collection marks all of them.",
                                   "On Jellyfin, a collection poster shows a small silver disc in the bottom-left corner with its number of films beside it (for example ×5). On Emby the server's own poster artwork shows them instead.",

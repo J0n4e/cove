@@ -33,11 +33,23 @@ enum CollectionPlay {
         films.firstIndex { position($0) > 0 && !played($0) }
     }
 
+    /// Where Play collection starts (owner): the first unwatched film after the last watched one, so a rewatch
+    /// goes on with the next film. Nothing watched, or everything watched → film 1.
+    static func continueIndex(films: [Item], played: (Item) -> Bool) -> Int {
+        guard let last = films.lastIndex(where: played) else { return 0 }
+        return films[(last + 1)...].firstIndex { !played($0) } ?? 0
+    }
+
+    /// Play collection's tooltip: where it starts.
+    static func playTip(films: [Item], start: Int) -> String {
+        start > 0 && films.indices.contains(start) ? "Continues with \(films[start].Name)" : "Plays every film from the first"
+    }
+
     /// Which film the collection's card deck opens on (owner): the one in progress (the film Resume continues),
     /// else the first unwatched, else the first.
     static func deckStart(movies: [Item], resumeId: String?, played: (Item) -> Bool) -> Int {
         if let id = resumeId, let i = movies.firstIndex(where: { $0.id == id }) { return i }
-        return movies.firstIndex { !played($0) } ?? 0
+        return continueIndex(films: movies, played: played)   // the film Play collection starts with
     }
 
     /// "Resume The Two Towers (1:12:30)"
