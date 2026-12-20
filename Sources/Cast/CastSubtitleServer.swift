@@ -669,6 +669,7 @@ final class CastSubtitleServer: @unchecked Sendable {
 
 #if canImport(IOKit)
 /// Keeps the Mac from idle sleep while the TV may still fetch the subtitle from it.
+@MainActor
 enum CastSubAwake {
     private static var id: IOPMAssertionID = 0
     static func set(_ on: Bool) {

@@ -54,6 +54,7 @@ enum SearchKey {
 }
 
 /// State shared between the page area and the title bar's navigation buttons.
+@MainActor
 final class NavState: ObservableObject {
     static let shared = NavState()
     @Published var sel = "home"

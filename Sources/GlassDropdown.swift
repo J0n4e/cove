@@ -4,6 +4,7 @@ import SwiftUI
 // pills: the standard macOS menu always uses the system's blue highlight. Like the tooltips, the list is drawn in a
 // layer over the whole window (`dropdownLayer()` on the root view), so nothing on the page covers or clips it.
 
+@MainActor
 final class DropdownCenter: ObservableObject {
     struct List {
         let id = UUID()
@@ -28,7 +29,7 @@ final class DropdownCenter: ObservableObject {
     func close() { list = nil }
 }
 
-private struct DropdownCenterKey: EnvironmentKey { static let defaultValue: DropdownCenter? = nil }
+private struct DropdownCenterKey: EnvironmentKey { static var defaultValue: DropdownCenter? { nil } }
 extension EnvironmentValues {
     var dropdownCenter: DropdownCenter? {
         get { self[DropdownCenterKey.self] }

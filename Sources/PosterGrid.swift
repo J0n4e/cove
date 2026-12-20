@@ -957,7 +957,7 @@ struct PosterDecor: View {
 }
 
 /// Set by the AppKit grid on its header: opens any page (see PageLink).
-private struct PagePushKey: EnvironmentKey { static let defaultValue: ((any Hashable) -> Void)? = nil }
+private struct PagePushKey: EnvironmentKey { static var defaultValue: ((any Hashable) -> Void)? { nil } }
 extension EnvironmentValues {
     var pagePush: ((any Hashable) -> Void)? {
         get { self[PagePushKey.self] }

@@ -491,7 +491,8 @@ final class NewMediaService: ObservableObject {
 
 /// UNUserNotificationCenter. Needs an app bundle with an id (eu.jonae.cove); without one (swift run, tests)
 /// it does nothing instead of crashing.
-final class SystemNotifier: NSObject, NewMediaNotifier, UNUserNotificationCenterDelegate {
+// Sendable: no stored state (the center is looked up on each use)
+final class SystemNotifier: NSObject, NewMediaNotifier, UNUserNotificationCenterDelegate, Sendable {
     static var available: Bool { Bundle.main.bundleIdentifier != nil && NSClassFromString("XCTestCase") == nil }
     private var center: UNUserNotificationCenter? { Self.available ? UNUserNotificationCenter.current() : nil }
 

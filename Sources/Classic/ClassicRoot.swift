@@ -369,6 +369,7 @@ struct ClassicHomeView: View {
 /// (the dark classicPill used over video disappears on a black background).
 /// Title bar contents: just the optional Back button on the left (no app name).
 /// State shared between the page area and the title bar's navigation buttons.
+@MainActor
 final class ClassicNavState: ObservableObject {
     static let shared = ClassicNavState()
     @Published var sel = "home"

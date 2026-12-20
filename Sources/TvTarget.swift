@@ -40,6 +40,7 @@ enum PlayerBarItems {
 }
 
 /// Live "is a TV session running" state Settings reads to lock the TV choice.
+@MainActor
 final class TvRouteState: ObservableObject {
     static let shared = TvRouteState()
     /// The player's isExternalPlaybackActive (set from AirPlaySleep.set, which follows it).

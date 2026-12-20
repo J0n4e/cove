@@ -49,7 +49,7 @@ struct TopBarSlide {
     let state: TopBarSlideState
 }
 
-private struct TopBarSlideKey: EnvironmentKey { static let defaultValue: TopBarSlide? = nil }
+private struct TopBarSlideKey: EnvironmentKey { static var defaultValue: TopBarSlide? { nil } }
 extension EnvironmentValues {
     /// Set by the classic top bar: sections there share one Sliding light.
     var topBarSlide: TopBarSlide? {

@@ -101,7 +101,7 @@ struct UserPolicyEdit: Equatable {
     var syncPlayAccess: String?
 
     /// Server key ↔ edit field (Bool switches).
-    static let boolKeys: [(key: String, path: WritableKeyPath<UserPolicyEdit, Bool>, title: String)] = [
+    static var boolKeys: [(key: String, path: WritableKeyPath<UserPolicyEdit, Bool>, title: String)] { [
         ("IsAdministrator", \.isAdministrator, "Administrator"),
         ("IsDisabled", \.isDisabled, "Disabled"),
         ("IsHidden", \.isHidden, "Hide from login screen"),
@@ -111,7 +111,7 @@ struct UserPolicyEdit: Equatable {
         ("EnableAudioPlaybackTranscoding", \.enableAudioTranscoding, "Allow audio transcoding"),
         ("EnableContentDownloading", \.enableDownloads, "Allow downloads"),
         ("EnableAllFolders", \.enableAllFolders, "All libraries"),
-    ]
+    ] }
 
     static func from(_ p: [String: Any]) -> UserPolicyEdit {
         var e = UserPolicyEdit()

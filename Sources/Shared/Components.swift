@@ -647,6 +647,7 @@ struct Spinner: View {
 }
 
 /// True while the video player is on screen.
+@MainActor
 final class PlaybackFlag: ObservableObject {
     static let shared = PlaybackFlag()
     @Published var active = false
