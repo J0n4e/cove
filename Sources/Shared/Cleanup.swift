@@ -446,6 +446,10 @@ enum CleanupDeleteQueue {
 }
 
 /// Loads and caches (10 min per server) the cleanup list.
+/// JSON pages read on the main actor and handed once to a task group child for parsing.
+// @unchecked: built once, never mutated afterwards, and only the receiving task reads it
+struct CleanupPages: @unchecked Sendable { let list: [[String: Any]]? }
+
 @MainActor
 final class CleanupStore: ObservableObject {
     static let shared = CleanupStore()
@@ -518,6 +522,8 @@ final class CleanupStore: ObservableObject {
                 if !Cleanup.needsMore(fetched: all.count, lastCount: p.items.count, total: p.total) { return all }
             }
         }
+        // One user's pages, handed to that user's task for parsing (as before, off the main actor)
+        func userPages(_ id: String) async -> CleanupPages { CleanupPages(list: await pages({ Cleanup.userPath(userId: id, start: $0) })) }
         progress = Cleanup.progressText(done: 0, total: 0)
         var map: [String: CleanupItem] = [:]
         for l in libs {
@@ -535,7 +541,7 @@ final class CleanupStore: ObservableObject {
                 guard i < users.count else { return }
                 let u = users[i]; i += 1
                 g.addTask {
-                    let rows = await pages({ Cleanup.userPath(userId: u.id, start: $0) })
+                    let rows = await userPages(u.id).list
                     return (u, rows.map { Cleanup.userRows($0, user: u) })
                 }
             }
