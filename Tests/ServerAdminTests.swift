@@ -132,6 +132,7 @@ final class ServerAdminTests: XCTestCase {
 
     // MARK: Model
 
+    @MainActor
     final class Fake {
         var calls: [String] = []
         var answers: [String: (String, Int)] = [:]

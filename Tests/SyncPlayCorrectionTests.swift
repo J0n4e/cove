@@ -144,7 +144,7 @@ final class SyncPlayCorrectionTests: XCTestCase {
 
     // MARK: Group
 
-    private func make(_ rec: GroupRecorder, _ fake: DriftFakePlayback, clock: @escaping () -> Date) -> SyncPlayGroup {
+    private func make(_ rec: GroupRecorder, _ fake: DriftFakePlayback, clock: @escaping @MainActor () -> Date) -> SyncPlayGroup {
         let g = SyncPlayGroup()
         g.runsDriver = false
         g.available = { true }
