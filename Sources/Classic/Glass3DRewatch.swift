@@ -38,6 +38,12 @@ enum RewatchActions {
         }
         let films = CollectionWatched.films(await emby.children(item.id))
         guard !films.isEmpty else { emby.toast = BadgeRollback.failureToast; return }
+        if e == .playFromStart {   // collection mode from film 1, watched state untouched
+            guard let q = CollectionPlay.queue(collection: item, films: films, start: 0) else { return }
+            DebugLog.write("collection: play from the beginning (\(films.count) films)")
+            emby.playCollection(q, start: 0)
+            return
+        }
         let c = Rewatch.collectionConfirm(name: item.Name, films: films.count)
         guard await GlassMessage.confirm(c.title, c.text, confirm: c.button) else { return }
         // name: nil = no Trakt call (a rewatch doesn't touch Trakt)

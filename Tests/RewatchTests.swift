@@ -92,7 +92,7 @@ final class RewatchTests: XCTestCase {
 
     func testMenuVisibilityPerType() {
         XCTAssertEqual(Rewatch.entries(type: "Series"), [.rewatch, .markUnwatched, .markWatched])
-        XCTAssertEqual(Rewatch.entries(type: "BoxSet"), [.rewatch, .markUnwatched, .markWatched])
+        XCTAssertEqual(Rewatch.entries(type: "BoxSet"), [.rewatch, .playFromStart, .markUnwatched, .markWatched])
         for t in ["Movie", "Season", "Episode", "Person", nil] { XCTAssertEqual(Rewatch.entries(type: t), [], t ?? "nil") }
     }
 
