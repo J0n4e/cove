@@ -157,7 +157,8 @@ final class SyncPlayGroup: ObservableObject {
     }
 
     /// New group, then (when `itemId` is given) its queue: the PlayQueue update that follows opens the player.
-    func create(name: String, itemId: String?, startTicks: Int64) async {
+    /// `queue`: a collection's films (beta 16) started at `index` instead of the item's own queue.
+    func create(name: String, itemId: String?, startTicks: Int64, queue: [String]? = nil, index: Int = 0) async {
         guard available(), !isActive else { return }
         state = .joining
         socketNeeded(true)
@@ -169,7 +170,10 @@ final class SyncPlayGroup: ObservableObject {
             return
         }
         joined(g)
-        if let itemId {
+        if let queue, !queue.isEmpty {
+            await post("/SyncPlay/SetNewQueue", ["PlayingQueue": queue, "PlayingItemPosition": min(max(0, index), queue.count - 1),
+                                                 "StartPositionTicks": max(0, startTicks)])
+        } else if let itemId {
             let ids = await queueFor(itemId)   // phase 4: [itemId] + the following episodes
             await post("/SyncPlay/SetNewQueue", ["PlayingQueue": ids.first == itemId ? ids : [itemId], "PlayingItemPosition": 0,
                                                  "StartPositionTicks": max(0, startTicks)])

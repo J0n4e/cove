@@ -542,8 +542,10 @@ struct ClassicDetailView: View {
                     Label(timeString(r), systemImage: "arrow.uturn.forward").classicGlassPill(size: DetailInfoPanel.buttonHeight, iconOnly: false)
                 }.buttonStyle(HoverButton()).tip("Resume from \(timeString(r))").accessibilityLabel("Resume from \(timeString(r))")
             }
-            WatchTogetherButton(item: model.playTarget, start: r, classic: true)
+            if !item.isBox { WatchTogetherButton(item: model.playTarget, start: r, classic: true) }
             if model.playTarget != nil || item.isBox { DetailTvButtons(model: model) }
+            // Collections (beta 16): after AirPlay; the group plays the collection queue from the Resume film
+            if item.isBox { WatchTogetherButton(item: item, start: 0, classic: true, films: model.kids) }
             if let u = SafeLink.url(model.full?.RemoteTrailers?.first?.Url) {
                 Button { Trailer.open(u, item: item, emby: emby) } label: {
                     Label("Trailer", systemImage: "film").classicGlassPill(size: DetailInfoPanel.buttonHeight).glass3DRoundOutline()

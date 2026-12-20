@@ -129,6 +129,23 @@ enum CollectionPlay {
     /// The collection a SyncPlay group plays: the queue started here, when the group's playlist is exactly it.
     @MainActor static var groupQueue: CollectionQueue?
 
+    /// Watch together on a collection page (beta 16): Jellyfin with SyncPlay, a BoxSet with at least one
+    /// playable film loaded. Films and episodes keep their own rule (item.playable).
+    nonisolated static func watchTogetherShown(isJellyfin: Bool, syncPlay: Bool, item: Item?, films: [Item]) -> Bool {
+        guard isJellyfin, syncPlay, let item else { return false }
+        if item.isBox { return films.contains { $0.playable } }
+        return item.playable
+    }
+
+    /// The queue a group started from the collection page plays: the films at the Resume film and its position
+    /// (exactly what the Resume button plays), else film 1 from the start. Seconds; nil = no films.
+    static func groupStart(collection: Item, films: [Item], position: (Item) -> Double) -> (queue: CollectionQueue, start: Double)? {
+        let playable = films.filter { $0.playable }
+        let i = resumeIndex(films: playable, position: position, played: { _ in false })
+        guard let q = queue(collection: collection, films: playable, start: i ?? 0) else { return nil }
+        return (q, i.map { position(playable[$0]) } ?? 0)
+    }
+
     nonisolated static func groupCollection(_ q: CollectionQueue?, playlist: [String], itemId: String) -> CollectionQueue? {
         guard let q, q.ids == playlist, let i = q.items.firstIndex(where: { $0.Id == itemId }) else { return nil }
         var r = q; r.index = i; return r
