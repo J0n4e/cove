@@ -7,6 +7,8 @@ struct ItemAdminButton: View {
     let item: Item
     /// Called after a change, so the page reloads (new pictures, new metadata).
     var onChange: () -> Void = {}
+    /// A collection's children in page order (the first film names the Rewatch row's tooltip)
+    var firstFilms: [Item] = []
     @EnvironmentObject var emby: Emby
     @ObservedObject private var profile = ProfileModel.shared
     @ObservedObject private var bazarr = BazarrConnection.shared
@@ -16,7 +18,7 @@ struct ItemAdminButton: View {
         let actions = ItemAdminAPI.detailMenu(type: item.`Type`, admin: profile.admin, bazarr: bazarr.configured)
         // Delete… last, set apart under its own header (DeleteEverywhere*.swift)
         let canDelete = NexcrateAPI.canDelete(type: item.`Type`, admin: profile.admin)
-        // Watch (series / collections, every user): Rewatch “<name>”… and the whole-show marks, at the top
+        // Watch (series / collections, every user): Rewatch series… / collection… (full name as tooltip) and the whole-show marks, at the top
         let watch = Rewatch.entries(type: item.`Type`)
         if !actions.isEmpty || !watch.isEmpty {
             GlassListButton(list: {
@@ -31,6 +33,10 @@ struct ItemAdminButton: View {
                     case .header: break
                     }
                 })
+            }, tips: {
+                let first = item.isBox ? CollectionWatched.films(firstFilms).first?.Name : nil
+                let tips = watch.map { Rewatch.tip($0, type: item.`Type`, name: item.Name, firstFilm: first) }
+                return ItemMoreMenu.tips(watch: tips)
             }) {
                 MoreGlyph(label: actions.isEmpty ? "More" : "Admin")
                     .classicGlassPill(size: 44).glass3DRoundOutline()
@@ -68,6 +74,13 @@ enum ItemMoreMenu {
         section("Admin", admin) { .admin($0) }
         if delete { section("Danger zone", ["Delete\u{2026}"]) { _ in .delete } }
         return Layout(options: o, headers: h, targets: t)
+    }
+
+    /// Row tooltips for the Watch section (index in the list → text). Watch is always first, under its header at 0.
+    static func tips(watch: [String?]) -> [Int: String] {
+        var r: [Int: String] = [:]
+        for (k, t) in watch.enumerated() { if let t, !t.isEmpty { r[k + 1] = t } }
+        return r
     }
 }
 

@@ -261,7 +261,7 @@ enum HelpTopics {
                     HelpSection(heading: "Buttons", blocks: [
                         .bullets(["Play starts from the beginning. Resume (↻ with a time) goes on where you stopped.",
                                   "On a show's page, Play picks the episode you're in the middle of (also when you're re-watching one you'd already watched), otherwise the episode after the one you watched most recently (not the furthest one), otherwise the next episode to watch.",
-                                  "⋯ on a show or collection → Rewatch “name”… marks every episode or film as unwatched (after you confirm) and starts again from the first episode or film. Mark whole series as unwatched / watched is there too. Your watch history, statistics and Trakt stay unchanged.",
+                                  "⋯ on a show or collection → Rewatch series… / Rewatch collection… (point at it to see the full name) marks every episode or film as unwatched (after you confirm) and starts again from the first episode or film. Mark whole series as unwatched / watched is there too. Your watch history, statistics and Trakt stay unchanged.",
                                   "Trailer plays the trailer, when the server has one.",
                                   "✓ Watched marks it as watched or unwatched.",
                                   "♡ Favorite adds it to your Favorites.",
@@ -380,7 +380,7 @@ enum HelpTopics {
                                   "Resume goes on with the film you stopped in.",
                                   "A collection counts as watched when all its films are watched. ✓ on the collection marks all of them.",
                                   "On Jellyfin, a collection poster shows a small silver disc in the bottom-left corner with its number of films beside it (for example ×5). On Emby the server's own poster artwork shows them instead.",
-                                  "⋯ → Rewatch “name”… marks all films unwatched and plays the collection from the first film. Mark all films unwatched / watched is in the same menu."]),
+                                  "⋯ → Rewatch collection… (its tooltip names the film it starts with) marks all films unwatched and plays the collection from the first film. Mark all films unwatched / watched is in the same menu."]),
                         .place("Library → Collections"),
                     ]),
                   ]),
