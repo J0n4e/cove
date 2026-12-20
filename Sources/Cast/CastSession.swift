@@ -57,6 +57,8 @@ final class CastSession: ObservableObject {
     /// The series' episodes (next episode) and the credits marker (Emby chapter CreditsStart / Jellyfin Outro)
     var episodes: [Item] = []
     var creditsMarker: Double?
+    /// The playing item's chapters (collection mode: credits-named / last chapter hints).
+    var creditsChapters: [Chapter] = []
     // Reconnect state (CastSessionReconnect.swift)
     var awaitingReceiver = false
     var awaitingMedia = false
@@ -79,6 +81,8 @@ final class CastSession: ObservableObject {
     var subVTT: String?
     /// The subtitle offset on the TV (ms, positive = later, as the player's), taken over from the player
     @Published var subOffset = 0
+    /// The TV plays through this Mac's relay (CastRelay.swift), not from the server
+    var castRelayed = false
     /// The served track's cues (unshifted), so an offset change can re-serve it (CastSubOffset.swift)
     var subCues: [Cue]?
     var offsetTask: Task<Void, Never>?
@@ -103,11 +107,6 @@ final class CastSession: ObservableObject {
     func cast(_ item: Item, to device: CastDevice, emby: Emby, sourceId: String?, audio: Int?, sub: Int?, start: Double,
               collection: CollectionQueue? = nil, pickTracks: Bool = false, wantedSub: String? = nil,
               subOffset: Int = 0) {
-        if CastStream.isLocalOnly(emby.server) {
-            error = CastError.localServer.message
-            DebugLog.write("cast: server address is local only")
-            return
-        }
         let sameDevice = self.device?.id == device.id && channel != nil && transportId != nil
         if !sameDevice { end(report: true, quitReceiver: false) } else { reportStop() }
         self.emby = emby
@@ -117,7 +116,7 @@ final class CastSession: ObservableObject {
         self.sub = sub
         self.subOffset = subOffset
         self.collection = collection
-        upNext = nil; upNextCancelled = false; creditsMarker = nil
+        upNext = nil; upNextCancelled = false; creditsMarker = nil; creditsChapters = []
         if !(item.isEpisode && collection == nil && episodes.contains { $0.Id == item.Id }) { episodes = [] }
         error = nil
         subRetryNoSubs = false
@@ -204,7 +203,7 @@ final class CastSession: ObservableObject {
         let profile = req.transcode ? CastTranscode.profile : (device?.profile ?? .basic)
         let url: URL
         switch CastStream.url(server: emby.server, token: emby.token, keyName: emby.keyName, deviceId: emby.deviceId,
-                              playSessionId: ps, req: req, profile: profile) {
+                              playSessionId: ps, req: req, profile: profile, allowLocal: true) {
         case .failure(let e): fail(e.message); return
         case .success(let u): url = u
         }
@@ -233,16 +232,29 @@ final class CastSession: ObservableObject {
         sendLoad(url: url, emby: emby, item: item, req: req, tid: tid, profile: profile)
     }
 
+    /// The stream (and posters) through this Mac's relay, or the server link as the fallback (CastRelay.swift).
     private func sendLoad(url: URL, emby: Emby, item: Item, req: CastRequest, tid: String, profile: CastProfile) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let plan = await self.relayPlan(url, emby: emby)
+            guard self.item?.id == item.id, self.transportId == tid else { return }
+            switch plan {
+            case .fail(let e): self.fail(e.message)
+            case .relay(let u), .direct(let u):
+                self.sendLoad(url: url, load: u, images: self.castImages(emby, item), emby: emby, item: item, req: req,
+                              tid: tid, profile: profile)
+            }
+        }
+    }
+
+    private func sendLoad(url: URL, load: URL, images: [URL], emby: Emby, item: Item, req: CastRequest, tid: String,
+                          profile: CastProfile) {
         var req = req
         var subtitle: (url: URL, name: String, lang: String?)?
         if let s = req.sub, !req.subIsImage, let u = subURL {
             let st = streams.first { $0.Index == s }
             subtitle = (u, st?.DisplayTitle ?? "Subtitles", st?.Language)
         }
-        var images: [URL] = []
-        if let b = item.backdropId, let u = CastStream.imageURL(server: emby.server, token: emby.token, keyName: emby.keyName, id: b, kind: "Backdrop") { images.append(u) }
-        if let u = CastStream.imageURL(server: emby.server, token: emby.token, keyName: emby.keyName, id: item.posterId, kind: "Primary") { images.append(u) }
         let meta = CastMeta(title: item.Name, seriesTitle: item.isEpisode ? item.SeriesName : nil,
                             season: item.isEpisode ? item.ParentIndexNumber : nil, episode: item.isEpisode ? item.IndexNumber : nil,
                             images: images, duration: duration > 0 ? duration : nil)
@@ -253,7 +265,7 @@ final class CastSession: ObservableObject {
         loadSent = true
         loadAt = Date()
         req.start = statusTime
-        let body = CastLoad.body(url: url, hls: true, meta: meta, start: req.start, subtitle: subtitle,
+        let body = CastLoad.body(url: castRelayed ? CastRelay.loadLink(load, playSessionId: playSession?.id ?? "") : load, hls: true, meta: meta, start: req.start, subtitle: subtitle,
                                  hevc: profile.hevc, requestId: nextId(), textStyle: Self.textStyle())
         DebugLog.write("cast: LOAD at \(Int(req.start)) s (\(profile.videoCodecs)/\(profile.audioCodecs)\(req.transcode ? ", video transcoded" : ""), sub: \(req.sub.map(String.init) ?? "off")\(req.subIsImage ? " burned in" : (subtitle != nil ? " served by Cove" : "")))\(req.subIsImage && req.sub != nil ? " [\(Emby.burnInLog(url.absoluteString))]" : "")")
         channel?.send(.make(CastMessage.nsMedia, body, to: tid))
@@ -308,7 +320,8 @@ final class CastSession: ObservableObject {
         case (CastMessage.nsMedia, "LOAD_FAILED"):
             DebugLog.write("cast: LOAD_FAILED (\(Self.errorDetails(j)))")
             if retryAfterError() { return }
-            fail("The TV couldn't load this video. The server may not be reachable from the TV at \(URL(string: emby?.server ?? "")?.host ?? "its address").")
+            fail(castRelayed ? "The TV couldn't load this video from this Mac. Check that the Mac's firewall lets Cove accept incoming connections."
+                 : "The TV couldn't load this video. The server may not be reachable from the TV at \(URL(string: emby?.server ?? "")?.host ?? "its address").")
         case (CastMessage.nsMedia, "INVALID_REQUEST"):
             DebugLog.write("cast: invalid request (\(j["reason"] as? String ?? "?"))")
         default: break
@@ -473,6 +486,7 @@ final class CastSession: ObservableObject {
         }
         clock?.cancel(); clock = nil
         stopSubtitleServer()
+        stopCastRelay()
         stopReconnect()
         SavedCast.clear()
         let c = channel
@@ -484,6 +498,6 @@ final class CastSession: ObservableObject {
         playerState = "IDLE"
         item = nil
         request = nil
-        collection = nil; upNext = nil; episodes = []; creditsMarker = nil
+        collection = nil; upNext = nil; episodes = []; creditsMarker = nil; creditsChapters = []
     }
 }

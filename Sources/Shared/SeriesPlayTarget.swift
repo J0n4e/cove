@@ -128,7 +128,7 @@ extension Notification.Name {
 @MainActor
 final class PlayedChangeWatch {
     private let token = ObserverToken()
-    init(_ apply: @escaping @MainActor (String, Bool) -> Void) {
+    init(_ apply: @escaping @MainActor @Sendable (String, Bool) -> Void) {
         token.token = NotificationCenter.default.addObserver(forName: .covePlayedChanged, object: nil, queue: .main) { n in
             let id = n.userInfo?["id"] as? String ?? ""
             let v = n.userInfo?["played"] as? Bool ?? false

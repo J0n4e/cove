@@ -1,6 +1,6 @@
 import Foundation
 
-/// The ⋯ menu's Watch section (Rewatch “<name>”…, Mark whole series / all films unwatched or watched).
+/// The ⋯ menu's Watch section (Rewatch series… / Rewatch collection…, Mark whole series / all films unwatched or watched).
 /// Texts and requests: Sources/Shared/Rewatch.swift. Rewatch and the unwatched marks never call Trakt.
 @MainActor
 enum RewatchActions {

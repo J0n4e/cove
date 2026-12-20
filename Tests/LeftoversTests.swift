@@ -100,7 +100,7 @@ final class LeftoversTests: XCTestCase {
 
     // MARK: Now Playing live
 
-    static let sessionsMessage = #"""
+    nonisolated static let sessionsMessage = #"""
     {"MessageType":"Sessions","MessageId":"m1","Data":[
      {"Id":"b","UserName":"zoe","Client":"Jellyfin Web","PlayState":{"PositionTicks":600000000,"IsPaused":true,"PlayMethod":"DirectPlay"},
       "NowPlayingItem":{"Id":"e1","Name":"Pilot","SeriesName":"Show","RunTimeTicks":30000000000,"Type":"Episode"}},

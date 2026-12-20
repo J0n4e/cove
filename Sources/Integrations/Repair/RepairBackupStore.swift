@@ -17,6 +17,13 @@ struct RepairBackup: Codable, Equatable, Sendable {
     var fileName: String
     var created: Date
     var text: String
+    /// How the saved repair added the diacritics ("Repaired with Gemini"). nil = an older backup or only
+    /// Bazarr's fixes: the file then says plain "Repaired".
+    var method: RepairMethod? = nil
+    /// Server Repair (Jellyfin, no Bazarr): true = Undo re-uploads to the media server, not through Bazarr.
+    var viaServer: Bool? = nil
+    /// Server Repair: the repaired file's path on the server (Undo deletes it once the original is back).
+    var serverPath: String? = nil
 
     var key: String { RepairBackupStore.key(server: server, itemId: itemId, code2: code2, forced: forced, hi: hi) }
     /// "Romanian HI" style label for the list.
@@ -49,6 +56,36 @@ struct RepairBackupStore: Sendable {
     @discardableResult
     func saveIfNew(_ b: RepairBackup) -> Bool {
         if load(b.key) != nil { return false }
+        return write(b)
+    }
+
+    /// After a Save: the backup notes how this repair was done (the latest repair of the file).
+    func setMethod(_ key: String, _ method: RepairMethod?) {
+        guard var b = load(key), b.method != method else { return }
+        b.method = method
+        write(b)
+    }
+
+    /// Server Repair: after a Save the backup follows the NEW file (its path and name; the old file is deleted)
+    /// and notes the method ("Repaired with Gemini · backup kept"). The key never contains a path, so Undo and
+    /// the label keep working. path nil (new file not listed yet): the old path stays.
+    func setServerResult(_ key: String, path: String?, method: RepairMethod?) {
+        guard var b = load(key) else { return }
+        if let path {
+            b.serverPath = path
+            b.fileName = SubtitleFilesAPI.fileName(path)
+        }
+        b.method = method
+        write(b)
+    }
+
+    /// The server-repair backup for a file listed on the server (matched by its path), for the row badge.
+    nonisolated static func serverBackup(for path: String, in backups: [RepairBackup]) -> RepairBackup? {
+        backups.first { $0.viaServer == true && $0.serverPath?.lowercased() == path.lowercased() }
+    }
+
+    @discardableResult
+    private func write(_ b: RepairBackup) -> Bool {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])

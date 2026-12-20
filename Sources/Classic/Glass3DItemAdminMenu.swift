@@ -7,6 +7,8 @@ struct ItemAdminButton: View {
     let item: Item
     /// Called after a change, so the page reloads (new pictures, new metadata).
     var onChange: () -> Void = {}
+    /// A collection's children in page order (the first film names the Rewatch row's tooltip)
+    var firstFilms: [Item] = []
     @EnvironmentObject var emby: Emby
     @ObservedObject private var profile = ProfileModel.shared
     @ObservedObject private var bazarr = BazarrConnection.shared
@@ -16,7 +18,7 @@ struct ItemAdminButton: View {
         let actions = ItemAdminAPI.detailMenu(type: item.`Type`, admin: profile.admin, bazarr: bazarr.configured)
         // Delete… last, set apart under its own header (DeleteEverywhere*.swift)
         let canDelete = NexcrateAPI.canDelete(type: item.`Type`, admin: profile.admin)
-        // Watch (series / collections, every user): Rewatch “<name>”… and the whole-show marks, at the top
+        // Watch (series / collections, every user): Rewatch series… / collection… (full name as tooltip) and the whole-show marks, at the top
         let watch = Rewatch.entries(type: item.`Type`)
         if !actions.isEmpty || !watch.isEmpty {
             GlassListButton(list: {
@@ -31,6 +33,10 @@ struct ItemAdminButton: View {
                     case .header: break
                     }
                 })
+            }, tips: {
+                let first = item.isBox ? CollectionWatched.films(firstFilms).first?.Name : nil
+                let tips = watch.map { Rewatch.tip($0, type: item.`Type`, name: item.Name, firstFilm: first) }
+                return ItemMoreMenu.tips(watch: tips)
             }) {
                 MoreGlyph(label: actions.isEmpty ? "More" : "Admin")
                     .classicGlassPill(size: 44).glass3DRoundOutline()
@@ -69,6 +75,13 @@ enum ItemMoreMenu {
         if delete { section("Danger zone", ["Delete\u{2026}"]) { _ in .delete } }
         return Layout(options: o, headers: h, targets: t)
     }
+
+    /// Row tooltips for the Watch section (index in the list → text). Watch is always first, under its header at 0.
+    static func tips(watch: [String?]) -> [Int: String] {
+        var r: [Int: String] = [:]
+        for (k, t) in watch.enumerated() { if let t, !t.isEmpty { r[k + 1] = t } }
+        return r
+    }
 }
 
 /// The admin ⋯ button at the top right of a library page: Items without poster / backdrop.
@@ -99,7 +112,9 @@ struct ItemAdminLibraryButton: View {
 enum ItemAdminWindows {
     private static var windows: [String: NSWindow] = [:]
 
-    static func show<V: View>(_ id: String, title: String, size wanted: NSSize, emby: Emby, _ view: V) {
+    /// `fitsContent`: the window follows its content's measured height afterwards (`fit`), so the SwiftUI view
+    /// fills whatever height the window has instead of a fixed one.
+    static func show<V: View>(_ id: String, title: String, size wanted: NSSize, emby: Emby, fitsContent: Bool = false, _ view: V) {
         // Already open for this item: bring it to the front (keeps its edits; never a second copy)
         if let w = windows[id], w.isVisible { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); return }
         // Never taller than the screen's free area (owner: the editor's Save row was cut off at the bottom)
@@ -108,7 +123,8 @@ enum ItemAdminWindows {
         let accent = UserDefaults.standard.string(forKey: "accent") ?? "red"
         let host = NSHostingView(rootView: view.environmentObject(emby).tint(Theme.accent(accent))
             .preferredColorScheme(.dark).focusEffectDisabled()   // no blue macOS focus ring (as the main window)
-            .frame(width: size.width, height: size.height))
+            .frame(width: size.width, height: fitsContent ? nil : size.height)
+            .frame(maxHeight: fitsContent ? .infinity : nil, alignment: .top))
         host.sizingOptions = []
         let w = PanelWindow(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -118,12 +134,34 @@ enum ItemAdminWindows {
         w.standardWindowButton(.zoomButton)?.isHidden = true
         CoveWindowLook.applyGlass(w, content: host, size: size)
         windows[id] = w
+        if let h = pendingFit.removeValue(forKey: id) { fit(id, contentHeight: h, animate: false) }   // measured before it showed
         NSApp.activate(ignoringOtherApps: true)
         w.center()
         w.makeKeyAndOrderFront(nil)
     }
 
     static func close(_ id: String) { windows[id]?.close() }
+
+    private static var pendingFit: [String: CGFloat] = [:]
+
+    /// Sizes a `fitsContent` window to its content's measured height (clamped to the screen's free area),
+    /// growing AND shrinking; the top edge stays put. Before the window exists the height waits for `show`.
+    static func fit(_ id: String, contentHeight: CGFloat, animate: Bool = true) {
+        guard let w = windows[id] else { pendingFit[id] = contentHeight; return }
+        let free = (w.screen ?? NSScreen.main)?.visibleFrame.height ?? contentHeight
+        // Full-size content view: the titlebar strip sits inside the content and the ScrollView's top safe-area inset
+        // isn't in the measured height, so add it (frame minus the layout rect under the titlebar)
+        let topInset = max(0, w.frame.height - w.contentLayoutRect.height)
+        let target = WindowFit.frameHeight(content: contentHeight, topInset: topInset, screenFree: free)
+        let old = w.frame.height
+        guard WindowFit.shouldResize(from: old, to: target) else { return }
+        var f = w.frame
+        f.origin.y += f.height - target
+        f.size.height = target
+        if let vis = w.screen?.visibleFrame, f.minY < vis.minY { f.origin.y = vis.minY }   // never below the Dock
+        w.setFrame(f, display: true, animate: animate && w.isVisible)
+        w.invalidateShadow()
+    }
 
     static func run(_ a: ItemAdminAPI.Action, item: Item, emby: Emby, onChange: @escaping () -> Void) {
         switch a {

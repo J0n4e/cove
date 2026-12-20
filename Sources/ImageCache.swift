@@ -8,6 +8,7 @@ import ImageIO
 ///
 /// Pictures on screen download first: a download nobody is waiting for any more (scrolled past) is cancelled,
 /// and look-ahead downloads (`prefetch`) run at low priority, a few at a time.
+// @unchecked: jobs/prefetch state are guarded by `lock`, auth by `authLock`; NSCache/URLCache/URLSession are thread-safe
 final class ImageCache: @unchecked Sendable {
     static let shared = ImageCache()
 
@@ -47,7 +48,8 @@ final class ImageCache: @unchecked Sendable {
     var currentServer: String { authLock.withLock { _auth.server?.absoluteString ?? "" } }
 
     /// A download and how many views are waiting for it (prefetches pin it, so it is never cancelled).
-    private final class Job { var task: Task<NSImage?, Never>!; var waiters = 0; var pinned = false }
+    // @unchecked: every field is read/written only while ImageCache.lock is held
+    private final class Job: @unchecked Sendable { var task: Task<NSImage?, Never>!; var waiters = 0; var pinned = false }
     private var jobs: [URL: Job] = [:]
     private var prefetchQueue: [URL] = []
     private var prefetchRunning = 0
@@ -60,7 +62,7 @@ final class ImageCache: @unchecked Sendable {
 
     private init() {
         memory.totalCostLimit = 200 * 1024 * 1024   // decoded pictures, about 200 MB
-        urlCache = URLCache(memoryCapacity: 50 * 1024 * 1024, diskCapacity: 500 * 1024 * 1024,
+        urlCache = URLCache(memoryCapacity: 50 * 1024 * 1024, diskCapacity: Self.diskLimit,
                             directory: Self.directory)
         let cfg = URLSessionConfiguration.default
         // The session itself caches nothing: it would store each request together with its sign-in headers.
@@ -82,6 +84,63 @@ final class ImageCache: @unchecked Sendable {
             urlCache.removeAllCachedResponses()
             UserDefaults.standard.set(true, forKey: "imageCacheNoHeaders")
         }
+        // URLCache trims on its own schedule only; keep the folder within the limit from the start (background)
+        trimDiskIfNeeded(force: true)
+    }
+
+    // MARK: Disk limit (audit D9)
+
+    /// Most the saved pictures may take on disk.
+    static let diskLimit = 500 * 1024 * 1024
+    /// One saved file: its size and when it was last used (read or written).
+    struct DiskFile: Equatable { let url: URL; let size: Int; let used: Date }
+
+    /// The files to delete so the folder fits `limit`: least recently used first, stopping as soon as it fits.
+    static func filesToTrim(_ files: [DiskFile], limit: Int) -> [URL] {
+        var total = files.reduce(0) { $0 + $1.size }
+        guard total > limit else { return [] }
+        var out: [URL] = []
+        let oldestFirst = files.sorted { $0.used != $1.used ? $0.used < $1.used : $0.url.path < $1.url.path }
+        for f in oldestFirst {
+            if total <= limit { break }
+            out.append(f.url); total -= f.size
+        }
+        return out
+    }
+
+    /// Deletes the least recently used saved pictures in `dir` until it holds at most `limit` bytes. URLCache's
+    /// own database files are counted but never deleted; a picture whose file is gone is simply downloaded again.
+    @discardableResult
+    static func trimDisk(_ dir: URL, limit: Int) -> [URL] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .totalFileAllocatedSizeKey,
+                                      .contentAccessDateKey, .contentModificationDateKey]
+        guard let en = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: keys) else { return [] }
+        var files: [DiskFile] = []
+        var fixed = 0
+        for case let u as URL in en {
+            guard let v = try? u.resourceValues(forKeys: Set(keys)), v.isRegularFile == true else { continue }
+            let size = v.totalFileAllocatedSize ?? v.fileSize ?? 0
+            if u.lastPathComponent.hasPrefix("Cache.db") { fixed += size; continue }
+            // Access dates aren't always kept up to date by the file system: a newer write counts as a use too
+            let used = max(v.contentAccessDate ?? .distantPast, v.contentModificationDate ?? .distantPast)
+            files.append(DiskFile(url: u, size: size, used: used))
+        }
+        let drop = filesToTrim(files, limit: max(0, limit - fixed))
+        for u in drop { try? FileManager.default.removeItem(at: u) }
+        if !drop.isEmpty { DebugLog.write("images: trimmed \(drop.count) saved pictures to stay under \(limit / 1_048_576) MB") }
+        return drop
+    }
+
+    private let lastTrim = Locked<Date>(.distantPast)
+
+    /// Trims the folder in the background; after a write at most once a minute.
+    func trimDiskIfNeeded(force: Bool = false) {
+        let go = lastTrim.withLock { last -> Bool in
+            guard force || Date().timeIntervalSince(last) > 60 else { return false }
+            last = Date(); return true
+        }
+        guard go else { return }
+        Task.detached(priority: .utility) { ImageCache.trimDisk(ImageCache.directory, limit: ImageCache.diskLimit) }
     }
 
     /// Unpacks a downloaded picture here, off the main thread, and gives its real size in memory.
@@ -126,7 +185,7 @@ final class ImageCache: @unchecked Sendable {
 
     private func makeTask(_ url: URL, priority: TaskPriority) -> Task<NSImage?, Never> {
         let headers = headers(for: url)
-        return Task(priority: priority) { [session, memory, urlCache] in
+        return Task(priority: priority) { [session, memory, urlCache, self] in
             // Looked up and stored by the bare link (no headers), so a saved copy is found whatever the sign-in
             let key = URLRequest(url: url)
             // A link with the server's image tag changes when the artwork changes, so its copy is kept. Without a
@@ -148,6 +207,7 @@ final class ImageCache: @unchecked Sendable {
             // Saved copies are kept no matter what caching rules the server sends
             urlCache.storeCachedResponse(CachedURLResponse(response: resp, data: data, userInfo: ["saved": Date()],
                                                            storagePolicy: .allowed), for: key)
+            if urlCache.currentDiskUsage > ImageCache.diskLimit { self.trimDiskIfNeeded() }
             memory.setObject(img, forKey: url as NSURL, cost: cost)
             return img
         }
@@ -317,21 +377,18 @@ enum Raster {
 enum BlurHash {
     /// Hashes by "itemId|Kind", filled from the item lists the server sends (Jellyfin only).
     /// Oldest first when full (it used to clear every hash at 2,000, which a 1,000-movie library passes while scrolling)
-    nonisolated(unsafe) static var hashes = BoundedMap<String>(cap: hashCap)
+    static let hashes = Locked(BoundedMap<String>(cap: hashCap))
     static let hashCap = 20_000
-    static let lock = NSLock()
     static let cache: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 1_000; return c }()
 
     static func remember(_ id: String, _ kind: String, _ hash: String) {
-        lock.withLock {
-            hashes[id + "|" + kind] = hash
-        }
+        hashes.withLock { $0[id + "|" + kind] = hash }
     }
 
     /// The blurred preview for an image link (…/Items/{id}/Images/{Kind}?…), if the server sent a hash.
     static func preview(for url: URL) -> NSImage? {
         guard let key = key(for: url) else { return nil }
-        guard let hash = lock.withLock({ hashes[key] }) else { return nil }
+        guard let hash = hashes.withLock({ $0[key] }) else { return nil }
         if let c = cache.object(forKey: hash as NSString) { return c }
         guard let img = decode(hash, width: 32, height: 32) else { return nil }
         cache.setObject(img, forKey: hash as NSString)
@@ -349,7 +406,7 @@ enum BlurHash {
 
     /// The preview only if it was already decoded (never decodes, so it's cheap on the main thread).
     static func cachedPreview(for url: URL) -> NSImage? {
-        guard let key = key(for: url), let hash = lock.withLock({ hashes[key] }) else { return nil }
+        guard let key = key(for: url), let hash = hashes.withLock({ $0[key] }) else { return nil }
         return cache.object(forKey: hash as NSString)
     }
 

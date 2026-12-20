@@ -143,9 +143,20 @@ enum HelpTopics {
                     HelpSection(heading: "Rows", blocks: [
                         .bullets(["Continue Watching: things you started. Press Return to open the selected card.",
                                   "Up Next: the next episode of shows you watch (can be turned off).",
+                                  "For you, Because you watched and More with: picked from your own taste (see below).",
                                   "One row per library, and Recently Added if you turn it on."]),
                         .text("Continue Watching and the other sections can each be a row or a grid. Which libraries appear on Home is set per library."),
                         .place("Settings → Home & Libraries → Home and Your libraries"),
+                    ]),
+                    HelpSection(heading: "Recommendations from your taste", blocks: [
+                        .text("Home can show rows picked from your own taste, not from what is popular: For you (20 titles), Because you watched <a title you finished lately> (one or two rows, the server's similar titles sorted by your taste) and More with <the actor or director you watch most>. They sit right after Continue Watching and Up Next and only suggest titles you haven't watched or started. Well-rated titles come first; very low-rated ones are left out, and only a few brand-new releases appear per row."),
+                        .bullets(["How it learns: from what you watch and ♡ on this server. A finished title counts most, more than half watched counts too, watching again adds a little, and stopping in the first minutes counts against it. Recent plays weigh more than old ones.",
+                                  "It looks at genres, actors and directors, studios, decades, collections and tags of those titles. The more you watch, the better the rows get.",
+                                  "The rows appear once you have finished about ten movies or shows on this server. Until then they stay hidden.",
+                                  "Each server and each user has its own taste: switching server or user switches it.",
+                                  "Privacy: learned on this Mac from your watching on this server; nothing leaves your Mac. It is not part of the settings file you save.",
+                                  "Reset what Cove learned starts again from nothing for this server and user (your plays and favourites on the server stay)."]),
+                        .place("Settings → Home & Libraries → Home → Recommendations from your taste / Reset what Cove learned"),
                     ]),
                     HelpSection(heading: "Shortcuts", blocks: [
                         .keys([HelpKey(keys: ["H"], what: "Go to Home (when you are not typing)"),
@@ -160,6 +171,8 @@ enum HelpTopics {
                         .place("Settings → General → Navigation → Toolbar style"),
                         .text("Clean style: the top bar shows Home, Discover, Favorites, your libraries and Activity in one row. The selected section has a soft glass capsule around it."),
                         .text("Move, hide or rename sections in Settings → Home & Libraries → Your libraries: libraries, saved views, Discover, Favorites and Activity share one list. Drag the ≡ handle to move one; untick Sidebar to hide it. The order, Discover's name and what is hidden are kept for each server."),
+                        .text("You can also arrange them right in the main window: drag a top-bar tab left or right (or a sidebar row up or down) to reorder it, drag a top-bar tab down out of the bar to hide it, and right-click a tab or row for Move Left/Right (Up/Down) and Hide. Right-click empty bar or sidebar space for Show Hidden and Reset Order. A short click still opens the tab; the drag starts only once you move. Home stays first, sidebar rows stay in their section, and the last tab can't be hidden. Settings → Home & Libraries shows the same order at once."),
+                        .place("Top bar or sidebar → drag, or right-click → Move, Hide, Show Hidden, Reset Order"),
                         .text("When the window is too narrow for every section, the ones near the end of the bar move into the More menu (⋯) at the end of the bar. Home, Activity and the section you are on always stay visible. If the section you are on is inside More, the ⋯ button shows the selected capsule."),
                         .text("Each library has its own icon: Movies a film strip, TV Shows a TV, Collections stacked squares, Music a note, Home videos and Documentary libraries a video camera."),
                         .place("Top bar → ⋯ (More), on a narrow window"),
@@ -248,7 +261,7 @@ enum HelpTopics {
                     HelpSection(heading: "Buttons", blocks: [
                         .bullets(["Play starts from the beginning. Resume (↻ with a time) goes on where you stopped.",
                                   "On a show's page, Play picks the episode you're in the middle of (also when you're re-watching one you'd already watched), otherwise the episode after the one you watched most recently (not the furthest one), otherwise the next episode to watch.",
-                                  "⋯ on a show or collection → Rewatch “name”… marks every episode or film as unwatched (after you confirm) and starts again from the first episode or film. Mark whole series as unwatched / watched is there too. Your watch history, statistics and Trakt stay unchanged.",
+                                  "⋯ on a show or collection → Rewatch series… / Rewatch collection… (point at it to see the full name) marks every episode or film as unwatched (after you confirm) and starts again from the first episode or film. Mark whole series as unwatched / watched is there too. Your watch history, statistics and Trakt stay unchanged.",
                                   "Trailer plays the trailer, when the server has one.",
                                   "✓ Watched marks it as watched or unwatched.",
                                   "♡ Favorite adds it to your Favorites.",
@@ -272,7 +285,8 @@ enum HelpTopics {
                                   "Buttons on the right: Audio, Subtitles, Quality and speed, Playback info, Picture in Picture, Cast, AirPlay and full screen.",
                                   "Playback info (I) also shows Time (where you are, of the full length) and Remaining (time left and the clock time the film ends).",
                                   "Episodes and Chapters panels when the video has them.",
-                                  "The Back pill at the top left closes the player."]),
+                                  "The Back pill at the top left closes the player.",
+                                  "When you stop, close, switch films, play the next one or quit Cove, Cove tells the server to stop its conversion (transcode) right away, so it doesn't keep using the server's CPU."]),
                     ]),
                     HelpSection(heading: "Audio and subtitles", blocks: [
                         .text("Open the Subtitles panel to pick a track. If subtitles come too early or too late, use − and + to move them by 100 ms. The ↺ button resets the offset."),
@@ -332,12 +346,20 @@ enum HelpTopics {
                                   "Pick subtitles in the cast panel, or Off. The offset can be moved there too.",
                                   "Stop casting to watch on the Mac again."]),
                     ]),
+                    HelpSection(heading: "Play on a TV with Chromecast", blocks: [
+                        .text("With Google Cast, the video goes to the TV through this Mac. The TV never gets your sign-in, and a server only this Mac can reach (for example over the internet) still plays on the TV."),
+                        .bullets(["Subtitles show on the TV as on the Mac: the same preferred language, including subtitles Cove draws, extracts or repairs.",
+                                  "Resume, seek and pause work from Cove, and the server sees the playback start, progress and stop.",
+                                  "Keep this Mac awake and on the same network as the TV while casting. Stopping the cast ends it on the server too.",
+                                  "If the Mac can't send the video itself, Cove gives the TV the server's address as before."]),
+                    ]),
                   ]),
         HelpTopic(id: "watch-together", group: .watching, title: "Watch together", symbol: "person.2",
                   intro: "Watch together (SyncPlay) lets people on different devices watch the same thing at the same time. It needs a Jellyfin server.",
                   sections: [
                     HelpSection(heading: "How it works", blocks: [
                         .bullets(["On a movie or episode page, click Watch together to make a group or join one.",
+                                  "On a collection page, Watch together starts the group on the whole collection: everyone plays the films in order, from the film in progress.",
                                   "Everyone in the group plays, pauses and seeks together.",
                                   "In the player, the Watch together button shows the group and its members.",
                                   "If someone is still loading, the group waits and Cove shows it."]),
@@ -347,12 +369,18 @@ enum HelpTopics {
         HelpTopic(id: "collections", group: .watching, title: "Collections", symbol: "square.stack",
                   intro: "A collection groups films, such as all films of a series. You find them under a library's Collections tab.",
                   sections: [
+                    HelpSection(heading: "The collection page", blocks: [
+                        .bullets(["Under the title: the years of the films, the most common age rating, the number of films, their total length and the main genre.",
+                                  "The TMDB rating is the average community rating of the films (Average of N films).",
+                                  "Under the story: the directors and writers of the films (those with the most films first) and the genres.",
+                                  "Cast & Crew lists everyone across the films once — Director(s), then Writers, then Cast — with how many films they are in."]),
+                    ]),
                     HelpSection(heading: "Playing a collection", blocks: [
                         .bullets(["Play collection starts the first film and plays the others one after another.",
                                   "Resume goes on with the film you stopped in.",
                                   "A collection counts as watched when all its films are watched. ✓ on the collection marks all of them.",
                                   "On Jellyfin, a collection poster shows a small silver disc in the bottom-left corner with its number of films beside it (for example ×5). On Emby the server's own poster artwork shows them instead.",
-                                  "⋯ → Rewatch “name”… marks all films unwatched and plays the collection from the first film. Mark all films unwatched / watched is in the same menu."]),
+                                  "⋯ → Rewatch collection… (its tooltip names the film it starts with) marks all films unwatched and plays the collection from the first film. Mark all films unwatched / watched is in the same menu."]),
                         .place("Library → Collections"),
                     ]),
                   ]),
@@ -401,12 +429,12 @@ enum HelpTopics {
                   sections: [
                     HelpSection(heading: "Tabs", blocks: [
                         .bullets(["General: Look (accent color, background, Glass, App text size, font), Navigation (Sidebar or Top bar, what the top bar shows, toolbar style) and Notifications (new movies and episodes). Advanced: the hover effects (top bar, pill hover, soft press, poster hover), notifications per library, Server alerts (admins) and Send test notification.",
-                                  "Home & Libraries: Your libraries (order and visibility of your libraries, saved views, Discover, Favorites and Activity; drag the ≡ handle; click a row for its options: name, view, sort, filter, Home row; Discover can be renamed there), Home (banner style and what it shows, Continue Watching, Up Next, Recently Added), Posters (title and year, Dim watched posters) and Movie & show pages. Advanced: banner navigation and refresh, other Home sections, caption alignment, season and episode layouts, episode descriptions, More Like This, Cast & Crew and how new libraries open.",
+                                  "Home & Libraries: Your libraries (order and visibility of your libraries, saved views, Discover, Favorites and Activity; drag the ≡ handle; click a row for its options: name, view, sort, filter, Home row; Discover can be renamed there), Home (banner style and what it shows, Continue Watching, Up Next, Recently Added, Recommendations from your taste and Reset what Cove learned), Posters (title and year, Dim watched posters) and Movie & show pages. Advanced: banner navigation and refresh, other Home sections, caption alignment, season and episode layouts, episode descriptions, More Like This, Cast & Crew and how new libraries open.",
                                   "Playback: Player (clicking the video, starting quality, skip length, audio language), Automatically (next episode, skip intros) and TV (Play on a TV with). Advanced: starting speed, Are you still watching?, Cinema mode (intros before a movie) and MKV files.",
                                   "Subtitles: your subtitle language, Style (Subtitle size and color, with a preview) and, for admins, Repair (Gemini API key). Advanced: shadow, Subtitle background, distance from the bottom, Restore Defaults and the picture subtitle warning.",
                                   "Servers: this server (Sign Out), saved servers (3 shown, Show all; Add Server) and Sign-in security (Keychain, Cove's sign-ins on other devices). Advanced: the live connection.",
                                   "Integrations: one card each with a Connected / Not set up dot: Trakt (connect, scrobble, sync watched status, Show stats… opens your Trakt numbers in their own window) and, for admins, Bazarr, nexcrate and Nexview. Advanced: Trakt's Client ID and setup steps, the Emby Trakt plugin note, Follow Bazarr changes live.",
-                                  "Maintenance: Updates (Check for Updates, Check automatically, Get beta versions), Storage (image cache, subtitles, play statistics, each with Clear) and Backup & Reset. Advanced: the debug log.",
+                                  "Maintenance: Updates (Check for Updates, Check automatically, Get beta versions), Storage (image cache, subtitles, play statistics, each with Clear; Subtitles → Clear reloads all subtitles from the server) and Backup & Reset. Advanced: the debug log.",
                                   "The full list of keyboard shortcuts is here in Help, under Keyboard shortcuts.",
                                   "Backup & Reset → Save… writes your settings to a file you can Load later or on another Mac. Servers, sign-ins and keys (Trakt, nexcrate, Nexview, Bazarr, Gemini) are never saved in that file; Load and Reset All Settings keep the ones on this Mac."]),
                         .place("Cove → Settings… (⌘,)"),
@@ -572,7 +600,7 @@ enum HelpTopics {
                         .bullets(["Edit metadata…: title, story, dates, genres and other fields.",
                                   "Refresh metadata…: fetch the information and images again.",
                                   "Look for new subtitles: one click; picks up subtitle files you added next to the video (movies, shows, seasons, episodes). Look for new subtitles also reloads subtitles you edited or re-synced. The page updates by itself after the scan (a few seconds), and a title that is playing gets the new timing without restarting.",
-                                  "Subtitles (Bazarr)… / Subtitles…: a movie's or episode's subtitle window. The name tells you whether Bazarr is connected: Subtitles (Bazarr)… has Bazarr's list and tools plus Other subtitle files; Subtitles… (no Bazarr) lists the subtitle files the server knows next to the video. 🗑 deletes a file on the server after a confirmation — that works without Bazarr. Subtitles inside the video are never offered.",
+                                  "Subtitles (Bazarr)… / Subtitles…: a movie's or episode's subtitle window. The name tells you whether Bazarr is connected: Subtitles (Bazarr)… has Bazarr's list and tools plus Subtitle files on the server; Subtitles… (no Bazarr) lists the subtitle files the server knows next to the video. 🗑 deletes a file on the server after a confirmation — that works without Bazarr. Subtitles inside the video are never offered.",
                                   "Identify…: search by name, year or IMDb/TMDb/TVDb id and pick the right match (movies and shows).",
                                   "Edit images…: change the poster, backdrops, logo and more.",
                                   "Open in web dashboard.",
@@ -671,12 +699,12 @@ enum HelpTopics {
                     HelpSection(heading: "The Subtitles window", blocks: [
                         .bullets(["Subtitle files: the files Bazarr knows next to the video, with language, HI and Forced marks and the file name. Missing languages are listed under them.",
                                   "Sync…: pick the Reference: an existing subtitle of the title (a subtitle inside the video, or another subtitle file next to it) is chosen for you when there is one; you can switch to the video's audio or another audio track. Then Max offset (Bazarr's default), Don't fix framerate and Golden-section search, then Sync.",
-                                  "Translate…: pick the language to translate to (the languages set up in Bazarr). The window shows which translator Bazarr uses. It can take a few minutes: Cove shows \"Translating…\" and waits for Bazarr to finish, then the new subtitle appears in the Subtitles list by itself. Sync waits the same way.",
+                                  "Translate…: pick the language to translate to (the languages set up in Bazarr). The window shows which translator Bazarr uses. It can take a few minutes: under the file Cove shows \"Translating to Romanian…\" with a progress bar (lines done, when Bazarr's translator reports them; otherwise how long it has been running), and the Missing line says \"Romanian: translating…\". You can close the window: reopening it shows the same progress. When Bazarr is done Cove shows \"Romanian ready\" and the new subtitle appears in the list by itself; if Bazarr fails, its reason is shown in plain words. After 30 minutes Cove stops waiting (\"Still running in Bazarr — check later\"). Sync waits for Bazarr the same way.",
                                   "🗑: deletes that subtitle file through Bazarr, after a confirmation. Only the title's own files can be deleted: in the video's folder AND named after the video (the file name starts with the video's file name). Subtitles inside the video can't be deleted.",
                                   "Search missing and Scan disk: Bazarr looks for the missing languages, or reads the files on the disk again. On an episode both work on the whole show (Bazarr has no per-episode version).",
                                   "Manual search: Search providers asks every provider Bazarr uses (10 to 60 seconds; Cancel stops waiting). Results are sorted by score, with the release name and HI / Forced marks; Download fetches one.",
                                   "Repair…: Bazarr's fixes and, for Romanian, missing or broken diacritics, with a backup and Undo (see the Subtitle Repair topic).",
-                                  "Other subtitle files: the subtitle files the media server lists for the title that Bazarr's list doesn't show (for example \"1.srt\"). 🗑 asks once, then the server deletes the file; a title playing that subtitle switches subtitles off, and the page and player reload. This works without Bazarr too: with Bazarr not connected the menu entry is called Subtitles… and shows only these files."]),
+                                  "Other files on the server: the subtitle files the media server lists for the title that Bazarr's list doesn't show (for example \"1.srt\"), each with its language, format and External as small tags. 🗑 asks once, then the server deletes the file; a title playing that subtitle switches subtitles off, and the page and player reload. This works without Bazarr too: with Bazarr not connected the menu entry is called Subtitles… and shows only these files."]),
                         .place("A movie's or episode's page → ⋯ → Subtitles (Bazarr)…"),
                         .text("After every action Cove asks the media server to rescan the title, forgets its saved copy of the subtitles, refreshes the page and, if the title is playing, reloads the subtitle in place (a deleted one is switched off). A note confirms it: Subtitle downloaded / synced / translated / deleted."),
                     ]),
@@ -687,7 +715,7 @@ enum HelpTopics {
                         .place("Settings → Integrations → Advanced → Follow Bazarr changes live"),
                     ]),
                     HelpSection(heading: "Not in Bazarr", blocks: [
-                        .text("Cove finds the title in Bazarr by its IMDb id (shows: TVDB, then IMDb; episodes by season and number). When Bazarr has no such title, the window says Not in Bazarr with the reason: Bazarr only knows the titles its Radarr / Sonarr source hands it."),
+                        .text("Cove finds the title in Bazarr by its IMDb id (shows: TVDB, then IMDb; episodes by season and number). When Bazarr has no such title, the window shows a Not in Bazarr card: Bazarr only knows the titles that nexcrate (or, without nexcrate, Radarr / Sonarr) sends it, so add the title there and try again. The technical reason (for example the IMDb id it looked for) is written to the debug log."),
                     ]),
                     HelpSection(heading: "Files in other folders", blocks: [
                         .text("Bazarr sometimes lists subtitle files of other titles. Cove only shows and changes the title's own files: in its own folder and named after the video, so in a folder shared by several films or by a season's episodes the other titles' files stay out. The others are counted but hidden, and can never be deleted or used as a Sync reference from Cove."),
@@ -713,7 +741,7 @@ enum HelpTopics {
                         .text("An unticked line keeps its original words, but the automatic fixes still apply to it: broken characters repaired, ş ţ changed to ș ț, and the file saved as UTF-8. These never change a word, so they are always saved."),
                     ]),
                     HelpSection(heading: "AI or the built-in word list", blocks: [
-                        .bullets(["With a Gemini API key (Settings → Subtitles → Repair), Cove asks Google's Gemini to add the diacritics: \"Using AI (Gemini)\". The subtitle's text (never its timings) is sent to Google in batches of about 80 lines, one after the other (\"Gemini: batch 3 of 19\"), with Gemini's slow \"thinking\" switched off. When Gemini is busy (error 503, 429 or another 5xx), Cove waits and tries that batch again up to three times (after 2, 6 and 15 seconds, or as long as Gemini asks, at most a minute; the progress line says \"Gemini is busy… again in 6 s\"); a batch that times out is tried once more. If it still fails, only that part uses the built-in word list and the result line says how many parts did. Every answer is checked: a word is only taken when it is the same word with other diacritics, so the AI can't change the wording. Gemini is also told the Romanian ca / că rule, and Cove checks it afterwards: a \"ca\" Gemini turned into \"că\" goes back to \"ca\" in a comparison (ca un, ca o, ca și, mai mult ca) or before a later \"să\" (ca să, ca nimic din asta să nu…), but stays \"că\" after verbs like este, știu, cred or before \"o să\" (este că o să poți). Such words count as left unsure.",
+                        .bullets(["With a Gemini API key (Settings → Subtitles → Repair), Cove asks Google's Gemini to add the diacritics: \"Using AI (Gemini)\". The subtitle's text (never its timings) is sent to Google in batches of about 80 lines, one after the other (\"Gemini: batch 3 of 19\", with a thin progress bar under the line that moves on with every finished batch; with the built-in word list the bar fills quickly; while the Repair panel is closed, a small ring next to the file shows the same progress), with Gemini's slow \"thinking\" switched off. When Gemini is busy (error 503, 429 or another 5xx), Cove waits and tries that batch again up to three times (after 2, 6 and 15 seconds, or as long as Gemini asks, at most a minute; the progress line says \"Gemini is busy… again in 6 s\" and the progress bar under it holds still); a batch that times out is tried once more. If it still fails, only that part uses the built-in word list and the result line says how many parts did. Every answer is checked: a word is only taken when it is the same word with other diacritics, so the AI can't change the wording. Gemini is also told the Romanian ca / că rule, and Cove checks it afterwards: a \"ca\" Gemini turned into \"că\" goes back to \"ca\" in a comparison (ca un, ca o, ca și, mai mult ca) or before a later \"să\" (ca să, ca nimic din asta să nu…), but stays \"că\" after verbs like este, știu, cred or before \"o să\" (este că o să poți). Such words count as left unsure.",
                                   "Without a key, or when Gemini fails, Cove uses its built-in word list: \"Using the built-in word list\". It only changes words with exactly one possible spelling (dupa → după, cand → când). Words with several readings (fata: fata / fața / fată, si, sa, ca) stay as they are, and so do real words that are right without diacritics, like tati or mami; the summary says \"7 words fixed, 3 words left as they were (unsure)\" (or \"No missing diacritics found\"); the notification uses the same words.",
                                   "Web addresses, e-mails and user names (www.subtitrari-noi.ro, name@mail.com, Agentuoo7) are never changed, by the word list or by Gemini.",
                                   "The key is kept sealed on this Mac, never saved in a settings file and never written to the log. Get one at aistudio.google.com.",
@@ -722,10 +750,15 @@ enum HelpTopics {
                     ]),
                     HelpSection(heading: "Backup, Undo and delete backup", blocks: [
                         .bullets(["Before anything changes, Cove keeps the ORIGINAL text on this Mac (Application Support/Cove/SubtitleBackups). No extra file is put on the server, so the player never shows a second subtitle.",
-                                  "The window then shows \"1 backup waiting\" and the file shows \"Repaired · backup kept\".",
+                                  "The window then shows \"1 backup waiting\" and the file shows how it was repaired: \"Repaired with Gemini · backup kept\", \"Repaired with Gemini + word list\" (some parts fell back to the word list) or \"Repaired with word list\" (plain \"Repaired\" for backups made before this, or when only Bazarr's fixes ran).",
                                   "Undo uploads the original back through Bazarr and removes the backup. Bazarr applies its own default fixes (Settings → Subtitles in Bazarr) to every upload, so those may show in the restored file too.",
                                   "Repair looks good — delete backup removes the backup after a confirmation; Undo is no longer possible then.",
                                   "Repairing the same file again keeps the first original as the backup."]),
+                    ]),
+                    HelpSection(heading: "On all your Macs", blocks: [
+                        .bullets(["Repaired subtitles show on all your Macs automatically: after Save, Cove asks the media server to rescan that title, and every Mac checks its saved copy of a subtitle file against the server's before using it (when its page opens or it starts playing). A changed file is read again; a film that is already playing gets the repaired text without restarting.",
+                                  "If an old subtitle still shows somewhere, Settings → Maintenance → Storage → Subtitles → Clear reloads all subtitles on that Mac (search Settings for \"Reload all subtitles\")."]),
+                        .place("Settings → Maintenance → Storage → Subtitles → Clear"),
                     ]),
                     HelpSection(heading: "Running in the background", blocks: [
                         .bullets(["A repair keeps running when you close the Subtitles window; only its Cancel button stops it. Several repairs run one after the other (\"Waiting for the other repairs to finish…\").",
@@ -734,6 +767,19 @@ enum HelpTopics {
                                   "While a film plays in Cove, the popup appears over the player (also in full screen); the film keeps playing, and Review & Save opens the Subtitles window next to it.",
                                   "A repair that fails shows a notification and a short message with the reason.",
                                   "Quitting Cove while a repair runs or waits for Save asks first (\"Subtitle repairs aren't finished\"): Wait keeps Cove open, Quit anyway drops them; nothing was saved on the server."]),
+                    ]),
+                    HelpSection(heading: "Films Bazarr doesn't know", blocks: [
+                        .text("When the Subtitles window says \"Not in Bazarr\", you have two ways: Sync Bazarr now, or Repair the server file directly (Jellyfin)."),
+                        .bullets(["Sync Bazarr now asks Bazarr to read its films (or shows) again and looks for the title every 5 seconds for up to a minute. It only helps once nexcrate has sent the film to Bazarr; otherwise the card says \"Still not in Bazarr\".",
+                                  "Repair… on a file under \"Other files on the server\" repairs the media server's own file without Bazarr: the same preview, ticks, progress and backup with Undo. Save uploads the repaired file as .srt and removes the old one only after the new one is listed."]),
+                        .place("A movie's or episode's page → ⋯ → Subtitles (Bazarr)… → Not in Bazarr → Sync Bazarr now / Repair…"),
+                    ]),
+                    HelpSection(heading: "Limits of server Repair", blocks: [
+                        .bullets(["Works only on Jellyfin (10.8 or newer). Emby has no way to upload a subtitle, so on Emby use Bazarr (the row says \"Needs Jellyfin\").",
+                                  "Needs an admin account (or a user allowed to manage subtitles; deleting the old file needs an admin). Other accounts see \"Admins only\".",
+                                  "Only text subtitles (SRT, ASS/SSA, VTT) can be repaired, not picture subtitles (PGS/VobSub) or ones inside the video file (\"Picture subtitles can't be repaired\"). ASS/SSA/VTT files are saved back as SRT, so their styling is lost.",
+                                  "Other languages get only the automatic fixes (broken characters, UTF-8); the diacritics step is for Romanian.",
+                                  "Sync Bazarr now only helps once nexcrate has sent the film to Bazarr."]),
                     ]),
                   ]),
         HelpTopic(id: "server-alerts", group: .admin, title: "Server alerts", symbol: "exclamationmark.triangle",
@@ -752,7 +798,7 @@ enum HelpTopics {
                     ]),
                   ]),
         HelpTopic(id: "watch-history", group: .watching, title: "Watch history", symbol: "clock.arrow.circlepath",
-                  intro: "On a movie or episode page, \u{201C}✓ Watched 3×\u{201D} in the line under the title shows how often you watched it. On a show's page it reads \u{201C}34 of 52 episodes watched\u{201D}.",
+                  intro: "On a movie or episode page, \u{201C}✓ Watched 3×\u{201D} in the row of facts under the title (year, rating, length, quality) shows how often you watched it. On a show's page it reads \u{201C}34 of 52 episodes watched\u{201D}.",
                   sections: [
                     HelpSection(heading: "The history panel", blocks: [
                         .bullets(["Click the label once to open the panel below it with every viewing, date and time, newest first. Click again to close it.",

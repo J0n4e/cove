@@ -42,7 +42,7 @@ final class ParallelLoadsTests: XCTestCase {
     // MARK: source guards
 
     func testHomeRowsLoadTogether() throws {
-        let s = body(try source("Sources/Emby.swift"), from: "func loadHome()", to: "nonisolated static func inOrder")
+        let s = body(try source("Sources/Emby+Library.swift"), from: "func loadHome()", to: "nonisolated static func inOrder")
         XCTAssertTrue(s.contains("async let resumeItems"))
         XCTAssertTrue(s.contains("async let upItems"))
         XCTAssertTrue(s.contains("withTaskGroup"))
@@ -51,11 +51,11 @@ final class ParallelLoadsTests: XCTestCase {
     }
 
     func testServerInfoFetchedOnceAndLaunchDoesNotWait() throws {
-        let src = try source("Sources/Emby.swift")
+        let src = try source("Sources/Emby+Servers.swift")
         let kind = body(src, from: "func refreshServerKind() async", to: "func refreshServerKindForLaunch")
         XCTAssertEqual(kind.components(separatedBy: "/System/Info/Public").count - 1, 0)
         XCTAssertEqual(kind.components(separatedBy: "publicInfo(").count - 1, 1)
-        let resume = body(src, from: "func resume(_ e: SavedServer)", to: "private func serverName")
+        let resume = body(src, from: "func resume(_ e: SavedServer)", to: "func serverName")
         XCTAssertTrue(resume.contains("await refreshServerKindForLaunch()"))
         let launch = body(src, from: "func refreshServerKindForLaunch", to: "/// The list goes to")
         XCTAssertTrue(launch.contains("Task { await refreshServerKind() }"))

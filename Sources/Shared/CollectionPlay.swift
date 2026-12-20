@@ -50,21 +50,72 @@ enum CollectionPlay {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
     }
 
-    /// Seconds before the end the Up next card appears when the server has no credits marker.
+    /// Fallback lead bounds: 8 % of the film, at least 5 min and at most 12 min before the end.
     nonisolated static let fallbackLead: Double = 300
+    nonisolated static let fallbackLeadMax: Double = 720
+    nonisolated static let fallbackLeadShare: Double = 0.08
 
-    /// Where the credits start: the server's marker when it's inside the film, else 5 minutes before the end
-    /// (never earlier than half the film, for short ones).
-    nonisolated static func creditsStart(marker: Double?, duration: Double) -> Double {
-        guard duration > 0 else { return .infinity }
-        if let m = marker, m > 0, m < duration { return m }
-        return max(duration - fallbackLead, duration / 2)
+    /// Seconds before the end the Up next card appears without any credits hint: clamp(8 % of the film, 5–12 min).
+    nonisolated static func fallbackLead(duration: Double) -> Double {
+        min(max(duration * fallbackLeadShare, fallbackLead), fallbackLeadMax)
+    }
+
+    /// Chapter names that mean "the credits start here" (lower-cased, accents folded; matched as substrings).
+    nonisolated static let creditsNames = ["credits", "end credits", "closing credits", "generique", "abspann", "generic"]
+
+    nonisolated static func isCreditsName(_ name: String?) -> Bool {
+        guard let n = name?.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased(),
+              !n.isEmpty else { return false }
+        return creditsNames.contains { n.contains($0) }
+    }
+
+    /// Where the credits start and why (for the debug log).
+    enum CreditsSource: Equatable {
+        case marker, namedChapter(String), lastChapter, fallback(Double)
+    }
+
+    struct Credits: Equatable { let start: Double; let source: CreditsSource }
+
+    /// Where the credits start, in priority order (owner, beta 13):
+    /// 1) the server's credits marker (Jellyfin Outro segment / Emby CreditsStart chapter marker), inside the film;
+    /// 2) the FIRST chapter named like credits ("End Credits", "Générique"…) in the last 25 % (not a later "Post-credits");
+    /// 3) the LAST chapter when it starts in the final 15 % and isn't the only chapter;
+    /// 4) clamp(8 % of the film, 5 min, 12 min) before the end. Never earlier than half the film.
+    nonisolated static func credits(marker: Double?, chapters: [Chapter] = [], duration: Double) -> Credits {
+        guard duration > 0 else { return Credits(start: .infinity, source: .fallback(0)) }
+        let half = duration / 2
+        if let m = marker, m > 0, m < duration { return Credits(start: m, source: .marker) }
+        let real = chapters.filter { !$0.isMarker }.sorted { $0.start < $1.start }
+        if let c = real.first(where: { isCreditsName($0.Name) && $0.start >= duration * 0.75 && $0.start < duration }) {
+            return Credits(start: c.start, source: .namedChapter(c.Name ?? ""))
+        }
+        if real.count > 1, let last = real.last, last.start >= duration * 0.85, last.start < duration {
+            return Credits(start: last.start, source: .lastChapter)
+        }
+        let lead = fallbackLead(duration: duration)
+        return Credits(start: max(duration - lead, half), source: .fallback(lead))
+    }
+
+    nonisolated static func creditsStart(marker: Double?, chapters: [Chapter] = [], duration: Double) -> Double {
+        credits(marker: marker, chapters: chapters, duration: duration).start
+    }
+
+    /// The debug-log line for a collection film's Up next start.
+    nonisolated static func upNextLogLine(marker: Double?, chapters: [Chapter] = [], duration: Double) -> String {
+        let c = credits(marker: marker, chapters: chapters, duration: duration)
+        switch c.source {
+        case .marker: return "up next (collection): credits marker at \(Int(c.start))s"
+        case .namedChapter(let n): return "up next (collection): chapter \"\(n)\" at \(Int(c.start))s"
+        case .lastChapter: return "up next (collection): last chapter at \(Int(c.start))s"
+        case .fallback: return "up next (collection): fallback \(Int(duration - c.start)) s before end"
+        }
     }
 
     /// The Up next card in collection mode: from the credits to the very end, when there's a next film.
-    nonisolated static func showUpNext(hasNext: Bool, cancelled: Bool, time: Double, duration: Double, marker: Double?) -> Bool {
+    nonisolated static func showUpNext(hasNext: Bool, cancelled: Bool, time: Double, duration: Double, marker: Double?,
+                                       chapters: [Chapter] = []) -> Bool {
         guard hasNext, !cancelled, duration > 120 else { return false }
-        return time >= creditsStart(marker: marker, duration: duration) && time < duration - 0.5
+        return time >= creditsStart(marker: marker, chapters: chapters, duration: duration) && time < duration - 0.5
     }
 
     /// "Up next · film 2 of 3"
@@ -77,6 +128,23 @@ enum CollectionPlay {
 
     /// The collection a SyncPlay group plays: the queue started here, when the group's playlist is exactly it.
     @MainActor static var groupQueue: CollectionQueue?
+
+    /// Watch together on a collection page (beta 16): Jellyfin with SyncPlay, a BoxSet with at least one
+    /// playable film loaded. Films and episodes keep their own rule (item.playable).
+    nonisolated static func watchTogetherShown(isJellyfin: Bool, syncPlay: Bool, item: Item?, films: [Item]) -> Bool {
+        guard isJellyfin, syncPlay, let item else { return false }
+        if item.isBox { return films.contains { $0.playable } }
+        return item.playable
+    }
+
+    /// The queue a group started from the collection page plays: the films at the Resume film and its position
+    /// (exactly what the Resume button plays), else film 1 from the start. Seconds; nil = no films.
+    static func groupStart(collection: Item, films: [Item], position: (Item) -> Double) -> (queue: CollectionQueue, start: Double)? {
+        let playable = films.filter { $0.playable }
+        let i = resumeIndex(films: playable, position: position, played: { _ in false })
+        guard let q = queue(collection: collection, films: playable, start: i ?? 0) else { return nil }
+        return (q, i.map { position(playable[$0]) } ?? 0)
+    }
 
     nonisolated static func groupCollection(_ q: CollectionQueue?, playlist: [String], itemId: String) -> CollectionQueue? {
         guard let q, q.ids == playlist, let i = q.items.firstIndex(where: { $0.Id == itemId }) else { return nil }

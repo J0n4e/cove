@@ -17,6 +17,10 @@ struct ServerSubtitleFile: Equatable, Identifiable, Sendable {
     let title: String
     let forced: Bool
     let hi: Bool
+    /// The server's codec name ("subrip", "ass", "PGSSUB"); nil when unknown
+    var codec: String? = nil
+    /// Always true for the files listed today (externalFiles); the chip says so
+    var external: Bool = true
     var id: Int { index }
     var fileName: String { SubtitleFilesAPI.fileName(path) }
 }
@@ -56,7 +60,7 @@ enum SubtitleFilesAPI {
             let title = (s["DisplayTitle"] as? String) ?? (s["Title"] as? String) ?? (s["Language"] as? String) ?? ""
             return ServerSubtitleFile(index: i, path: p, language: s["Language"] as? String, title: title,
                                       forced: (s["IsForced"] as? Bool) == true,
-                                      hi: (s["IsHearingImpaired"] as? Bool) == true)
+                                      hi: (s["IsHearingImpaired"] as? Bool) == true, codec: s["Codec"] as? String)
         }.sorted { $0.index < $1.index }
     }
 
@@ -65,6 +69,36 @@ enum SubtitleFilesAPI {
     nonisolated static func others(_ files: [ServerSubtitleFile], bazarrPaths: [String]) -> [ServerSubtitleFile] {
         let known = Set(bazarrPaths.map { fileName($0).lowercased() })
         return files.filter { !known.contains($0.fileName.lowercased()) }
+    }
+
+    /// The chips under a file name (owner, beta 6): LANGUAGE, FORMAT, EXTERNAL/EMBEDDED, then HI / FORCED.
+    nonisolated static func chips(_ f: ServerSubtitleFile) -> [String] {
+        var out: [String] = []
+        if let l = languageName(f.language) { out.append(l) }
+        if let c = format(codec: f.codec, path: f.path) { out.append(c) }
+        out.append(f.external ? "External" : "Embedded")
+        if f.hi { out.append("HI") }
+        if f.forced { out.append("Forced") }
+        return out.map { $0.uppercased() }
+    }
+
+    /// "eng" / "en" → "English"; unknown codes as they are; nil for none / "und".
+    nonisolated static func languageName(_ code: String?) -> String? {
+        guard let c = code?.trimmingCharacters(in: .whitespaces), !c.isEmpty, c.lowercased() != "und" else { return nil }
+        return Locale(identifier: "en_US").localizedString(forLanguageCode: c) ?? c
+    }
+
+    /// "SRT", "ASS", "PGS", "VOBSUB", "VTT": from the server's codec, else the file's extension.
+    nonisolated static func format(codec: String?, path: String) -> String? {
+        let known: [String: String] = ["subrip": "SRT", "srt": "SRT", "ass": "ASS", "ssa": "SSA", "pgssub": "PGS",
+                                       "hdmv_pgs_subtitle": "PGS", "pgs": "PGS", "sup": "PGS", "dvdsub": "VOBSUB",
+                                       "dvd_subtitle": "VOBSUB", "sub": "VOBSUB", "idx": "VOBSUB", "webvtt": "VTT",
+                                       "vtt": "VTT", "mov_text": "TX3G", "ttml": "TTML", "smi": "SMI"]
+        if let c = codec?.lowercased(), !c.isEmpty { return known[c] ?? c.uppercased() }
+        let name = fileName(path)
+        guard let dot = name.lastIndex(of: "."), name.index(after: dot) < name.endIndex else { return nil }
+        let ext = String(name[name.index(after: dot)...]).lowercased()
+        return known[ext] ?? ext.uppercased()
     }
 
     nonisolated static func question(_ f: ServerSubtitleFile, title: String) -> String {

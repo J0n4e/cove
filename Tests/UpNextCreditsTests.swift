@@ -43,6 +43,6 @@ final class UpNextCreditsTests: XCTestCase {
 
     func testCollectionRuleUnchanged() {
         XCTAssertEqual(CollectionPlay.creditsStart(marker: 600, duration: d), 600)
-        XCTAssertEqual(CollectionPlay.creditsStart(marker: nil, duration: 7200), 6900)
+        XCTAssertEqual(CollectionPlay.creditsStart(marker: nil, duration: 7200), 6624)   // 8 % of 2 h = 576 s
     }
 }

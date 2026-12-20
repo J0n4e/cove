@@ -176,8 +176,8 @@ struct ClassicBackdrop: View {
 
 // MARK: - Detail / movie info
 
-/// A Cast & Crew card (owner): a portrait photo with 10 pt corners and a faint 1 pt specular edge (brighter top-left),
-/// the name centred in bold white, the role in muted grey under it, and a gentle 1.03× grow on hover.
+/// A Cast & Crew card (owner): a portrait photo with 12 pt corners and a faint 1 pt specular edge (brighter top-left),
+/// the name centred in semibold white, the role in muted grey under it, and a gentle 1.03× grow on hover.
 struct ClassicCastTile: View {
     @EnvironmentObject var emby: Emby
     let p: Full.Person
@@ -221,7 +221,7 @@ struct ClassicCastTile: View {
                 }
             }
             .scrollHover($hover)
-            Text(p.Name).cvFont(big ? 13 : 12, weight: .bold).foregroundColor(.white).lineLimit(1)
+            Text(p.Name).cvFont(big ? 13 : 12, weight: .semibold).foregroundColor(.white).lineLimit(1)
             Text(p.Role ?? p.`Type` ?? "").cvFont(Glass3DTokens.Text.meta - 1).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
         }
         .frame(width: CastTile.width(castSize)).multilineTextAlignment(.center)
@@ -326,9 +326,10 @@ struct ClassicDetailView: View {
                 }
                 buttons
                 resumeProgress
-                if !item.isSeries, let tag = model.full?.Taglines?.first { Text(tag).cvFont(13, weight: .bold) }
+                if !item.isSeries, let tag = model.full?.Taglines?.first { DetailTagline(text: tag) }
                 Text(item.Overview ?? "").cvFont(15).lineLimit(3)
                     .foregroundColor(.white.opacity(0.85)).frame(maxWidth: 520, alignment: .leading)
+                DetailCreditsLine(parts: creditParts).frame(maxWidth: 520, alignment: .leading)
             }
             .modifier(DetailInfoPanel())   // layered depth: the info on a glass panel over the backdrop
             .padding(.leading, 80).padding(.bottom, 56).padding(.trailing, item.isSeries || item.isBox ? 600 : 80)
@@ -410,38 +411,35 @@ struct ClassicDetailView: View {
                 if !model.simple { streamsRow }
                 buttons
                 resumeProgress
-                if let tag = model.full?.Taglines?.first { Text(tag).cvFont(13, weight: .bold) }
+                if let tag = model.full?.Taglines?.first { DetailTagline(text: tag) }
                 Text(item.Overview ?? "").frame(maxWidth: 760, alignment: .leading)
-                let directors = (model.full?.People ?? []).filter { $0.`Type` == "Director" }.map { $0.Name }
-                if !directors.isEmpty {
-                    (Text("Director: ").foregroundColor(.secondary) + Text(directors.joined(separator: ", ")).bold())
-                        .cvFont(12, weight: .regular)
-                }
+                DetailCreditsLine(parts: creditParts).frame(maxWidth: 760, alignment: .leading)
             }
             .modifier(DetailInfoPanel())   // layered depth: the info on a glass panel over the backdrop
         }.padding(.horizontal, Glass3DTokens.Space.pageWide).padding(.top, Glass3DTokens.Space.pageWide)
     }
 
+    /// Fact chips + the watch pills, then the rating line (owner, v1.20.5; Glass3DDetailText.swift)
     var meta: some View {
-        HStack(spacing: 12) {
-            if let r = model.full?.CommunityRating {
-                HStack(spacing: 3) { Image(systemName: "star.fill").foregroundColor(.yellow); Text(String(format: "%.1f", r)) }
-            }
-            if let c = model.full?.CriticRating { Text("🍅 \(Int(c))%") }
-            if let y = item.ProductionYear { Text(String(y)) }
-            if let t = model.full?.RunTimeTicks { Text(runtimeText(t)) }
-            if let o = model.full?.OfficialRating {
-                Text(o).cvFont(10, weight: .regular).padding(.horizontal, Glass3DTokens.Space.xs).padding(.vertical, 1)
-                    .overlay(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.tag).stroke(Color.secondary))
-            }
-            if let g = model.full?.Genres?.first { Text(g) }
-            if let t = model.full?.RunTimeTicks, !model.simple { Text("Ends at " + endsAtText(t)) }
-            if let a = classicParseDate(model.full?.DateCreated) {
-                Text("Added " + a.formatted(date: .abbreviated, time: .omitted)).tip("Date added: " + a.formatted(date: .abbreviated, time: .shortened))
-            }
+        // Collections: chips, average rating and credits worked out across the films (CollectionTextBlock, beta 6)
+        let films = item.isBox ? model.collectionFilms : []
+        let avg = CollectionTextBlock.averageRating(films)
+        return DetailFactsBlock(chips: films.isEmpty ? DetailTextBlock.chips(item: item, full: model.full, model: model)
+                                                     : CollectionTextBlock.chips(films),
+                                community: films.isEmpty ? model.full?.CommunityRating : avg?.value,
+                                critic: films.isEmpty ? model.full?.CriticRating : nil,
+                                endsAt: item.isSeries || model.simple ? nil : model.full?.RunTimeTicks.map(endsAtText),
+                                added: classicParseDate(model.full?.DateCreated),
+                                note: avg.map { CollectionTextBlock.averageNote(count: $0.count) }) {
             WatchActivityPill(item: item)   // admins only: who watched it (Glass3DWatchActivity.swift)
             WatchHistoryPill(item: item)   // "✓ Watched 3×" → Watch history panel (Glass3DWatchHistory.swift)
-        }.cvFont(11, weight: .regular).foregroundColor(.secondary)
+        }
+    }
+
+    /// The credits line under the overview; collections list the people of all their films.
+    var creditParts: [DetailTextBlock.CreditPart] {
+        if item.isBox && !model.collectionFilms.isEmpty { return CollectionTextBlock.credits(model.collectionFilms) }
+        return DetailTextBlock.credits(isSeries: item.isSeries, full: model.full)
     }
 
     /// Wraps onto more lines when the window is narrow, so long version names can't widen the page.
@@ -544,8 +542,10 @@ struct ClassicDetailView: View {
                     Label(timeString(r), systemImage: "arrow.uturn.forward").classicGlassPill(size: DetailInfoPanel.buttonHeight, iconOnly: false)
                 }.buttonStyle(HoverButton()).tip("Resume from \(timeString(r))").accessibilityLabel("Resume from \(timeString(r))")
             }
-            WatchTogetherButton(item: model.playTarget, start: r, classic: true)
+            if !item.isBox { WatchTogetherButton(item: model.playTarget, start: r, classic: true) }
             if model.playTarget != nil || item.isBox { DetailTvButtons(model: model) }
+            // Collections (beta 16): after AirPlay; the group plays the collection queue from the Resume film
+            if item.isBox { WatchTogetherButton(item: item, start: 0, classic: true, films: model.kids) }
             if let u = SafeLink.url(model.full?.RemoteTrailers?.first?.Url) {
                 Button { Trailer.open(u, item: item, emby: emby) } label: {
                     Label("Trailer", systemImage: "film").classicGlassPill(size: DetailInfoPanel.buttonHeight).glass3DRoundOutline()
@@ -563,7 +563,7 @@ struct ClassicDetailView: View {
                 .classicGlassPill(size: DetailInfoPanel.buttonHeight).glass3DRoundOutline()
             }.buttonStyle(HoverButton()).helpLabel(fav ? "Remove from Favorites" : "Add to Favorites")
             // Admins: the ⋯ tools right after ♡, with the other actions (owner), before the divider and ★
-            ItemAdminButton(item: item) { Task { await model.reloadKeepingChoices() } }
+            ItemAdminButton(item: item, onChange: { Task { await model.reloadKeepingChoices() } }, firstFilms: model.kids)
             // v1.18.4: information after the actions: your ★ rating at the END, set apart by a thin divider
             if RatingButton.isShown(item: item, full: model.full) { DetailRatingTail(item: item, full: model.full) }
         }
@@ -826,13 +826,23 @@ struct ClassicDetailView: View {
 
     @AppStorage("castSize") private var castSize = "normal"
     @ViewBuilder var castSection: some View {
-        let people = Array((model.full?.People ?? []).prefix(30))
+        // Director(s) first, then | WRITERS, then | CAST; each person once (owner, v1.20.5)
+        // Collections: everyone across the films, each once, with their film count (CollectionTextBlock, beta 6)
+        let people = item.isBox && !model.collectionFilms.isEmpty
+            ? CollectionTextBlock.castEntries(model.collectionFilms)
+            : DetailTextBlock.groupCast(model.full?.People ?? [], id: { $0.Id }, type: { $0.`Type` })
         if !people.isEmpty {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
                 Glass3DRowHeading(title: "Cast & Crew").padding(.horizontal, Glass3DTokens.Space.pageWide)
                 ArrowScrollRow(ids: Array(people.indices), itemWidth: CastTile.width(castSize)) { i in
-                    NavigationLink(value: PersonRef(id: people[i].Id, name: people[i].Name)) { ClassicCastTile(p: people[i]) }
-                        .buttonStyle(.plainHand).accessibilityLabel("Show everything with \(people[i].Name)")   // no tooltip on actors
+                    let p = people[i].person
+                    HStack(alignment: .top, spacing: Glass3DTokens.DetailText.lineGap) {
+                        if people[i].startsGroup, let label = people[i].group.label {
+                            CastGroupDivider(label: label, height: ClassicCastTile.photoSize(castSize).height)
+                        }
+                        NavigationLink(value: PersonRef(id: p.Id, name: p.Name)) { ClassicCastTile(p: p) }
+                            .buttonStyle(.plainHand).accessibilityLabel("Show everything with \(p.Name)")   // no tooltip on actors
+                    }
                 }
             }
         }

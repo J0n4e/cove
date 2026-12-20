@@ -63,8 +63,12 @@ struct WatchTogetherButton: View {
     /// Resume position in seconds (the group starts there)
     let start: Double
     let classic: Bool
+    /// A collection page (beta 16): its films; the group plays them as a queue from the Resume film
+    var films: [Item]? = nil
     var body: some View {
-        WatchTogetherInner(service: emby.syncPlay, item: item, start: start, classic: classic, isJellyfin: emby.isJellyfin)
+        let g = films.flatMap { f in item.flatMap { CollectionPlay.groupStart(collection: $0, films: f, position: { emby.showsResume($0) ? emby.resumeAt($0) : 0 }) } }
+        WatchTogetherInner(service: emby.syncPlay, item: item, start: g?.start ?? start, classic: classic, isJellyfin: emby.isJellyfin,
+                           films: films ?? [], collection: g?.queue, playCollection: { [emby] q, s in emby.playCollection(q, start: s) })
     }
 }
 
@@ -74,16 +78,20 @@ private struct WatchTogetherInner: View {
     let start: Double
     let classic: Bool
     let isJellyfin: Bool
+    var films: [Item] = []
+    var collection: CollectionQueue? = nil
+    var playCollection: (@MainActor (CollectionQueue, Double) -> Void)? = nil
     @State private var open = false
 
     var body: some View {
-        if isJellyfin, service.syncPlayAvailable, let item, item.playable {
+        if CollectionPlay.watchTogetherShown(isJellyfin: isJellyfin, syncPlay: service.syncPlayAvailable, item: item, films: films),
+           let item, !item.isBox || collection != nil {
             Button { open.toggle() } label: { label }
                 .buttonStyle(HoverButton())
                 .helpLabel("Watch together")
                 .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                     SyncPlayGroupPicker(group: service.group, service: service, item: item, start: start,
-                                        classic: classic) { open = false }
+                                        classic: classic, collection: collection, playCollection: playCollection) { open = false }
                 }
         }
     }
@@ -108,6 +116,10 @@ struct SyncPlayGroupPicker: View {
     let item: Item?
     let start: Double
     let classic: Bool
+    /// Collection page: New group / Play for the group use the collection queue, never a single item
+    var collection: CollectionQueue? = nil
+    /// Plays the collection for the group (Emby.playCollection, which sends the queue when in a group)
+    var playCollection: (@MainActor (CollectionQueue, Double) -> Void)? = nil
     let done: () -> Void
 
     var canCreate: Bool { service.syncPlayAccess == "CreateAndJoinGroups" }
@@ -120,6 +132,13 @@ struct SyncPlayGroupPicker: View {
                     Button { Task { await group.leave() }; done() } label: {
                         Text("Leave").spFont(classic, 13, weight: .semibold).modifier(SyncPlayPill(classic: classic, height: 28))
                     }.buttonStyle(HoverButton())
+                }
+                if let q = collection, playCollection != nil {
+                    // Already in a group: the collection for everyone, from the Resume film (as Play collection does)
+                    Button { playCollection?(q, start); done() } label: {
+                        Label("Play collection for the group", systemImage: "play.fill").spFont(classic, 13, weight: .semibold)
+                            .modifier(SyncPlayPill(classic: classic))
+                    }.buttonStyle(HoverButton()).helpLabel("Play this collection for everyone in the group")
                 }
             } else if group.state == .joining {
                 HStack(spacing: Glass3DTokens.Space.s) { ProgressView().controlSize(.small); Text("Joining…").spFont(classic, 13).foregroundColor(.secondary) }
@@ -140,12 +159,17 @@ struct SyncPlayGroupPicker: View {
                     Button {
                         let name = SyncPlayGroup.defaultName(user: service.userName)
                         let ticks = Int64(max(0, start) * SyncPlayGroup.ticksPerSecond)
-                        Task { await group.create(name: name, itemId: item?.Id, startTicks: ticks) }
+                        if let q = collection {
+                            CollectionPlay.groupQueue = q   // the group's playback stays in collection mode here
+                            Task { await group.create(name: name, itemId: nil, startTicks: ticks, queue: q.ids, index: q.index) }
+                        } else {
+                            Task { await group.create(name: name, itemId: item?.Id, startTicks: ticks) }
+                        }
                         done()
                     } label: {
                         Label("New group", systemImage: "plus").spFont(classic, 13, weight: .semibold)
                             .modifier(SyncPlayPill(classic: classic))
-                    }.buttonStyle(HoverButton()).helpLabel("Start a group with this video")
+                    }.buttonStyle(HoverButton()).helpLabel(collection == nil ? "Start a group with this video" : "Start a group with this collection")
                 }
             }
         }

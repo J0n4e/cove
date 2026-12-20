@@ -19,6 +19,13 @@ final class ServerSubtitleFilesModel: ObservableObject {
     @Published var confirm: Int?
     @Published var busy: Set<Int> = []
     @Published var rowError: [Int: String] = [:]
+    /// Server Repair (Glass3DServerSubtitleRepair.swift): the account is an administrator (nil = unknown yet)
+    @Published var isAdmin: Bool?
+    /// The file whose Repair panel is open
+    @Published var repairOpen: Int?
+    @Published var backups: [RepairBackup] = []
+    @Published var busyBackup: String?
+    @Published var backupError: [String: String] = [:]
 
     init(item: Item, emby: Emby, onChange: @escaping () -> Void) {
         self.item = item; self.emby = emby; self.onChange = onChange
@@ -33,6 +40,7 @@ final class ServerSubtitleFilesModel: ObservableObject {
         }
         if let rec { files = SubtitleFilesAPI.externalFiles(rec); loadError = nil } else { loadError = err }
         loaded = true
+        await loadServerRepairState()
         DebugLog.write("subs: server lists \(files.count) external subtitle file(s) for \(item.id)")
     }
 
@@ -71,17 +79,23 @@ struct ServerSubtitleFilesSection: View {
     var body: some View {
         let shown = SubtitleFilesAPI.others(files.files, bazarrPaths: bazarrPaths ?? [])
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-            Text(bazarrPaths == nil ? "Subtitle files" : "Other subtitle files").cvFont(13, weight: .semibold)
+            // Small caps section heading, as Bazarr's own sections (owner, beta 6)
+            Text((bazarrPaths == nil ? "Subtitle files" : "Other files on the server").uppercased())
+                .cvFont(11, weight: .semibold).kerning(Glass3DTokens.DetailText.chipKerning * 2)
+                .foregroundColor(Glass3DTokens.Grey.secondary)
             if !files.loaded {
                 SkeletonShimmer().frame(height: 44).skeletonCrossfade()
             } else if let e = files.loadError {
-                Text(e).cvFont(12).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
+                SubtitleMessageCard(symbol: "exclamationmark.triangle.fill", tint: Glass3DTokens.Status.warning,
+                                    title: "Couldn't read the server's list", text: e)
             } else if shown.isEmpty {
                 Text(bazarrPaths == nil ? "The server lists no subtitle files next to this video."
                                         : "None: the server lists no other subtitle files for this video.")
                     .cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
             }
-            ForEach(shown) { f in ServerSubtitleFileRow(files: files, file: f) }
+            ForEach(shown) { f in
+                ServerSubtitleFileRow(files: files, file: f)
+            }
         }
     }
 }
@@ -93,28 +107,32 @@ private struct ServerSubtitleFileRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
             HStack(spacing: Glass3DTokens.Space.m) {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
                     Text(file.fileName).cvFont(13, weight: .semibold).lineLimit(1).truncationMode(.middle).help(file.path)
-                    Text(detail).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                    if let b = RepairBackupStore.serverBackup(for: file.path, in: files.backups) {
+                        Text(RepairMethod.badge(b.method)).cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
+                    }
+                    // LANGUAGE · FORMAT · EXTERNAL (+ HI / FORCED) as chips (owner, beta 6)
+                    HStack(spacing: Glass3DTokens.Space.xs) {
+                        ForEach(SubtitleFilesAPI.chips(file), id: \.self) { DetailFactChip(text: $0) }
+                    }.help(file.title)
                 }
                 Spacer(minLength: Glass3DTokens.Space.s)
                 if files.busy.contains(file.index) { Spinner().controlSize(.small) }
+                ServerRepairButton(files: files, file: file)   // Repair… or the one-line reason it's not offered
                 Button { files.confirm = files.confirm == file.index ? nil : file.index } label: { Image(systemName: "trash") }
                     .buttonStyle(GlassButtonStyle(.secondary))
                     .help("Delete this subtitle file on the server")
                     .disabled(files.busy.contains(file.index))
             }
             if files.confirm == file.index { ServerSubtitleDeleteConfirm(files: files, file: file) }
+            if files.repairOpen == file.index { ServerSubtitleRepairPanel(files: files, file: file) }
             if let e = files.rowError[file.index] {
                 Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
             }
         }
         .itemAdminCard()
         .focusEffectDisabled()
-    }
-
-    private var detail: String {
-        [file.title, file.hi ? "HI" : "", file.forced ? "Forced" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -154,6 +172,7 @@ struct SubtitleFilesWindowView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
                 ItemAdminHeader(title: "Subtitles", subtitle: files.item.Name)
+                ServerSubtitleRepairBackupsSection(files: files)
                 ServerSubtitleFilesSection(files: files)
                 HStack(spacing: Glass3DTokens.Space.s) {
                     Text(SubtitleFilesAPI.connectNote).cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
@@ -165,6 +184,29 @@ struct SubtitleFilesWindowView: View {
         }
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
-        .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil)
+        .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil || files.repairOpen != nil || files.busyBackup != nil)
+    }
+}
+
+/// One message in the subtitle windows (owner, beta 6): a small tinted icon tile, a bold title and a grey line,
+/// left-aligned in a card. Used for "Not in Bazarr", "Nothing found" and load/search errors.
+struct SubtitleMessageCard: View {
+    let symbol: String
+    var tint: Color = Glass3DTokens.Status.warning
+    let title: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Glass3DTokens.Space.m) {
+            Image(systemName: symbol).cvFont(15, weight: .bold).foregroundColor(tint)
+                .frame(width: 34, height: 34)
+                .background(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.row, style: .continuous).fill(tint.opacity(0.2)))
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+                Text(title).cvFont(14, weight: .bold)
+                Text(text).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .itemAdminCard()
     }
 }

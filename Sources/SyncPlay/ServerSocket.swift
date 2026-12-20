@@ -15,10 +15,9 @@ protocol SocketTransport: AnyObject {
 }
 
 /// True for the first caller only (thread-safe).
-final class OnceFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-    func claim() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
+final class OnceFlag: Sendable {
+    private let done = Locked(false)
+    func claim() -> Bool { done.withLock { d in if d { return false }; d = true; return true } }
 }
 
 final class URLSessionSocketTransport: SocketTransport {
@@ -54,6 +53,7 @@ final class URLSessionSocketTransport: SocketTransport {
     }
 
     /// Reports the end of the WebSocket handshake: nil when it opened, else the error.
+    // @unchecked: only an immutable closure; the caller makes it thread-safe (OnceFlag)
     private final class OpenDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
         let done: (Error?) -> Void
         init(_ done: @escaping (Error?) -> Void) { self.done = done }
@@ -199,7 +199,7 @@ struct SocketEnvelope: Decodable {
 @MainActor
 final class ServerSocket {
     /// Jellyfin's WebSocketLostTimeout (SessionWebSocketListener), used until the server says otherwise.
-    static let defaultTimeout = 60
+    nonisolated static let defaultTimeout = 60
     static let keepAliveText = #"{"MessageType":"KeepAlive"}"#
 
     /// 1, 2, 4 … seconds, at most 60.

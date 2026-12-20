@@ -33,6 +33,28 @@ final class CleanupTests: XCTestCase {
         return Array(map.values)
     }
 
+    /// Fixture JSON → the dictionary merge and the parsed-row merge make the same decisions.
+    func testUserRowsMergeMatchesDictionaryMerge() throws {
+        let json = """
+        {"Items":[{"Id":"m","UserData":{"Played":true,"PlayCount":3,"LastPlayedDate":"2026-01-02T03:04:05Z"}},
+                  {"UserData":{"Played":true}},
+                  {"Id":"x","UserData":{"Played":true}},
+                  {"Id":"s","RecursiveItemCount":10,"UserData":{"UnplayedItemCount":4,"PlaybackPositionTicks":50}},
+                  {"Id":"m","UserData":{"Played":false,"PlaybackPositionTicks":7}}],"TotalRecordCount":5}
+        """
+        let rows = Cleanup.page(Data(json.utf8)).items
+        let parsed = Cleanup.userRows(rows, user: ann)
+        XCTAssertEqual(parsed.map(\.id), ["m", "x", "s", "m"])
+        var a: [String: CleanupItem] = [:], b: [String: CleanupItem] = [:]
+        for m in [meta("m", size: 1), meta("s", "Series")] { let i = Cleanup.item(m, libraryId: "L")!; a[i.id] = i; b[i.id] = i }
+        Cleanup.merge(rows, user: ann, into: &a); Cleanup.merge(rows, user: bob, into: &a)
+        Cleanup.merge(parsed, user: ann, into: &b); Cleanup.merge(Cleanup.userRows(rows, user: bob), user: bob, into: &b)
+        XCTAssertEqual(Set(a.keys), ["m", "s"]); XCTAssertEqual(Set(b.keys), ["m", "s"])
+        for k in a.keys { XCTAssertEqual(a[k]!.entries, b[k]!.entries) }
+        XCTAssertEqual(b["m"]!.entries.map(\.user.id), ["a", "b"])       // last row per user wins
+        XCTAssertEqual(b["m"]!.entries.first?.played, false)
+    }
+
     func testAggregationMoviesAndPartialSeries() {
         let items = build([meta("m", size: 100), meta("s", "Series")],
                           [(ann, [ud("m", played: true, count: 2, last: now), ud("s", unplayed: 4, total: 10)]),

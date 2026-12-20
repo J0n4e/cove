@@ -80,10 +80,12 @@ enum CastStream {
         return h == "localhost" || h == "::1" || h == "[::1]" || h.hasPrefix("127.") || h == "0.0.0.0" || h.hasSuffix(".localhost")
     }
 
-    /// The server's HLS stream for the TV. `keyName`: api_key (Emby) / ApiKey (Jellyfin).
+    /// The server's HLS stream. `keyName`: api_key (Emby) / ApiKey (Jellyfin). It carries the token, so the TV
+    /// only gets it on the relay fallback (CastRelay.swift); normally Cove relays it with the token in headers.
+    /// `allowLocal`: a localhost server is fine when this Mac relays the stream.
     static func url(server: String, token: String, keyName: String, deviceId: String, playSessionId: String,
-                    req: CastRequest, profile: CastProfile) -> Result<URL, CastError> {
-        if isLocalOnly(server) { return .failure(.localServer) }
+                    req: CastRequest, profile: CastProfile, allowLocal: Bool = false) -> Result<URL, CastError> {
+        if isLocalOnly(server), !allowLocal { return .failure(.localServer) }
         let base = server.hasSuffix("/") ? String(server.dropLast()) : server
         guard var c = URLComponents(string: "\(base)/Videos/\(req.itemId)/master.m3u8") else { return .failure(.badServer) }
         var q: [URLQueryItem] = [

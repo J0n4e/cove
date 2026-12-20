@@ -44,13 +44,13 @@ struct NewMediaSession: Equatable {
 final class NewMediaService: ObservableObject {
     static let shared = NewMediaService()
     /// Every 10 minutes
-    static let pollInterval: TimeInterval = 600
+    nonisolated static let pollInterval: TimeInterval = 600
     /// Socket news waits this long for more items (a season copied in arrives as many messages)
     static let socketDelay: TimeInterval = 30
     /// At most this many socket ids are looked up per round
     static let maxSocketIds = 30
     /// While Cove Helper's New Items feed is live the poll is only a safety net (never switched off)
-    static let helperPollInterval: TimeInterval = 1800
+    nonisolated static let helperPollInterval: TimeInterval = 1800
 
     /// The poll's wait: 10 min as always, 30 min while the helper feed is live.
     nonisolated static func pollInterval(helperFeed: Bool) -> TimeInterval { helperFeed ? helperPollInterval : pollInterval }

@@ -73,9 +73,9 @@ final class PlayCollectionTests: XCTestCase {
     }
 
     func testCreditsStartFallsBackToFiveMinutes() {
-        XCTAssertEqual(CollectionPlay.creditsStart(marker: nil, duration: 7_200), 6_900)
-        XCTAssertEqual(CollectionPlay.creditsStart(marker: 8_000, duration: 7_200), 6_900)   // marker past the end
-        XCTAssertEqual(CollectionPlay.creditsStart(marker: 0, duration: 7_200), 6_900)
+        XCTAssertEqual(CollectionPlay.creditsStart(marker: nil, duration: 7_200), 6_624)
+        XCTAssertEqual(CollectionPlay.creditsStart(marker: 8_000, duration: 7_200), 6_624)   // marker past the end
+        XCTAssertEqual(CollectionPlay.creditsStart(marker: 0, duration: 7_200), 6_624)
     }
 
     func testShortFilmNeverBeforeHalf() {
@@ -86,8 +86,8 @@ final class PlayCollectionTests: XCTestCase {
     func testCardShowsFromTheCredits() {
         let show = { (t: Double, m: Double?) in
             CollectionPlay.showUpNext(hasNext: true, cancelled: false, time: t, duration: 7_200, marker: m) }
-        XCTAssertFalse(show(6_800, nil))
-        XCTAssertTrue(show(6_900, nil))
+        XCTAssertFalse(show(6_600, nil))
+        XCTAssertTrue(show(6_624, nil))
         XCTAssertTrue(show(6_500, 6_500))
         XCTAssertFalse(show(7_199.8, nil))
         XCTAssertFalse(CollectionPlay.showUpNext(hasNext: false, cancelled: false, time: 7_000, duration: 7_200, marker: nil))

@@ -30,7 +30,7 @@ final class GridSpacingAZTests: XCTestCase {
 
     func testPosterRadiusMatchesCastCards() {
         XCTAssertEqual(PosterLook().radius, Glass3DTokens.Radius.poster)
-        XCTAssertEqual(Glass3DTokens.Radius.poster, Glass3DTokens.Radius.castCard)
+        XCTAssertEqual(Glass3DTokens.Radius.poster, 10)   // cast cards moved to 12 pt (v1.20.5); posters unchanged
     }
 
     func testDoubleShadowTokens() {

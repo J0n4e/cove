@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Settings → Home & Libraries: Your libraries (list + the selected row's options), Home, Posters, Movie & show
+// Settings → Home & Libraries: Your libraries (list + the selected row's options), Home (incl. taste recommendations), Posters, Movie & show
 // pages; Advanced: banner navigation / refresh, other sections, caption alignment, season / episode layouts,
 // descriptions, More Like This, Cast & Crew and the layout new libraries open with.
 
@@ -38,6 +38,7 @@ private struct HomeCard: View {
                 .settingsAnchor("upNext")
             PrefRow(label: "Also show", hint: "In the sidebar or top bar") { Toggle("Recently Added", isOn: $showRecent) }
                 .settingsAnchor("showRecent")
+            TasteSettingsRows()
         }
     }
 }

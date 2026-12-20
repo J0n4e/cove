@@ -328,8 +328,8 @@ final class SavedViewsTests: XCTestCase {
         XCTAssertTrue(try SettingsSource.all().contains("SavedViewOrder.visibleRows"))
         XCTAssertTrue(try SettingsSource.all().contains("SavedViewOrder.merge"))
         XCTAssertTrue(try SettingsSource.all().contains("SavedViewOrder.hiddenNote"))
-        XCTAssertTrue(try src("Sources/Emby.swift").contains("SavedViewQuery("))
-        XCTAssertTrue(try src("Sources/Emby.swift").contains("AddedWithin.serverParams"))
+        XCTAssertTrue(try src("Sources/Emby+Library.swift").contains("SavedViewQuery("))
+        XCTAssertTrue(try src("Sources/Emby+Library.swift").contains("AddedWithin.serverParams"))
         XCTAssertNotNil(HelpTopics.all.first { $0.id == "saved-views" })
     }
 }

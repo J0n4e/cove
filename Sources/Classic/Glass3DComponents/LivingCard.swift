@@ -129,6 +129,7 @@ extension LivingCardMath.RGB {
 
 /// Each poster's glow colour, sampled once off the main thread from a tiny copy of the picture and kept per item id.
 /// Only asked while a poster is hovered in Living card mode.
+// @unchecked: NSCache is thread-safe but not marked Sendable; everything else is immutable
 final class LivingCardAccent: @unchecked Sendable {
     static let shared = LivingCardAccent()
     private final class Box { let rgb: LivingCardMath.RGB?; init(_ r: LivingCardMath.RGB?) { rgb = r } }

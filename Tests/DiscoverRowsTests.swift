@@ -127,8 +127,10 @@ final class DiscoverRowsTests: XCTestCase {
     }
 
     @MainActor func testStoreClearedOnSignOutAndServerRemoval() throws {
-        let emby = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/Emby.swift"), encoding: .utf8)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let emby = try ["Sources/Emby+Auth.swift", "Sources/Emby+Servers.swift"].map {
+            try String(contentsOf: root.appendingPathComponent($0), encoding: .utf8)
+        }.joined(separator: "\n")
         XCTAssertEqual(emby.components(separatedBy: "NotInterestedStore.shared.removeServer(").count - 1, 2,
                        "logout() and removeServer(_:) both clear the server's Not interested list")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ni-\(UUID().uuidString).json")

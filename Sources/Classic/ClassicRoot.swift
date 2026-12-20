@@ -80,6 +80,8 @@ struct ClassicHomeView: View {
     private var navOrder: String { navStore.order(server: emby.server, libIds: emby.libs.map(\.id)) }
     @ObservedObject private var savedViews = SavedViewStore.shared
     @ObservedObject private var discoverSection = DiscoverSectionStore.shared   // Discover's name / shown, per server
+    @AppStorage(NavArranger.favoritesKey) private var showFavorites = true   // Settings' Sidebar boxes (also Hide)
+    @AppStorage(NavArranger.activityKey) private var showNowPlaying = true
 
     @AppStorage(ToolbarStyle.key) private var toolbarStyleRaw = ToolbarStyle.defaultValue.rawValue
     var toolbarStyle: ToolbarStyle { ToolbarStyle(raw: toolbarStyleRaw) }
@@ -102,16 +104,19 @@ struct ClassicHomeView: View {
 
     /// Favorites or Activity in the sidebar, wherever Settings → Home & Libraries placed it.
     @ViewBuilder func sideSection(_ id: String) -> some View {
-        if id == NavOrder.favorites { sideRow("Favorites", "heart.fill", "favorites") }
+        if id == NavOrder.favorites { if showFavorites { sideRow("Favorites", "heart.fill", "favorites").navArrangeable("favorites", .sidebar) } }
         else if id == NavOrder.discover {
             if discoverSection.shown(server: emby.server) {
                 sideRow(discoverSection.title(server: emby.server), DiscoverSection.icon, DiscoverSection.navId)
+                    .navArrangeable(DiscoverSection.navId, .sidebar)
             }
         }
-        else if id == NavOrder.nowPlaying {
+        else if id == NavOrder.nowPlaying && showNowPlaying {
             // Clean: markers on the icon. Classic: the count at the row end and the unread dot in the row.
-            if toolbarStyle.markersOnIcon { sideRow(ActivitySection.title, ActivitySection.icon, "nowplaying", badge: activeCount, activity: true) }
-            else { sideRow(ActivitySection.title, ActivitySection.icon, "nowplaying", badge: activeCount).modifier(ActivityUnreadDot(inset: 7)) }
+            Group {
+                if toolbarStyle.markersOnIcon { sideRow(ActivitySection.title, ActivitySection.icon, "nowplaying", badge: activeCount, activity: true) }
+                else { sideRow(ActivitySection.title, ActivitySection.icon, "nowplaying", badge: activeCount).modifier(ActivityUnreadDot(inset: 7)) }
+            }.navArrangeable("nowplaying", .sidebar)
         }
     }
 
@@ -119,8 +124,8 @@ struct ClassicHomeView: View {
     @ViewBuilder func sideEntry(_ e: NavEntry) -> some View {
         switch e {
         case .section(let id): sideSection(id)
-        case .library(let lib): if lib.visible { sideRow(lib.title, icon(lib), lib.id) }
-        case .view(let v, _): sideRow(v.name, v.icon, SavedViewNav.id(v)).savedViewMenu(v)
+        case .library(let lib): if lib.visible { sideRow(lib.title, icon(lib), lib.id).navArrangeable(lib.id, .sidebar) }
+        case .view(let v, _): sideRow(v.name, v.icon, SavedViewNav.id(v)).navArrangeable(SavedViewNav.id(v), .sidebar, view: v)
         }
     }
 
@@ -165,6 +170,7 @@ struct ClassicHomeView: View {
                     ForEach(entries.dropFirst(top)) { e in sideEntry(e) }
                 }.padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, Glass3DTokens.Space.s)
             }
+            .navArrangeMenu()   // empty space: Show hidden…, Reset order (rows: drag up/down, right-click, NavDragReorder.swift)
             .navigationSplitViewColumnWidth(min: 180, ideal: 215, max: 280)
             .safeAreaInset(edge: .top) {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
@@ -446,6 +452,8 @@ struct ClassicTopNavButtons: View {
     @ObservedObject private var nav = ClassicNavState.shared
     @ObservedObject private var savedViews = SavedViewStore.shared
     @ObservedObject private var discoverSection = DiscoverSectionStore.shared   // Discover's name / shown, per server
+    @AppStorage(NavArranger.favoritesKey) private var showFavorites = true   // Settings' Sidebar boxes (also Hide)
+    @AppStorage(NavArranger.activityKey) private var showNowPlaying = true
     @AppStorage("topBarLabels") private var labels = "both"   // Settings → General: "both", "names" or "icons"
     /// Width the sections may use (0 = not measured yet: show all)
     var available: CGFloat = 0
@@ -461,13 +469,13 @@ struct ClassicTopNavButtons: View {
         for e in SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server) {
             switch e {
             case .section(let id):
-                if id == NavOrder.favorites { out.append(Entry(id: "favorites", title: "Favorites", icon: "heart.fill")) }
+                if id == NavOrder.favorites { if showFavorites { out.append(Entry(id: "favorites", title: "Favorites", icon: "heart.fill")) } }
                 else if id == NavOrder.discover {
                     if discoverSection.shown(server: emby.server) {
                         out.append(Entry(id: DiscoverSection.navId, title: discoverSection.title(server: emby.server), icon: DiscoverSection.icon))
                     }
                 }
-                else if id == NavOrder.nowPlaying { out.append(Entry(id: "nowplaying", title: ActivitySection.title, icon: ActivitySection.icon)) }
+                else if id == NavOrder.nowPlaying && showNowPlaying { out.append(Entry(id: "nowplaying", title: ActivitySection.title, icon: ActivitySection.icon)) }
             case .library(let lib):
                 if lib.visible { out.append(Entry(id: lib.id, title: lib.title, icon: LibraryIcon.symbol(kind: lib.kind, name: lib.name))) }
             case .view(let v, _):
@@ -494,12 +502,13 @@ struct ClassicTopNavButtons: View {
             .tabPillAnchor(e.id)   // the bar's gliding capsule sits at this frame when selected (TabPillGlide)
     }
 
-    func item(_ e: Entry) -> some View {
-        Button { select(e.id) } label: { barLabel(e) }
+    @ViewBuilder func item(_ e: Entry) -> some View {
+        let button = Button { select(e.id) } label: { barLabel(e) }
             .buttonStyle(.plainHand)
             .tip(labels == "icons" ? e.title : "")   // names show on hover when only icons are shown
             .focusEffectDisabled()   // no blue keyboard-focus ring around a section
-            .savedViewMenu(e.view)   // a saved view's tab: Edit…, Rename…, Delete…
+        // Home stays first; the others drag left/right, drag down to hide, right-click (a saved view's own items too)
+        if e.id == "home" { button } else { button.navArrangeable(e.id, .bar, view: e.view) }
     }
 
     var body: some View {
@@ -519,6 +528,7 @@ struct ClassicTopNavButtons: View {
         .padding(Glass3DTokens.Space.xs)
         .frame(height: Glass3DTokens.Toolbar.barHeight)
         .modifier(ToolbarBarSurface())   // steady tinted glass + hairline (macOS 26 and 14/15)
+        .navArrangeMenu()   // empty bar space: Show hidden…, Reset order
         // Off-screen copies of every section (and More) at their natural width, for the split above
         .background {
             HStack(spacing: 0) {

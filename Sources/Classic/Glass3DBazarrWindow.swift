@@ -21,7 +21,7 @@ enum BazarrWindow {
             model.repair.openRunningRepair()   // a repair running / ready in the background for this title
             emby.toast = nil
             ItemAdminWindows.show(id(item), title: "Subtitles \u{2014} \(item.Name)",
-                                  size: NSSize(width: 640, height: model.preferredHeight), emby: emby,
+                                  size: NSSize(width: 640, height: model.preferredHeight), emby: emby, fitsContent: true,
                                   BazarrWindowView(model: model))
         }
     }
@@ -51,6 +51,9 @@ final class BazarrWindowModel: ObservableObject {
     @Published var busy: Set<String> = []
     @Published var rowError: [String: String] = [:]
     @Published var notice: String?
+    /// Not in Bazarr → "Sync Bazarr now": nil = not started, true = syncing, false = still not found
+    @Published var resyncing: Bool?
+    private var resyncTask: Task<Void, Never>?
 
     // Sync / translate choices
     @Published var references: [BazarrSyncReference] = []
@@ -74,9 +77,11 @@ final class BazarrWindowModel: ObservableObject {
 
     var anyBusy: Bool { !busy.isEmpty || searching }
 
-    /// Compact: sized to what is listed (the window clamps it to the screen).
+    /// The first guess before the content is measured; afterwards the window follows the measured content
+    /// (BazarrWindowView → ItemAdminWindows.fit), growing and shrinking with it.
     var preferredHeight: CGFloat {
-        if case .notFound = phase { return 300 }
+        // Not in Bazarr: header + the message card + the server's files, so there's no empty gap and no scrollbar
+        if case .notFound = phase { return CGFloat(BazarrWindowText.notFoundHeight(files: serverFiles.files.count)) }
         let base: Int = 330 + 52 * max(1, subs.count) + (missing.isEmpty ? 0 : 24) + (foreign > 0 ? 24 : 0)
         let others: Int = 52 * serverFiles.files.count   // Other subtitle files (Glass3DSubtitleFiles.swift)
         return CGFloat(base + others)
@@ -85,7 +90,10 @@ final class BazarrWindowModel: ObservableObject {
     func load() async {
         let m = await BazarrStore.shared.match(item, emby: emby)
         guard let t = m.target else {
-            if case .notFound(let why) = m { phase = .notFound(why) }
+            if case .notFound(let why) = m {
+                DebugLog.write("bazarr: \(item.id) not matched: \(why)")   // the technical reason (IMDb id …) stays in the log
+                phase = .notFound(why)
+            }
             return
         }
         target = t
@@ -194,9 +202,20 @@ final class BazarrWindowModel: ObservableObject {
     /// "Romanian" for the toast while Bazarr translates.
     var translateName: String { languages.first { $0.code2 == translateTo }?.name ?? translateTo }
 
+    /// Translate runs in TranslateQueue (outlives the window): progress under the row, result when Bazarr is done.
     func translate(_ s: BazarrSubtitle) {
         guard let t = target else { return }
-        perform(s.id, .translate, BazarrAPI.translate(t, s, to: translateTo), job: (s.path, s.code2, translateTo))
+        guard let req = BazarrAPI.translate(t, s, to: translateTo) else {
+            rowError[s.id] = "This subtitle can't be changed from Cove."; return
+        }
+        let lang = translateTo, name = translateName
+        busy.insert(s.id); rowError[s.id] = nil; notice = nil
+        Task { @MainActor in
+            let err = await TranslateQueue.shared.start(item: item, emby: emby, sub: s, req: req, language: lang,
+                                                        languageName: name, onChange: onChange)
+            busy.remove(s.id)
+            if let err { rowError[s.id] = err } else { open = nil }
+        }
     }
 
     /// Only after the confirmation; the request is nil (nothing sent) for a file outside the title's folder.
@@ -228,7 +247,37 @@ final class BazarrWindowModel: ObservableObject {
     }
 
     /// The window closed: stop waiting for Bazarr's jobs (Bazarr itself carries on).
+    /// Not in Bazarr → "Sync Bazarr now": Bazarr re-reads its source (Radarr / Sonarr, fed by nexcrate), then the
+    /// title is matched again every 5 s for up to 60 s. Found → the normal window; else the "still not" line.
+    func syncBazarrNow() {
+        guard resyncing != true else { return }
+        resyncing = true
+        let series = isSeriesTitle
+        resyncTask = Task { @MainActor in
+            if let err = await conn.run(BazarrAPI.runSyncTask(series: series), .load) {
+                DebugLog.write("bazarr: sync now failed to start")
+                notice = err; resyncing = false; return
+            }
+            let start = Date()
+            for _ in 0..<BazarrWindowText.resyncAttempts() {
+                try? await Task.sleep(nanoseconds: UInt64(BazarrWindowText.resyncInterval * 1_000_000_000))
+                if Task.isCancelled { return }
+                BazarrStore.shared.forgetTitles(series: series)
+                let m = await BazarrStore.shared.match(item, emby: emby)
+                if m.target != nil {
+                    DebugLog.write(BazarrWindowText.resyncLog(series: series, found: true, seconds: Int(Date().timeIntervalSince(start))))
+                    resyncing = nil
+                    await load()   // the normal ready window
+                    return
+                }
+            }
+            DebugLog.write(BazarrWindowText.resyncLog(series: series, found: false, seconds: Int(Date().timeIntervalSince(start))))
+            resyncing = false
+        }
+    }
+
     func cancelActions() {
+        resyncTask?.cancel()
         for t in actionTasks.values { t.cancel() }
         actionTasks = [:]
     }
@@ -236,6 +285,20 @@ final class BazarrWindowModel: ObservableObject {
     func cancelSearch() {
         searchTask?.cancel(); searchTask = nil
         searching = false
+    }
+
+    var isSeriesTitle: Bool { item.isEpisode || item.isSeries }
+
+    /// "Aliens (1986)" / "Show · S1:E2 · Pilot" under the window's title.
+    var subtitleLine: String {
+        BazarrWindowText.subtitle(name: item.Name, year: item.ProductionYear, seriesName: item.isEpisode ? item.SeriesName : nil,
+                                  season: item.ParentIndexNumber, episode: item.IndexNumber)
+    }
+
+    /// The Not in Bazarr card's line (nexcrate named when it's connected in cove, else Radarr / Sonarr).
+    func notFoundText(_ why: String) -> String {
+        BazarrWindowText.notFoundMessage(why: why, title: item.isEpisode ? (item.SeriesName ?? item.Name) : item.Name,
+                                         series: isSeriesTitle, nexcrate: NexcrateConnection.shared.configured)
     }
 
     func languageName(_ code2: String) -> String {
@@ -249,14 +312,18 @@ struct BazarrWindowView: View {
     @ObservedObject var model: BazarrWindowModel
 
     var body: some View {
-        ScrollView {
+        let windowId = BazarrWindow.id(model.item)
+        return ScrollView {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
-                ItemAdminHeader(title: "Subtitles", subtitle: model.item.Name)
+                ItemAdminHeader(title: "Subtitles", subtitle: model.subtitleLine)
                 switch model.phase {
                 case .loading: SkeletonShimmer().frame(height: 120).skeletonCrossfade()
                 case .notFound(let why):
-                    EmptyState(symbol: "questionmark.folder", title: "Not in Bazarr", message: why, compact: true)
-                        .frame(maxWidth: .infinity)
+                    // One left-aligned card instead of the big centred icon + repeated heading (owner, beta 6)
+                    SubtitleMessageCard(symbol: "exclamationmark", title: "Not in Bazarr",
+                                        text: model.resyncing == false ? BazarrWindowText.stillMissing : model.notFoundText(why))
+                    BazarrResyncRow(model: model)
+                    ServerSubtitleRepairBackupsSection(files: model.serverFiles)
                     ServerSubtitleFilesSection(files: model.serverFiles, bazarrPaths: [])
                 case .ready:
                     SubtitleRepairBackupsSection(model: model, repair: model.repair)
@@ -267,13 +334,47 @@ struct BazarrWindowView: View {
                 }
             }
             .padding(.horizontal, Glass3DTokens.Space.xxl).padding(.bottom, Glass3DTokens.Space.xxl)
+            // The real content height: the window grows and shrinks with it (backup card, repair panel, lists)
+            .background(GeometryReader { g in Color.clear.preference(key: BazarrContentHeightKey.self, value: g.size.height) })
+        }
+        .modifier(BazarrTranslateReload(model: model))
+        .onPreferenceChange(BazarrContentHeightKey.self) { h in
+            Task { @MainActor in ItemAdminWindows.fit(windowId, contentHeight: h) }
         }
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
         .dropdownLayer()
-        .keepsWindowOpen(model.anyBusy || model.open != nil || !model.serverFiles.busy.isEmpty || model.serverFiles.confirm != nil)
+        .keepsWindowOpen(model.anyBusy || model.open != nil || !model.serverFiles.busy.isEmpty || model.serverFiles.confirm != nil
+                         || model.serverFiles.repairOpen != nil || model.serverFiles.busyBackup != nil)
         .modifier(BazarrWindowLifecycle(model: model))
     }
+}
+
+/// "Sync Bazarr now" under the Not in Bazarr card (beta 13).
+private struct BazarrResyncRow: View {
+    @ObservedObject var model: BazarrWindowModel
+    var body: some View {
+        HStack(spacing: Glass3DTokens.Space.s) {
+            Button("Sync Bazarr now") { model.syncBazarrNow() }
+                .buttonStyle(GlassButtonStyle(.secondary))
+                .disabled(model.resyncing == true)
+                .help("Ask Bazarr to read its \(model.isSeriesTitle ? "shows" : "films") again, then look for this title")
+            if model.resyncing == true {
+                Spinner().controlSize(.small)
+                Text(BazarrWindowText.syncing).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+            }
+            if let n = model.notice, model.resyncing == false {
+                Text(n).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .keepsWindowOpen(model.resyncing == true)
+    }
+}
+
+private struct BazarrContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// Counts the window as open (live fallback checks) and reloads the list when Bazarr announces a change.
@@ -293,6 +394,7 @@ private struct BazarrWindowLifecycle: ViewModifier {
 /// The subtitle files in the title's folder.
 private struct BazarrFilesSection: View {
     @ObservedObject var model: BazarrWindowModel
+    @ObservedObject var translations = TranslateQueue.shared
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
             BazarrSectionTitle(text: "Subtitle files")
@@ -300,8 +402,13 @@ private struct BazarrFilesSection: View {
                 Text("No subtitle files next to this video.").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
             }
             ForEach(model.subs) { s in BazarrSubtitleRow(model: model, sub: s) }
-            if let line = BazarrMatcher.missingLine(model.missing) {
-                Text("Missing: " + line).cvFont(12).foregroundColor(Glass3DTokens.Status.warning)
+            let lines = TranslateProgress.missingLines(model.missing,
+                                                       translating: translations.translatingLanguages(itemId: model.item.id))
+            if let line = lines.missing {
+                Text(line).cvFont(12).foregroundColor(Glass3DTokens.Status.warning)
+            }
+            if let line = lines.translating {
+                Text(line).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
             }
             if model.foreign > 0 {
                 Text("\(model.foreign) more file\(model.foreign == 1 ? "" : "s") that Bazarr lists here sit\(model.foreign == 1 ? "s" : "") in another folder. Cove hides them and never changes them.")
@@ -338,6 +445,7 @@ private struct BazarrMarks: View {
 /// One subtitle file: language, marks, file name; Sync… · Translate… · 🗑, and the open panel under it.
 private struct BazarrSubtitleRow: View {
     @ObservedObject var model: BazarrWindowModel
+    @ObservedObject var translations = TranslateQueue.shared
     let sub: BazarrSubtitle
 
     var body: some View {
@@ -365,6 +473,9 @@ private struct BazarrSubtitleRow: View {
             .buttonStyle(GlassButtonStyle(.secondary))
             .disabled(model.busy.contains(sub.id))
             BazarrRowPanel(model: model, sub: sub)
+            ForEach(translations.runs(itemId: model.item.id).filter { $0.sourceId == sub.id }, id: \.key) { r in
+                BazarrTranslateProgressView(run: r)
+            }
             if let e = model.rowError[sub.id] {
                 Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
             }
@@ -505,12 +616,13 @@ private struct BazarrManualSearchSection: View {
                 }
             }
             .buttonStyle(GlassButtonStyle(.secondary))
-            if let e = model.searchError { Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning) }
+            if let e = model.searchError {
+                SubtitleMessageCard(symbol: "exclamationmark.triangle.fill", title: "Search failed", text: e)
+            }
             if let list = model.candidates {
                 if list.isEmpty {
-                    EmptyState(symbol: "magnifyingglass", title: "Nothing found",
-                               message: "No provider has a subtitle for this title in Bazarr's languages.", compact: true)
-                        .frame(maxWidth: .infinity)
+                    SubtitleMessageCard(symbol: "magnifyingglass", tint: Glass3DTokens.Grey.secondary, title: "Nothing found",
+                                        text: "No provider has a subtitle for this title in Bazarr's languages.")
                 }
                 ForEach(list) { c in BazarrCandidateRow(model: model, c: c) }
             }
@@ -562,5 +674,16 @@ enum BazarrCandidateText {
         if !c.dontMatches.isEmpty { parts.append("Doesn't match: " + c.dontMatches.joined(separator: ", ")) }
         if let u = c.uploader { parts.append("Uploader: " + u) }
         return parts.isEmpty ? "Score \(c.score)%" : parts.joined(separator: "\n")
+    }
+}
+
+/// A translation finished (in this window or an earlier one): reload the file list so the new file appears.
+private struct BazarrTranslateReload: ViewModifier {
+    @ObservedObject var model: BazarrWindowModel
+    @ObservedObject var translations = TranslateQueue.shared
+    func body(content: Content) -> some View {
+        content.onChange(of: translations.finished) { _, _ in
+            Task { @MainActor in await model.reloadTitle() }
+        }
     }
 }

@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 final class Updater: ObservableObject {
     static let shared = Updater()
-    static let repo = "J0n4e/cove"
+    nonisolated static let repo = "J0n4e/cove"
     /// Ed25519 public key that release zips are signed with (scripts/make-update-key.swift creates the pair; the
     /// private half is the COVE_UPDATE_KEY secret of the "release" environment). An update installs only if
     /// Cove.zip.sig verifies. Changing this key needs a rotation release (RELEASING.md).
@@ -246,7 +246,7 @@ final class Updater: ObservableObject {
         "You're leaving the beta. Cove \(plain(official)) replaces \(plain(current)). Your settings stay."
     }
 
-    static let mismatchMessage = "The update doesn't match the release it came from, so it was not installed."
+    nonisolated static let mismatchMessage = "The update doesn't match the release it came from, so it was not installed."
 
     /// Checks the unzipped app's Info.plist against the release: same bundle id, CoveVersion equal to the tag,
     /// and strictly newer than the running version. Nil when it's fine. (The signature covers only the zip, so
@@ -460,6 +460,7 @@ final class Updater: ObservableObject {
     /// Downloads to `dest` (moved there before the temporary file goes away), reporting bytes received / expected.
     nonisolated private static func download(_ url: URL, to dest: URL,
                                              progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> URLResponse {
+        // @unchecked: set before the task resumes and read in its completion handler, never at the same time
         final class Box: @unchecked Sendable { var obs: NSKeyValueObservation?; var tooLarge = false }
         let box = Box()
         return try await withCheckedThrowingContinuation { c in
@@ -685,7 +686,7 @@ struct LeaveBetaWindowView: View {
 }
 
 /// Update downloads follow redirects only to GitHub's download hosts over https (Updater.downloadHosts).
-final class UpdateRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class UpdateRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         let ok = Updater.isAllowedDownloadURL(request.url)

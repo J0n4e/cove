@@ -25,6 +25,8 @@ struct RepairPlan: Equatable, Sendable {
     var fixed: [RepairCue] = []
     /// Broken lines + ş/ţ changes: applied on Save whatever is ticked (they never change a word).
     var autoFixes = 0
+    /// Gemini / Gemini + word list / word list: kept with the backup after Save ("Repaired with Gemini").
+    var kind: RepairMethod = .wordList
 
     /// The text Save uploads: every change, except the cues in `unticked`, which keep their auto-fixed text.
     /// The encoding (UTF-8) and the automatic fixes always apply.
@@ -213,7 +215,8 @@ final class SubtitleRepairModel: ObservableObject {
 
     func loadBackups() {
         guard let h = host else { return }
-        backups = RepairBackupStore.shared.forItem(server: server, itemId: h.item.id)
+        // Server Repair's backups (Jellyfin, no Bazarr) have their own list and Undo (Glass3DServerSubtitleRepair.swift)
+        backups = RepairBackupStore.shared.forItem(server: server, itemId: h.item.id).filter { $0.viaServer != true }
     }
 
     // MARK: Reading the file (the media server's copy of the external subtitle)
@@ -297,6 +300,7 @@ final class SubtitleRepairModel: ObservableObject {
                                summary: RepairPipeline.summary(encoding: enc, words: words, unclear: unclear, kept: ai.keptLines, ai: true),
                                preview: RepairPipeline.changes(enc.cues, merged), method: RepairPipeline.methodAI,
                                base: enc.cues, fixed: merged)
+                p.kind = ai.failed.isEmpty ? .gemini : .geminiAndWordList
                 if !ai.failed.isEmpty {
                     p.method += " \u{00B7} \(ai.failed.count) of \(ai.batchCount) parts with the built-in word list (\(ai.lastError ?? "no answer"))"
                 }
@@ -454,9 +458,21 @@ final class SubtitleRepairWork: RepairWork {
             DebugLog.write("repair: save refused (damaged text)")
             return problem
         }
-        if let err = await SubtitleRepairModel.upload(target, code2: sub.code2, forced: sub.forced, hi: sub.hi, text: plan.text) { return err }
-        await reload(toast: repairedToast, progress: { _ in })
-        return nil
+        // Upload, then the server rescans THIS title so every Mac sees the new file (the others also check their
+        // saved copy against the server's before using it: SubtitleFreshness)
+        let (t, s) = (target, sub)
+        let backupKey = RepairBackupStore.key(server: emby.server, itemId: item.id, code2: s.code2, forced: s.forced, hi: s.hi)
+        return await RepairSync.save(itemId: item.id, title: item.Name,
+                                     upload: {
+                                         let err = await SubtitleRepairModel.upload(t, code2: s.code2, forced: s.forced, hi: s.hi, text: plan.text)
+                                         // The file now says how it was repaired ("Repaired with Gemini · backup kept")
+                                         if err == nil { RepairBackupStore.shared.setMethod(backupKey, plan.kind) }
+                                         return err
+                                     },
+                                     rescan: { _ in
+                                         await self.reload(toast: self.repairedToast, progress: { _ in })
+                                         return ItemAdminService.lastRefreshStatus
+                                     })
     }
 
     func cancelled() async {
@@ -620,8 +636,12 @@ struct SubtitleRepairRowBadges: View {
                              ?? "Letters like Ã¢ º þ: the file was saved or read with the wrong encoding. Repair can fix it.")
                           : "Almost no ă â î ș ț in this Romanian subtitle. Repair can add them.")
             }
-            if repair.backup(for: sub) != nil {
-                Text("Repaired \u{00B7} backup kept").cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
+            if let b = repair.backup(for: sub) {
+                Text(RepairMethod.badge(b.method)).cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
+            }
+            // A repair runs while its panel is closed: a small ring with its progress
+            if let j = repair.job(for: sub), j.isRunning, repair.host?.open != .repair(sub.id) {
+                RepairProgressRing(jobId: j.id)
             }
         }
     }
@@ -644,9 +664,11 @@ struct SubtitleRepairPanel: View {
                     Spacer()
                     Button("Cancel") { repair.cancel(sub) }.buttonStyle(GlassButtonStyle(.secondary))
                 }
+                if let id = repair.job(for: sub)?.id { RepairProgressBar(jobId: id) }
                 Text("You can close this window: the repair keeps running and Cove tells you when it's ready.")
                     .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary).fixedSize(horizontal: false, vertical: true)
-            case .preview(let plan): SubtitleRepairPreview(repair: repair, sub: sub, plan: plan)
+            case .preview(let plan):
+                RepairPlanPreview(jobId: repair.job(for: sub)?.id, plan: plan, onCancel: { repair.cancel(sub) }, onSave: { repair.save(sub) })
             case .done(let line):
                 Text(line).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack { Spacer(); Button("Close") { repair.cancel(sub) }.buttonStyle(GlassButtonStyle(.secondary)) }
@@ -708,13 +730,13 @@ private struct SubtitleRepairChoices: View {
 /// The review: every changed cue with a tick (on by default), the old line struck through and the new one,
 /// only the changed words marked. Save uploads the ticked changes; an unticked cue keeps its original words
 /// (with the automatic fixes — broken characters, ş ţ → ș ț, UTF-8 — which always apply).
-private struct SubtitleRepairPreview: View {
-    @ObservedObject var repair: SubtitleRepairModel
+/// The review of a ready repair (Bazarr files and server files alike): method, summary, tick list, Cancel / Save.
+struct RepairPlanPreview: View {
     @ObservedObject var queue = RepairQueue.shared
-    let sub: BazarrSubtitle
+    let jobId: UUID?
     let plan: RepairPlan
-
-    private var jobId: UUID? { repair.job(for: sub)?.id }
+    let onCancel: () -> Void
+    let onSave: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
@@ -729,8 +751,8 @@ private struct SubtitleRepairPreview: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { repair.cancel(sub) }.buttonStyle(GlassButtonStyle(.secondary))
-                Button("Save") { repair.save(sub) }.buttonStyle(GlassButtonStyle(.primary))
+                Button("Cancel") { onCancel() }.buttonStyle(GlassButtonStyle(.secondary))
+                Button("Save") { onSave() }.buttonStyle(GlassButtonStyle(.primary))
             }
         }
     }
@@ -832,7 +854,7 @@ private struct SubtitleRepairBackupRow: View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
             HStack(spacing: Glass3DTokens.Space.s) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Repaired \u{00B7} backup kept: " + backup.label(model.languageName(backup.code2))).cvFont(12)
+                    Text(RepairMethod.badge(backup.method) + ": " + backup.label(model.languageName(backup.code2))).cvFont(12)
                     Text(backup.fileName + " \u{00B7} " + backup.created.formatted(date: .abbreviated, time: .shortened))
                         .cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
                 }
@@ -858,5 +880,43 @@ private struct SubtitleRepairBackupRow: View {
                 Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// The thin bar under the repair's progress line (Gemini batches, or the word list's quick step).
+struct RepairProgressBar: View {
+    @ObservedObject var queue = RepairQueue.shared
+    let jobId: UUID
+    var body: some View {
+        if let t = queue.progress[jobId] {
+            TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+                ProgressView(value: t.value(now: ctx.date) ?? 0)
+                    .progressViewStyle(.linear)
+                    .controlSize(.small)
+            }
+            .help("Repair progress")
+        }
+    }
+}
+
+/// The same progress as a small ring next to the file, while its Repair panel is closed.
+struct RepairProgressRing: View {
+    @ObservedObject var queue = RepairQueue.shared
+    let jobId: UUID
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            let v = queue.progress[jobId]?.value(now: ctx.date)
+            ZStack {
+                Circle().stroke(Color.white.opacity(Glass3DTokens.Fill.strong), lineWidth: 2)
+                if let v {
+                    Circle().trim(from: 0, to: v).rotation(.degrees(-90))
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                } else {
+                    Spinner().controlSize(.mini)
+                }
+            }
+            .frame(width: 12, height: 12)
+        }
+        .help("Repair running")
     }
 }

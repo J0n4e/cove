@@ -213,7 +213,9 @@ final class TokenHygieneTests: XCTestCase {
     }
 
     func testRevokeIsCalledOnSignOutAndRemove() throws {
-        let src = try String(contentsOfFile: #filePath.replacingOccurrences(of: "Tests/KeychainVaultTests.swift", with: "Sources/Emby.swift"))
+        let src = try ["Sources/Emby+Auth.swift", "Sources/Emby+Servers.swift"].map {
+            try String(contentsOfFile: #filePath.replacingOccurrences(of: "Tests/KeychainVaultTests.swift", with: $0))
+        }.joined(separator: "\n")
         func body(_ name: String) -> String {
             guard let r = src.range(of: name) else { return "" }
             return String(src[r.lowerBound...].prefix(900))

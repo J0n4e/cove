@@ -6,6 +6,7 @@ import Security
 /// certificate, so it is accepted as is (the same as every Cast sender does). Sends CONNECT to receiver-0, keeps
 /// the heartbeat (PING every 5 s, PONG to the device's PINGs) and hands every other message to `onMessage`.
 /// All socket work runs on a private queue; the callbacks are delivered on the main queue.
+// @unchecked: socket state is confined to `queue`; callbacks are set once before connect
 final class CastChannel: @unchecked Sendable {
     enum State: Equatable { case connecting, ready, failed(String), closed }
 

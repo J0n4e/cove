@@ -27,6 +27,8 @@ struct ClassicTopNavButtonsClassic: View {
     @ObservedObject private var nav = ClassicNavState.shared
     @ObservedObject private var savedViews = SavedViewStore.shared
     @ObservedObject private var discoverSection = DiscoverSectionStore.shared   // Discover's name / shown, per server
+    @AppStorage(NavArranger.favoritesKey) private var showFavorites = true   // Settings' Sidebar boxes (also Hide)
+    @AppStorage(NavArranger.activityKey) private var showNowPlaying = true
     @Namespace private var hoverNS   // Settings → Hover effect → Sliding light glides in it
     @StateObject private var slide = TopBarSlideState()
     @AppStorage("topBarLabels") private var labelSetting = "both"   // Settings → General: "both", "names" or "icons"
@@ -63,13 +65,17 @@ struct ClassicTopNavButtonsClassic: View {
     }
     /// Favorites or Activity, wherever Settings → Home & Libraries placed it.
     @ViewBuilder func section(_ id: String) -> some View {
-        if id == NavOrder.favorites { item("Favorites", "favorites", "heart.fill") }
+        if id == NavOrder.favorites { if showFavorites { item("Favorites", "favorites", "heart.fill").navArrangeable("favorites", .bar) } }
         else if id == NavOrder.discover {
             if discoverSection.shown(server: emby.server) {
                 item(discoverSection.title(server: emby.server), DiscoverSection.navId, DiscoverSection.icon)
+                    .navArrangeable(DiscoverSection.navId, .bar)
             }
         }
-        else if id == NavOrder.nowPlaying { item(ActivitySection.title, "nowplaying", ActivitySection.icon, badge: nav.activeCount).modifier(ActivityUnreadDot(inset: 7)) }
+        else if id == NavOrder.nowPlaying && showNowPlaying {
+            item(ActivitySection.title, "nowplaying", ActivitySection.icon, badge: nav.activeCount).modifier(ActivityUnreadDot(inset: 7))
+                .navArrangeable("nowplaying", .bar)
+        }
     }
     func icon(_ lib: LibPref) -> String { LibraryIcon.classic(kind: lib.kind) }
     var body: some View {
@@ -79,8 +85,8 @@ struct ClassicTopNavButtonsClassic: View {
             ForEach(SavedViewOrder.entries(navOrder, libs: emby.libs, views: savedViews.views, server: emby.server)) { e in
                 switch e {
                 case .section(let id): section(id)
-                case .library(let lib): if lib.visible { item(lib.title, lib.id, icon(lib)) }
-                case .view(let v, _): item(v.name, SavedViewNav.id(v), v.icon).savedViewMenu(v)
+                case .library(let lib): if lib.visible { item(lib.title, lib.id, icon(lib)).navArrangeable(lib.id, .bar) }
+                case .view(let v, _): item(v.name, SavedViewNav.id(v), v.icon).navArrangeable(SavedViewNav.id(v), .bar, view: v)
                 }
             }
         }
@@ -89,6 +95,7 @@ struct ClassicTopNavButtonsClassic: View {
         .padding(Glass3DTokens.Space.xs)
         .frame(height: 44)
         .classicClearGlass()
+        .navArrangeMenu()   // empty bar space: Show hidden…, Reset order (tabs: NavDragReorder.swift)
         .modifier(TabPillFollow(sel: nav.sel))
 
     }

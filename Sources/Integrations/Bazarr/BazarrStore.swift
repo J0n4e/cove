@@ -99,6 +99,12 @@ final class BazarrStore: ObservableObject {
 
     func forgetSeries(_ seriesId: Int) { episodes[seriesId] = nil }
 
+    /// "Sync Bazarr now": the film / show lists are read again on the next match (Bazarr just synced its source).
+    func forgetTitles(series: Bool) {
+        if series { self.series = nil; episodes = [:]; loadingSeries?.cancel(); loadingSeries = nil }
+        else { movies = nil; loadingMovies?.cancel(); loadingMovies = nil }
+    }
+
     // MARK: Cove title → Bazarr
 
     /// The media server's record of an item (ids, path, season / episode), read fresh.

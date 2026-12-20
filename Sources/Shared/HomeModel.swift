@@ -55,8 +55,12 @@ final class HomeModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if self.intervalProvider() != self.heroInterval, !self.loading { self.restartRefreshTimer() }
+                self.tasteSettingChanged()
                 await self.sourceChanged()
             }
+        }
+        tasteObserver.token = NotificationCenter.default.addObserver(forName: TasteHome.changed, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.applyTaste() }
         }
         liveWatch = ItemChangeWatch { [weak self] fresh in self?.itemsChanged(fresh) }
         stopWatch = PlaybackStopWatch { [weak self] id, _ in self?.playbackStopped(id) }
@@ -87,9 +91,48 @@ final class HomeModel: ObservableObject {
             let new: [Row]
             if let loader = self.loader { new = await loader() } else if let emby = self.emby { new = await emby.loadHome() } else { return }
             guard !Task.isCancelled, !new.isEmpty, !self.loading else { return }
-            self.rows = new
+            self.rows = TasteHomeRows.merge(new, taste: self.tasteRows)
             self.stopReloads += 1
+            // A playback finished: what Cove learned may have changed (quietly, in the background)
+            self.refreshTaste(force: true)
         }
+    }
+
+    // MARK: Taste rows (For you, Because you watched, More with)
+
+    private let tasteObserver = ObserverToken()
+    private let tasteHolder = TaskHolder()
+    private var tasteShown = TasteHome.enabled
+
+    /// The cached taste rows of the signed-in server + user (none in tests without a server).
+    private var tasteRows: [Row] {
+        guard let emby, !emby.userId.isEmpty else { return [] }
+        return TasteHome.shared.rows(for: TasteStore.key(server: emby.server, userId: emby.userId))
+    }
+
+    /// Puts the current taste rows into Home (or takes them out), never touching the other rows.
+    func applyTaste() {
+        guard !loading else { return }
+        rows = TasteHomeRows.merge(rows, taste: tasteRows)
+    }
+
+    /// Builds the taste rows in the background; Home keeps showing what it has meanwhile.
+    func refreshTaste(force: Bool = false) {
+        guard let emby, TasteHome.enabled else { return }
+        tasteHolder.task = Task { [weak self] in
+            _ = await TasteHome.shared.refresh(emby, force: force)
+            guard !Task.isCancelled else { return }
+            self?.applyTaste()
+        }
+    }
+
+    /// Settings → Recommendations from your taste switched: rows go at once, or are built again.
+    private func tasteSettingChanged() {
+        let on = TasteHome.enabled
+        guard on != tasteShown else { return }
+        tasteShown = on
+        applyTaste()
+        if on { refreshTaste(force: true) }
     }
 
     /// (Re)starts the refresh loop with the current setting; the next refresh is a full interval from now.
@@ -126,7 +169,7 @@ final class HomeModel: ObservableObject {
         let s = heroSource
         if s == .rows {
             let round = heroRound + 1
-            await prefetchBackdrops(BannerRefresh.rotatedRows(rows.map(\.items), round: round))
+            await prefetchBackdrops(BannerRefresh.rotatedRows(rows.filter { !$0.taste }.map(\.items), round: round))
             guard !Task.isCancelled, heroSource == s else { return }
             heroRound = round
         } else {
@@ -198,11 +241,13 @@ final class HomeModel: ObservableObject {
         let fetched = await hero
         // A load overtaken by a newer one (key changed: server switch, reload) must not overwrite its rows
         guard !Task.isCancelled else { return }
-        rows = new
+        rows = TasteHomeRows.merge(new, taste: tasteRows)
         heroSource = src; heroFetched = fetched; heroRound = 0
         if let session { loadedSession = session }
         loading = false
         restartRefreshTimer()
+        // Taste rows: the cached ones are already in; a fresh build runs in the background (launch, switch)
+        refreshTaste()
         guard prefetchRows, let emby else { return }
         // Look ahead: the first pictures of every row start downloading right away (low priority)
         var urls: [URL?] = []
@@ -225,7 +270,7 @@ final class HomeModel: ObservableObject {
             let p = BannerSource.pick(heroFetched)
             if !p.isEmpty { return p }
         }
-        return BannerRefresh.rotatedRows(rows.map(\.items), round: heroRound)
+        return BannerRefresh.rotatedRows(rows.filter { !$0.taste }.map(\.items), round: heroRound)
     }
 
     /// The banner: up to two items with a backdrop from each row, one per title, eight at most.

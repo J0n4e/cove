@@ -300,8 +300,14 @@ final class PlayerUIModel: ObservableObject {
 
     func showUpNext(_ item: Item) -> Bool {
         if collection != nil {   // collection mode: from the credits on
-            return CollectionPlay.showUpNext(hasNext: nextEp(item) != nil, cancelled: upNextCancelled, time: player.time,
-                                             duration: player.duration, marker: creditsMarker ?? player.creditsStart)
+            let marker = creditsMarker ?? player.creditsStart, hasNext = nextEp(item) != nil
+            if hasNext, player.duration > 120 {   // logged once per film (and again only if the decision changes)
+                let line = CollectionPlay.upNextLogLine(marker: marker, chapters: player.chapters, duration: player.duration)
+                let key = item.Id + "|" + line
+                if key != upNextLogged { upNextLogged = key; DebugLog.write(line) }
+            }
+            return CollectionPlay.showUpNext(hasNext: hasNext, cancelled: upNextCancelled, time: player.time,
+                                             duration: player.duration, marker: marker, chapters: player.chapters)
         }
         let marker = player.creditsStart ?? creditsMarker
         if item.isEpisode, player.duration > 120 {

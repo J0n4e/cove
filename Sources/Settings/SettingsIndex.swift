@@ -2,7 +2,7 @@ import Foundation
 
 /// One setting in the search index: where it lives (tab › card, Advanced or not), its title, a short hint,
 /// extra words people search for, and the anchor the jump scrolls to. `n` is its number in the redesign plan's
-/// inventory (1…104), so a test can check nothing was dropped.
+/// inventory (1…106), so a test can check nothing was dropped.
 struct SettingsEntry: Identifiable, Equatable, Sendable {
     let n: Int
     let tab: SettingsTab
@@ -30,7 +30,7 @@ enum SettingsIndex {
                       advanced: adv, admin: admin, aboutWindow: about)
     }
 
-    /// Every setting of the window (plan inventory, 104 entries).
+    /// Every setting of the window (plan inventory + later additions, 106 entries).
     static let all: [SettingsEntry] = general + homeLibraries + playback + subtitles + servers + integrations + maintenance
 
     static let general: [SettingsEntry] = [
@@ -85,6 +85,10 @@ enum SettingsIndex {
         e(46, .homeLibraries, "Pages", "More Like This layout", "Row, Grid or List", ["similar"], anchor: "similarLayout", adv: true),
         e(47, .homeLibraries, "Pages", "Cast & Crew size", "Normal or Large", ["actors", "people"], anchor: "castSize", adv: true),
         e(48, .homeLibraries, "Pages", "New libraries open as", "Default layout, Apply to All", ["default layout"], anchor: "defaultLayout", adv: true),
+        e(105, .homeLibraries, "Home", "Recommendations from your taste", "For you, Because you watched, More with rows",
+          ["recommendations", "for you", "suggestions", "taste", "because you watched"], anchor: "tasteRecs"),
+        e(106, .homeLibraries, "Home", "Reset what Cove learned", "Forget the taste learned on this server",
+          ["recommendations", "for you", "suggestions", "taste", "reset", "forget"], anchor: "tasteReset"),
     ]
 
     static let playback: [SettingsEntry] = [
@@ -152,7 +156,7 @@ enum SettingsIndex {
         e(96, .maintenance, "About Cove", "What's New in Cove", "Release notes of this version", ["release notes", "changes", "changelog"], anchor: "about", about: true),
         e(97, .maintenance, "About Cove", "Cove on GitHub", "Source and releases", ["github", "source", "code"], anchor: "about", about: true),
         e(98, .maintenance, "Storage", "Clear image cache", "Posters saved on this Mac", ["cache", "disk", "space", "images"], anchor: "storage"),
-        e(99, .maintenance, "Storage", "Clear subtitle cache", "Subtitles saved on this Mac", ["cache", "disk", "space", "captions"], anchor: "storage"),
+        e(99, .maintenance, "Storage", "Clear subtitle cache", "Reload all subtitles from the server", ["cache", "disk", "space", "captions", "reload all subtitles", "refresh subtitles", "clear subtitle cache", "old subtitle"], anchor: "storage"),
         e(100, .maintenance, "Storage", "Clear play statistics", "Playback Reporting plays", ["cache", "disk", "space", "insights"], anchor: "storage"),
         e(101, .maintenance, "Backup & Reset", "Settings file Save / Load", "Export or import your settings", ["backup", "export", "import", "file"], anchor: "backup"),
         e(102, .maintenance, "Backup & Reset", "Reset All Settings", "Everything back to default", ["reset", "defaults", "factory"], anchor: "reset"),
