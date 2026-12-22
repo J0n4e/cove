@@ -8,7 +8,7 @@ final class RatingsRefreshB5Tests: XCTestCase {
 
     func testWriteBackTakesOnlyTheRefreshedRatings() {
         let saved: [String: Any] = ["Name": "Heat", "Overview": "old text", "Genres": ["Crime"], "CommunityRating": 7.1,
-                                    "CriticRating": 80, "TagItems": [["Name": "x", "Id": 1]]]
+                                    "CriticRating": 80, "TagItems": [["Name": "x", "Id": 1] as [String: Any]]]
         let refreshed: [String: Any] = ["Name": "Heat (new)", "Overview": "replaced", "Genres": ["Drama"],
                                         "CommunityRating": 8.3, "CriticRating": 88]
         let w = P.writeBack(saved: saved, refreshed: refreshed)
@@ -51,7 +51,7 @@ final class RatingsRefreshB5Tests: XCTestCase {
     }
 
     func testMismatchesListOnlyChangedKeptFields() {
-        let saved: [String: Any] = ["Name": "A", "Overview": "o", "Genres": ["G"], "Taglines": [], "OfficialRating": "R"]
+        let saved: [String: Any] = ["Name": "A", "Overview": "o", "Genres": ["G"], "Taglines": [String](), "OfficialRating": "R"]
         XCTAssertEqual(P.mismatches(saved: saved, check: saved), [])
         XCTAssertEqual(P.mismatches(saved: saved, check: ["Name": "A", "Overview": "x", "Genres": ["G"], "OfficialRating": "R"]),
                        ["Overview"])
