@@ -145,6 +145,7 @@ enum SettingsIndex {
         e(89, .integrations, "Trakt extras", "Trakt Client ID", "Your own Trakt app ID", ["client id", "key", "token", "api"], anchor: "traktExtras", adv: true),
         e(90, .integrations, "Trakt extras", "How to set up Trakt", "Steps to create the Trakt app", ["setup", "help"], anchor: "traktExtras", adv: true),
         e(91, .integrations, "Trakt", "Trakt stats", "Show stats opens your numbers", ["statistics", "numbers", "chart", "ratings"], anchor: "trakt"),
+        e(107, .integrations, "Ratings", "Weekly rating refresh", "Refresh new movies' ratings every week", ["imdb", "ratings", "refresh", "metadata", "rotten tomatoes"], anchor: "ratingsRefresh", admin: true),
     ]
 
     static let maintenance: [SettingsEntry] = [
