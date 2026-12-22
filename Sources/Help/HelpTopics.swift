@@ -563,7 +563,7 @@ enum HelpTopics {
                         .place("Profile circle → Manage server… (⌘.)"),
                     ]),
                     HelpSection(heading: "Weekly rating refresh", blocks: [
-                        .text("Once a week per server, Cove asks the server to refresh the information of the movies added in the last 60 days (three at a time, never while you watch), so their IMDb and critic ratings catch up. Existing ratings may stay as they are on Jellyfin. It is on by default; switch it off in Settings → Integrations → Ratings."),
+                        .text("Once a week per server, Cove updates only the ratings (community and critic) of the movies added in the last 60 days, on Emby and Jellyfin, three at a time and never while you watch. Descriptions, genres, taglines, people and everything else stay exactly as they were, and movies whose ratings are locked are left alone. It is on by default; switch it off in Settings → Integrations → Ratings."),
                         .place("Settings → Integrations → Ratings → Weekly refresh"),
                     ]),
                     HelpSection(heading: "Cove Helper (optional server plugin)", blocks: [

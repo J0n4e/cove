@@ -1,8 +1,10 @@
 import Foundation
 
-/// Weekly ratings refresh (RatingsRefreshPlan holds the rules): admins only, once a week per server, the movies added
-/// in the last 60 days get `POST /Items/{id}/Refresh` (metadata only, nothing replaced), three at a time, never
-/// while something plays. With ReplaceAllMetadata=false a Jellyfin server may keep an existing rating.
+/// Weekly ratings refresh (RatingsRefreshPlan + RatingsWriteBack.swift hold the rules): admins only, once a week per
+/// server, the movies added in the last 60 days, three at a time, never while something plays. Ratings ONLY: each
+/// film is saved, refreshed with ReplaceAllMetadata=true (otherwise Jellyfin keeps an existing rating), and the saved
+/// copy is posted back through the metadata editor's save with just the new CommunityRating/CriticRating.
+/// Emby and Jellyfin alike.
 @MainActor
 enum RatingsRefreshService {
     private static var running = false
@@ -26,15 +28,63 @@ enum RatingsRefreshService {
         let ids = RatingsRefreshPlan.candidates(list.Items.map { (id: $0.Id, added: AddedWithin.date($0.DateCreated)) })
         // Remembered before the requests, so a failing server isn't asked again at every launch this week
         d.set(RatingsRefreshPlan.recording(server: server, at: Date(), in: store), forKey: RatingsRefreshPlan.lastRunKey)
-        var sent = 0
+        var done = 0, changed = 0
         for batch in RatingsRefreshPlan.batches(ids) {
             if emby.playing != nil || emby.server != server { break }
-            for id in batch {
-                let req = ItemAdminAPI.Request(method: "POST", path: RatingsRefreshPlan.path(itemId: id))
-                if await ItemAdminService.send(req, emby: emby, action: "refresh ratings") == nil { sent += 1 }
+            let results = await withTaskGroup(of: Bool?.self) { group -> [Bool?] in
+                for id in batch { group.addTask { await one(id, server: server, emby: emby) } }
+                var out: [Bool?] = []
+                for await r in group { out.append(r) }
+                return out
             }
-            try? await Task.sleep(for: .seconds(2))
+            for r in results { if let r { done += 1; if r { changed += 1 } } }
         }
-        DebugLog.write("ratings refresh: \(sent) films")
+        DebugLog.write("ratings refresh: \(done) films, \(changed) changed")
+    }
+
+    /// The raw item JSON (nil = unreadable).
+    private static func read(_ id: String, emby: Emby) async -> [String: Any]? {
+        var out: [String: Any]?
+        let path = RatingsRefreshPlan.itemPath(itemId: id, userId: emby.userId, jellyfin: emby.isJellyfin)
+        _ = await ItemAdminService.send(.init(method: "GET", path: path), emby: emby, action: "read the item", timeout: 30) { d in
+            out = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        }
+        return out
+    }
+
+    /// One film. nil = skipped or failed, else whether a rating changed. Once the refresh is sent the saved copy
+    /// is always written back (even if playback starts meanwhile), so a film never keeps replaced metadata.
+    private static func one(_ id: String, server: String, emby: Emby) async -> Bool? {
+        guard emby.server == server, let saved = await read(id, emby: emby) else { return nil }
+        if RatingsRefreshPlan.isLocked(saved) { return nil }
+        let stamp = saved["DateLastRefreshed"]
+        let req = ItemAdminAPI.Request(method: "POST", path: RatingsRefreshPlan.path(itemId: id))
+        guard await ItemAdminService.send(req, emby: emby, action: "refresh ratings") == nil else { return nil }
+        var refreshed = saved
+        for _ in 0..<RatingsRefreshPlan.pollSteps {
+            try? await Task.sleep(for: .seconds(RatingsRefreshPlan.pollSeconds))
+            guard emby.server == server else { break }
+            if let now = await read(id, emby: emby) {
+                refreshed = now
+                if RatingsRefreshPlan.refreshDone(before: stamp, now: now["DateLastRefreshed"]) { break }
+            }
+        }
+        try? await Task.sleep(for: .seconds(RatingsRefreshPlan.pollSeconds))
+        guard emby.server == server else {
+            DebugLog.write("ratings refresh: server changed before an item could be written back")
+            return nil
+        }
+        if let now = await read(id, emby: emby) { refreshed = now }
+        let written = RatingsRefreshPlan.writeBack(saved: saved, refreshed: refreshed)
+        guard let save = MetadataEditorAPI.save(itemId: id, item: written),
+              await ItemAdminService.send(save, emby: emby, action: "save the ratings") == nil else {
+            DebugLog.write("ratings refresh: couldn't write an item back")
+            return nil
+        }
+        if let check = await read(id, emby: emby) {
+            let diff = RatingsRefreshPlan.mismatches(saved: saved, check: check)
+            if !diff.isEmpty { DebugLog.write("ratings refresh: kept fields differ after write-back: \(diff.joined(separator: ","))") }
+        }
+        return RatingsRefreshPlan.ratingsChanged(saved: saved, written: written)
     }
 }

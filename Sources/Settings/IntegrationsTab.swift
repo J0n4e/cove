@@ -19,7 +19,7 @@ struct IntegrationsTab: View {
     }
 }
 
-/// Weekly ratings refresh (admins, default on): the server refreshes the metadata of movies added in the last 60 days.
+/// Weekly ratings refresh (admins, default on): only the ratings of movies added in the last 60 days are updated.
 private struct RatingsRefreshCard: View {
     @AppStorage(RatingsRefreshPlan.enabledKey) private var on = true
     var body: some View {
@@ -27,7 +27,7 @@ private struct RatingsRefreshCard: View {
             PrefRow(label: "Weekly refresh", hint: "Movies added in the last 60 days") {
                 Toggle("Refresh ratings every week", isOn: $on)
             }
-            FormHint("Once a week per server Cove asks the server to refresh new movies' information, so their IMDb and critic ratings catch up \u{00B7} never while you watch")
+            FormHint("Once a week per server Cove updates only the ratings of new movies; descriptions and genres stay as they are \u{00B7} never while you watch")
         }
         .settingsAnchor("ratingsRefresh")
     }
