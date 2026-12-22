@@ -10,18 +10,6 @@ enum DetailTextBlock {
 
     // MARK: Chips
 
-    /// Movie chips: year, official rating, runtime ("2H 22M"), video quality ("4K HDR"), first genre — missing ones left out.
-    static func movieChips(year: Int?, officialRating: String?, runTimeTicks: Int64?, quality: String?,
-                           genre: String? = nil) -> [String] {
-        var out: [String] = []
-        if let y = year, y > 0 { out.append(String(y)) }
-        if let r = clean(officialRating) { out.append(r) }
-        if let t = runtime(runTimeTicks) { out.append(t) }
-        if let q = clean(quality) { out.append(q) }
-        if let g = clean(genre) { out.append(g) }
-        return out.map { $0.uppercased() }
-    }
-
     /// Series chips: year range ("1989–1998", "1989–" while continuing), official rating, "9 SEASONS", "180 EPISODES".
     static func seriesChips(year: Int?, endYear: Int?, continuing: Bool, officialRating: String?,
                             seasons: Int?, episodes: Int?) -> [String] {
@@ -109,30 +97,6 @@ enum DetailTextBlock {
         let group: CastGroup
         /// The first card of a group after another group: draws the divider + label before it
         let startsGroup: Bool
-    }
-
-    /// Directors first, then writers, then everyone else (cast), each person once (the first group wins:
-    /// a director who also wrote shows under Director). Keeps the server's order inside a group.
-    static func groupCast<P>(_ people: [P], limit: Int = 30, id: (P) -> String, type: (P) -> String?) -> [CastEntry<P>] {
-        var seen = Set<String>()
-        var buckets: [CastGroup: [P]] = [:]
-        func group(_ p: P) -> CastGroup {
-            switch type(p)?.lowercased() {
-            case "director": return .directors
-            case "writer", "creator": return .writers
-            default: return .cast
-            }
-        }
-        for g in CastGroup.allCases {
-            for p in people where group(p) == g && seen.insert(id(p)).inserted { buckets[g, default: []].append(p) }
-        }
-        var out: [CastEntry<P>] = []
-        for g in CastGroup.allCases {
-            for (i, p) in (buckets[g] ?? []).enumerated() where out.count < limit {
-                out.append(CastEntry(person: p, group: g, startsGroup: i == 0 && !out.isEmpty && g.label != nil))
-            }
-        }
-        return out
     }
 
     private static func clean(_ s: String?) -> String? {

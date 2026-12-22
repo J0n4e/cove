@@ -112,7 +112,7 @@ final class DetailLookB4Tests: XCTestCase {
         XCTAssertEqual(RatingsRefreshPlan.batches(["a", "b", "c", "d", "e"]), [["a", "b", "c"], ["d", "e"]])
         XCTAssertEqual(RatingsRefreshPlan.batches([]), [])
         XCTAssertEqual(RatingsRefreshPlan.path(itemId: "abc"),
-                       "/Items/abc/Refresh?MetadataRefreshMode=FullRefresh&ImageRefreshMode=None&ReplaceAllMetadata=false&ReplaceAllImages=false")
+                       "/Items/abc/Refresh?MetadataRefreshMode=FullRefresh&ImageRefreshMode=Default&ReplaceAllMetadata=true&ReplaceAllImages=false")
         let s = RatingsRefreshPlan.recording(server: "https://A.example", at: now, in: [:])
         XCTAssertEqual(RatingsRefreshPlan.lastRun(server: "https://a.example", in: s), now)
         XCTAssertNil(RatingsRefreshPlan.lastRun(server: "https://b.example", in: s))

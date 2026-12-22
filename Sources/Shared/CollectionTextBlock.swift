@@ -23,20 +23,6 @@ enum CollectionTextBlock {
     static let maxGenres = 3
     static let maxCast = 20
 
-    // MARK: Chips
-
-    /// "2001–2011", "PG-13", "8 FILMS", "19H 39M", "FANTASY" — missing ones left out.
-    static func chips(_ films: [CollectionFilm]) -> [String] {
-        guard !films.isEmpty else { return [] }
-        var out: [String] = []
-        if let y = yearRange(films) { out.append(y) }
-        if let r = mostCommon(films.compactMap { clean($0.OfficialRating) }) { out.append(r) }
-        out.append("\(films.count) " + (films.count == 1 ? "Film" : "Films"))
-        if let t = DetailTextBlock.runtime(totalTicks(films)) { out.append(t) }
-        if let g = genres(films).first { out.append(g) }
-        return out.map { $0.uppercased() }
-    }
-
     /// Lowest–highest production year ("2001–2011"; one year alone when all are the same).
     static func yearRange(_ films: [CollectionFilm]) -> String? {
         let years = films.compactMap(\.ProductionYear).filter { $0 > 0 }
@@ -98,8 +84,9 @@ enum CollectionTextBlock {
         let billing: Int
     }
 
-    /// Every person once per group (a director who also wrote shows only under Director; an actor who also directed
-    /// shows under Director), counted over the films, ordered by number of films, then billing.
+    /// Every person once per group (a director who also wrote shows only under Director), counted over the films,
+    /// ordered by number of films, then billing. Crew and cast are separate, as on film pages (DetailCrew): a person
+    /// who directed AND acted shows under Director and in the cast with their role.
     static func aggregate(_ perFilm: [[Full.Person]]) -> [Aggregated] {
         struct Acc { var name: String; var films = Set<Int>(); var roles: [String] = []; var billing = Int.max; var order: Int }
         var acc: [DetailTextBlock.CastGroup: [String: Acc]] = [:]
@@ -115,7 +102,7 @@ enum CollectionTextBlock {
                 acc[g, default: [:]][p.Id] = a
             }
         }
-        var seen = Set<String>()
+        var crewSeen = Set<String>(), castSeen = Set<String>()
         var out: [Aggregated] = []
         for g in DetailTextBlock.CastGroup.allCases {
             let list = (acc[g] ?? [:]).sorted { l, r in
@@ -123,7 +110,7 @@ enum CollectionTextBlock {
                 if l.value.billing != r.value.billing { return l.value.billing < r.value.billing }
                 return l.value.order < r.value.order
             }
-            for (id, a) in list where seen.insert(id).inserted {
+            for (id, a) in list where (g == .cast ? castSeen.insert(id) : crewSeen.insert(id)).inserted {
                 out.append(Aggregated(id: id, name: a.name, group: g, films: a.films.count,
                                       role: mostCommon(a.roles), billing: a.billing))
             }

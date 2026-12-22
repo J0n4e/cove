@@ -261,21 +261,6 @@ struct RatingPicker: View {
     }
 }
 
-/// Glass3D detail page (v1.18.4): the rating at the end of the button row, after a thin divider and a little
-/// extra space, so the actions read as one group and the rating as information.
-struct DetailRatingTail: View {
-    let item: Item
-    let full: Full?
-    var body: some View {
-        HStack(spacing: Glass3DTokens.Space.m) {
-            Rectangle().fill(Color.white.opacity(Glass3DTokens.Stroke.strong)).frame(width: 1, height: 26)
-                .padding(.leading, Glass3DTokens.Space.s)
-                .accessibilityHidden(true)
-            RatingButton(item: item, full: full, classic: true)
-        }
-    }
-}
-
 /// The Glass3D detail page row, in order: the actions, then the rating (the order the owner chose), then the
 /// admin ⋯ menu (admins only, Glass3DItemAdminMenu.swift).
 enum DetailRowOrder {

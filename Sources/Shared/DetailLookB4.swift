@@ -183,7 +183,7 @@ enum RatingsRefreshPlan {
 
     static func path(itemId: String) -> String {
         let id = itemId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? itemId
-        return "/Items/\(id)/Refresh?MetadataRefreshMode=FullRefresh&ImageRefreshMode=None&ReplaceAllMetadata=false&ReplaceAllImages=false"
+        return "/Items/\(id)/Refresh?MetadataRefreshMode=FullRefresh&ImageRefreshMode=Default&ReplaceAllMetadata=true&ReplaceAllImages=false"
     }
 
     static func lastRun(server: String, in store: [String: Double]) -> Date? {
