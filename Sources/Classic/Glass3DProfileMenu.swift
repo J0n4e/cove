@@ -209,6 +209,7 @@ struct Glass3DProfileMenu: View {
             else { Color.clear.frame(width: 11) }
         case .settings: Text("⌘,").cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
         case .search: Text("⌘F").cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
+        case .manageServer: Text("⌘.").cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
         default: EmptyView()
         }
     }

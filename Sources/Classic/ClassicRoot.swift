@@ -52,6 +52,14 @@ struct ProfileRoleLoader: ViewModifier {
     func body(content: Content) -> some View {
         let key: String = emby.server + "|" + emby.userId + (emby.loggedIn ? "|in" : "|out")
         return content.task(id: key) { await ProfileModel.shared.ensureLoaded(emby) }
+            // Weekly ratings refresh (admins; RatingsRefreshService): checked a minute after sign-in, then every 6 h
+            .task(id: key) {
+                try? await Task.sleep(for: .seconds(60))
+                while !Task.isCancelled {
+                    await RatingsRefreshService.runIfDue(emby)
+                    try? await Task.sleep(for: .seconds(6 * 3600))
+                }
+            }
     }
 }
 
@@ -301,7 +309,14 @@ struct ClassicHomeView: View {
                                                   guard sel == "home" && path.isEmpty && query.isEmpty else { return false }
                                                   nav.bannerNudge = .init(dir: d); return true
                                               },
-                                              escBusy: { ProfileModel.shared.menuOpen || ClassicNavState.shared.searchOpen })
+                                              escBusy: { ProfileModel.shared.menuOpen || ClassicNavState.shared.searchOpen },
+                                              manage: {
+                                                  guard MainKeys.cmdPeriodOpensManage(admin: ProfileModel.shared.admin,
+                                                                                      modal: NSApp.modalWindow != nil,
+                                                                                      sheet: NSApp.keyWindow?.attachedSheet != nil) else { return false }
+                                                  ServerAdminWindow.show(emby: emby)
+                                                  return true
+                                              })
             }
         }
         // Switching theme replaces this view: its S key must not stay behind

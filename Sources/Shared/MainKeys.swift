@@ -22,7 +22,8 @@ enum SearchKey {
     /// `escBusy`: something in the window takes Esc first (profile menu, search pill, a glass list).
     static func install(isPlaying: @escaping () -> Bool, focus: @escaping () -> Void,
                         home: @escaping () -> Void, back: @escaping () -> Void,
-                        banner: @escaping (Int) -> Bool, escBusy: @escaping () -> Bool = { false }) -> Any? {
+                        banner: @escaping (Int) -> Bool, escBusy: @escaping () -> Bool = { false },
+                        manage: @escaping () -> Bool = { false }) -> Any? {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { ev in
             guard let w = ev.window, w.title != "Player", !(w is PanelWindow), w.attachedSheet == nil, w.sheetParent == nil,
                   !(w.firstResponder is NSText), !isPlaying() else { return ev }
@@ -36,6 +37,11 @@ enum SearchKey {
                 return nil
             }
             if ev.keyCode == 123 && mods == .command { back(); return nil }   // ⌘←
+            // ⌘.: Manage server (admins). Sheets/modals are excluded above and here, so ⌘. stays Cancel there
+            if mods == .command, ev.charactersIgnoringModifiers == "." {
+                guard NSApp.modalWindow == nil else { return ev }
+                return manage() ? nil : ev
+            }
             // ⌘F: the Mac's usual Find shortcut opens search (the only one)
             if mods == .command, ev.charactersIgnoringModifiers?.lowercased() == "f" { focus(); return nil }
             if mods.isEmpty && (ev.keyCode == 123 || ev.keyCode == 124) {         // ← →, only on Home

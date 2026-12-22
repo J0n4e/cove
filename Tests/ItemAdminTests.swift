@@ -225,6 +225,7 @@ final class ItemAdminTests: XCTestCase {
     }
 
     func testAdminIsLastInDetailRow() {
-        XCTAssertEqual(DetailRowOrder.order.suffix(3), ["favorite", "admin", "rating"])
+        XCTAssertEqual(DetailRowOrder.order.suffix(2), ["favorite", "admin"])
+        XCTAssertFalse(DetailRowOrder.order.contains("rating"))   // ★ is on the ratings line (beta 4)
     }
 }

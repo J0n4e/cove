@@ -265,11 +265,17 @@ enum HelpTopics {
                                   "Trailer plays the trailer, when the server has one.",
                                   "✓ Watched marks it as watched or unwatched.",
                                   "♡ Favorite adds it to your Favorites.",
-                                  "★ shows your own rating. It is stored in Trakt, so connect Trakt first (Settings → Integrations → Trakt).",
                                   "Watch together starts a SyncPlay group (Jellyfin only)."]),
                     ]),
+                    HelpSection(heading: "Facts and ratings", blocks: [
+                        .bullets(["Under the title, one plain line of facts: year · age rating · length · picture quality (for example 1080p SDR), then in grey when it ends and when it was added. ✓ Watched N× and, for admins, who watched it are the clickable pills after it.",
+                                  "Under it, the ratings line: the community rating with an IMDb badge (yellow) when the server has IMDb data for the title (a 🍅 critic score and an IMDb id), otherwise a TMDB badge; then the 🍅 critic score; then your own ★.",
+                                  "★ is your own rating: click it to set or change it. It is stored in Trakt, so connect Trakt first (Settings → Integrations → Trakt).",
+                                  "The pickers under it choose Version, Audio, Subtitles and Quality; the row of buttons below holds the actions only."]),
+                    ]),
                     HelpSection(heading: "More on the page", blocks: [
-                        .bullets(["The About card shows the key facts (resolution, HDR, audio format, runtime, size), then video, every audio and subtitle track, the file, genres and studios.",
+                        .bullets(["Cast & Crew has two rows: the crew first (Director, then Writers), then the cast. Someone who directed and also acts shows as Director in the crew row and with their role in the cast row.",
+                                  "The About card shows the key facts (resolution, HDR, audio format, runtime, size), then video, every audio and subtitle track, the file, genres and studios.",
                                   "Click Show file path in the About card to see where the file lives; click the path to copy it.",
                                   "Cast & Crew, and More Like This, are further down.",
                                   "Series pages list seasons and episodes."]),
@@ -370,10 +376,10 @@ enum HelpTopics {
                   intro: "A collection groups films, such as all films of a series. You find them under a library's Collections tab.",
                   sections: [
                     HelpSection(heading: "The collection page", blocks: [
-                        .bullets(["Under the title: the years of the films, the most common age rating, the number of films, their total length and the main genre.",
-                                  "The TMDB rating is the average community rating of the films (Average of N films).",
+                        .bullets(["Under the title: the years of the films, the most common age rating, the number of films and their total length (the genres are in the line under the story).",
+                                  "The ratings line shows the TMDB badge with the average community rating of the films (Average of N films), then your own ★.",
                                   "Under the story: the directors and writers of the films (those with the most films first) and the genres.",
-                                  "Cast & Crew lists everyone across the films once — Director(s), then Writers, then Cast — with how many films they are in."]),
+                                  "Cast & Crew lists everyone across the films once, with how many films they are in: the crew row (Director(s), then Writers), then the Cast row."]),
                     ]),
                     HelpSection(heading: "Playing a collection", blocks: [
                         .bullets(["Play collection plays the films one after another. It goes on with the first unwatched film after the last one you watched (hover it to see which); when none or all are watched it starts with the first film.",
@@ -434,7 +440,7 @@ enum HelpTopics {
                                   "Playback: Player (clicking the video, starting quality, skip length, audio language), Automatically (next episode, skip intros) and TV (Play on a TV with). Advanced: starting speed, Are you still watching?, Cinema mode (intros before a movie) and MKV files.",
                                   "Subtitles: your subtitle language, Style (Subtitle size and color, with a preview) and, for admins, Repair (Gemini API key). Advanced: shadow, Subtitle background, distance from the bottom, Restore Defaults and the picture subtitle warning.",
                                   "Servers: this server (Sign Out), saved servers (3 shown, Show all; Add Server) and Sign-in security (Keychain, Cove's sign-ins on other devices). Advanced: the live connection.",
-                                  "Integrations: one card each with a Connected / Not set up dot: Trakt (connect, scrobble, sync watched status, Show stats… opens your Trakt numbers in their own window) and, for admins, Bazarr, nexcrate and Nexview. Advanced: Trakt's Client ID and setup steps, the Emby Trakt plugin note, Follow Bazarr changes live.",
+                                  "Integrations: one card each with a Connected / Not set up dot: Trakt (connect, scrobble, sync watched status, Show stats… opens your Trakt numbers in their own window) and, for admins, Bazarr, nexcrate, Nexview and Ratings (Weekly refresh). Advanced: Trakt's Client ID and setup steps, the Emby Trakt plugin note, Follow Bazarr changes live.",
                                   "Maintenance: Updates (Check for Updates, Check automatically, Get beta versions), Storage (image cache, subtitles, play statistics, each with Clear; Subtitles → Clear reloads all subtitles from the server) and Backup & Reset. Advanced: the debug log.",
                                   "The full list of keyboard shortcuts is here in Help, under Keyboard shortcuts.",
                                   "Backup & Reset → Save… writes your settings to a file you can Load later or on another Mac. Servers, sign-ins and keys (Trakt, nexcrate, Nexview, Bazarr, Gemini) are never saved in that file; Load and Reset All Settings keep the ones on this Mac."]),
@@ -477,7 +483,8 @@ enum HelpTopics {
                                HelpKey(keys: ["⌘", ","], what: "Settings"),
                                HelpKey(keys: ["⌘", "←"], what: "Back"),
                                HelpKey(keys: ["⌘", "["], what: "Back"),
-                               HelpKey(keys: ["⌘", "?"], what: "Cove Help")]),
+                               HelpKey(keys: ["⌘", "?"], what: "Cove Help"),
+                               HelpKey(keys: ["⌘", "."], what: "Manage server (admins; in a dialog ⌘. still cancels)")]),
                     ]),
                     HelpSection(heading: "While a video plays", blocks: [
                         .keys([HelpKey(keys: ["Space"], what: "Play or pause (on Up Next: play the next episode now)"),
@@ -553,7 +560,11 @@ enum HelpTopics {
                                   "Trash: at the bottom of the sidebar, under a line: titles you deleted in the last 7 days, with Undo for each."]),
                         .text("Search server at the top of the sidebar (⌘F) finds sections and cards, such as Restart server or Pause Keeper: ↑↓ and Return, or a click, jump there. The server's name, an online dot and its version are at the bottom of the sidebar. The window remembers its size and the last section."),
                         .text("Anything that can't be undone, such as a restart or removing a user, asks you first."),
-                        .place("Profile circle → Manage server…"),
+                        .place("Profile circle → Manage server… (⌘.)"),
+                    ]),
+                    HelpSection(heading: "Weekly rating refresh", blocks: [
+                        .text("Once a week per server, Cove asks the server to refresh the information of the movies added in the last 60 days (three at a time, never while you watch), so their IMDb and critic ratings catch up. Existing ratings may stay as they are on Jellyfin. It is on by default; switch it off in Settings → Integrations → Ratings."),
+                        .place("Settings → Integrations → Ratings → Weekly refresh"),
                     ]),
                     HelpSection(heading: "Cove Helper (optional server plugin)", blocks: [
                         .bullets(["Paused sessions are kept alive, so the server doesn't report them as stopped.",
