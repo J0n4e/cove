@@ -424,6 +424,17 @@ enum HelpTopics {
                                   "Statistics (the dropdown pill): Overview, History and Year in review."]),
                         .place("Activity, or Profile circle → My activity"),
                     ]),
+                    HelpSection(heading: "Search and filter History", blocks: [
+                        .text("History shows plays by day. Type in Search titles to find a movie, series or episode by name or year. Words can be in any order, and case and accents don't matter."),
+                        .bullets(["User: all users or one person (admins).",
+                                  "Type: movies or episodes.",
+                                  "Play method: direct play, direct stream or transcode.",
+                                  "Device: the app and device used.",
+                                  "Period: 7 days, 30 days, 12 months or all."]),
+                        .text("Days with no matching plays are hidden, and each day's summary counts only the plays shown. Cove remembers the filters for each server. If nothing matches, Clear filters resets the search and filters."),
+                        .text("Export CSV… saves the plays shown as a file you can open in Excel or Numbers. Each play is one row, so repeats are not combined."),
+                        .place("Activity → Statistics → History"),
+                    ]),
                     HelpSection(heading: "Year in review", blocks: [
                         .text("A story of your year: what you watched most, how long, and more. Pick the year with the year pill."),
                         .bullets(["Save as image saves a tall share card.",
