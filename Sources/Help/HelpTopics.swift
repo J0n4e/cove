@@ -552,7 +552,7 @@ enum HelpTopics {
                         .bullets(["Overview: Now (playing now, transcoding, tasks running, users) and Open Activity; Server (version, OS, a running library scan, Scan all libraries, addresses and paths); Cove Helper; Power (Restart… and Shut down…, both ask first).",
                                   "Cove Helper (Emby, when the plugin can be managed): right after Overview.",
                                   "Users: add, rename and delete users, change a password, pick which libraries they can open, and see when they were last active.",
-                                  "Libraries: scan one library or all of them, add a library or a folder, rename or remove one.",
+                                  "Libraries: each card has Options…, Scan library and Refresh metadata…; add a library or a folder, rename or remove one. Scan all libraries stays under Overview.",
                                   "Tasks: the server's scheduled tasks. Run now starts one.",
                                   "Devices: the devices that use the server. Rename one, or remove it to sign it out.",
                                   "Plugins: installed plugins, install updates, or uninstall one.",
@@ -561,6 +561,12 @@ enum HelpTopics {
                         .text("Search server at the top of the sidebar (⌘F) finds sections and cards, such as Restart server or Pause Keeper: ↑↓ and Return, or a click, jump there. The server's name, an online dot and its version are at the bottom of the sidebar. The window remembers its size and the last section."),
                         .text("Anything that can't be undone, such as a restart or removing a user, asks you first."),
                         .place("Profile circle → Manage server… (⌘.)"),
+                    ]),
+                    HelpSection(heading: "Library options and downloader order", blocks: [
+                        .text("Manage server → Libraries → Options… opens a library's options. For each kind of item the library has (movies; shows, seasons and episodes) you see the Metadata downloaders and Image downloaders in order. Tick a source to use it and move it with ↑ / ↓: higher sources win, lower ones only fill what's missing. For example, put The Open Movie Database first for Movies to take the ratings from IMDb."),
+                        .text("Common options the server offers show as switches (real-time monitoring, save artwork into media folders, …) and dropdown pills (metadata language, country). Save… first lists what changes, then Save changes writes it; everything else in the server's options stays as it was. After a new Movies metadata order Cove offers Refresh ratings now: only that library's movie ratings, three at a time in the background, with Stop, and a message with how many changed."),
+                        .text("Scan library looks for new and changed files. Refresh metadata… searches for missing metadata or replaces all of it; Replace all asks first, because it rewrites descriptions and your own edits. A running scan shows its progress on the card."),
+                        .place("Manage server… → Libraries → Options… / Scan library / Refresh metadata…"),
                     ]),
                     HelpSection(heading: "Weekly rating refresh", blocks: [
                         .text("Once a week per server, Cove updates only the ratings (community and critic) of the movies added in the last 60 days, on Emby and Jellyfin, three at a time and never while you watch. Descriptions, genres, taglines, people and everything else stay exactly as they were, and movies whose ratings are locked are left alone. It is on by default; switch it off in Settings → Integrations → Ratings."),

@@ -35,7 +35,7 @@ struct ItemRefreshView: View {
             Toggle(isOn: $replaceImages) { Text("Replace existing images").cvFont(12) }
                 .toggleStyle(.checkbox).disabled(mode == .scan).opacity(mode == .scan ? 0.5 : 1)
             if confirming {
-                Text("This overwrites all metadata of \u{201C}\(item.Name)\u{201D}, including your own edits. Continue?")
+                Text("This rewrites all metadata of \u{201C}\(item.Name)\u{201D}, descriptions included, and drops your own edits (locked fields stay). Continue?")
                     .cvFont(12).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
             }
             if !error.isEmpty { Text(error).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true) }
