@@ -84,7 +84,7 @@ struct LibraryOptionsView: View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.m) {
             ItemAdminHeader(title: "Library Options", subtitle: lib.name + " · " + lib.typeTitle)
             if !model.loaded {
-                SkeletonShimmer(rows: 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                SkeletonShimmer(rows: 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).skeletonCrossfade()
             } else if model.baseline.isEmpty && model.bools.isEmpty && model.strings.isEmpty {
                 ServerAdminNotice(icon: "exclamationmark.triangle", text: model.error ?? "This library has no options Cove can edit.")
             } else {
@@ -97,7 +97,7 @@ struct LibraryOptionsView: View {
             }
             footer
         }
-        .padding(.horizontal, 24).padding(.bottom, Glass3DTokens.Space.xl)
+        .padding(.horizontal, Glass3DTokens.Space.xl).padding(.bottom, Glass3DTokens.Space.xl)
         .foregroundColor(.white)
         .dropdownLayer()
         .keepsWindowOpen(busy || !model.summary.isEmpty)
