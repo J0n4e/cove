@@ -54,7 +54,7 @@ enum RatingsRefreshService {
 
     /// One film. nil = skipped or failed, else whether a rating changed. Once the refresh is sent the saved copy
     /// is always written back (even if playback starts meanwhile), so a film never keeps replaced metadata.
-    private static func one(_ id: String, server: String, emby: Emby) async -> Bool? {
+    static func one(_ id: String, server: String, emby: Emby) async -> Bool? {
         guard emby.server == server, let saved = await read(id, emby: emby) else { return nil }
         if RatingsRefreshPlan.isLocked(saved) { return nil }
         let stamp = saved["DateLastRefreshed"]
@@ -87,4 +87,62 @@ enum RatingsRefreshService {
         }
         return RatingsRefreshPlan.ratingsChanged(saved: saved, written: written)
     }
+
+    /// Beta 6: the same ratings-only refresh for every movie of ONE library, right after its metadata order changed
+    /// (Manage server → Libraries → Options…). Three at a time; `stopped` is checked between batches.
+    static func refreshLibrary(_ libraryId: String, emby: Emby, progress: @escaping @MainActor (Int, Int) -> Void,
+                               stopped: @escaping @MainActor () -> Bool) async -> (done: Int, changed: Int, total: Int)? {
+        let server = emby.server
+        let q = ["Recursive": "true", "IncludeItemTypes": "Movie", "ParentId": libraryId, "Fields": "DateCreated"]
+        guard let list: ItemList = try? await emby.get("/Users/\(emby.userId)/Items", q) else { return nil }
+        let ids = list.Items.map(\.Id)
+        var done = 0, changed = 0, seen = 0
+        progress(0, ids.count)
+        for batch in RatingsRefreshPlan.batches(ids) {
+            if stopped() || emby.server != server { break }
+            let results = await withTaskGroup(of: Bool?.self) { group -> [Bool?] in
+                for id in batch { group.addTask { await one(id, server: server, emby: emby) } }
+                var out: [Bool?] = []
+                for await r in group { out.append(r) }
+                return out
+            }
+            for r in results { seen += 1; if let r { done += 1; if r { changed += 1 } } }
+            progress(seen, ids.count)
+        }
+        DebugLog.write("library ratings refresh: \(done) films, \(changed) changed")
+        return (done, changed, ids.count)
+    }
+}
+
+/// The one running library ratings refresh (survives closing the options window; a toast reports the end).
+@MainActor
+final class LibraryRatingsRun: ObservableObject {
+    static let shared = LibraryRatingsRun()
+    @Published private(set) var libraryId: String?
+    @Published private(set) var done = 0
+    @Published private(set) var total = 0
+    private var stopFlag = false
+
+    var running: Bool { libraryId != nil }
+
+    func start(libraryId: String, name: String, emby: Emby) {
+        guard self.libraryId == nil else { return }
+        self.libraryId = libraryId; done = 0; total = 0; stopFlag = false
+        Task { @MainActor in
+            let r = await RatingsRefreshService.refreshLibrary(libraryId, emby: emby,
+                                                               progress: { [weak self] d, t in self?.done = d; self?.total = t },
+                                                               stopped: { [weak self] in self?.stopFlag ?? true })
+            let stopped = stopFlag
+            self.libraryId = nil
+            if let r {
+                let n = r.changed == 1 ? "1 movie" : "\(r.changed) movies"
+                emby.toast = Emby.Toast(text: "Ratings of \u{201C}\(name)\u{201D}\(stopped ? " (stopped)" : ""): \(n) changed",
+                                        icon: "star.circle.fill")
+            } else {
+                emby.toast = Emby.Toast(text: "Couldn't list the movies of \u{201C}\(name)\u{201D}.", icon: "exclamationmark.triangle.fill")
+            }
+        }
+    }
+
+    func stop() { stopFlag = true }
 }
