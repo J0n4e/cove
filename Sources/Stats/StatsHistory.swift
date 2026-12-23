@@ -14,9 +14,7 @@ struct StatsHistoryView: View {
                 HistoryFilterBar(hist: hist, serverName: emby.currentServer?.name ?? emby.server)
                 StatsHistoryDays(hist: hist)
             }
-            .task(id: "\(hist.loadKey)|\(model.dataRevision)|\(model.availability == .available)") {
-                await hist.load(model, emby, force: true)
-            }
+            .task(id: "\(hist.loadKey)|\(model.dataRevision)|\(model.availability == .available)") { await hist.load(model, emby, force: true) }
         }
     }
 }
