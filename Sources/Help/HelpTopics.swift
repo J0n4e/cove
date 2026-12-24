@@ -366,9 +366,10 @@ enum HelpTopics {
                   sections: [
                     HelpSection(heading: "How it works", blocks: [
                         .bullets(["On a movie or episode page, click Watch together to make a group or join one.",
-                                  "On a collection page, Watch together starts the group on the whole collection: everyone plays the films in order, from the film in progress.",
+                                  "If you already watched part of it, choose where the new group starts: Resume at your position, or From the beginning.",
+                                  "On a collection page, Watch together starts the group on the whole collection: everyone plays the films in order, from the film in progress or from the first one.",
                                   "Everyone in the group plays, pauses and seeks together.",
-                                  "In the player, the Watch together button shows the group and its members.",
+                                  "In the player, the Watch together button starts a group from where you are, or joins one. In a group it shows the members.",
                                   "If someone is still loading, the group waits and Cove shows it."]),
                         .place("A title's page → Watch together"),
                     ]),

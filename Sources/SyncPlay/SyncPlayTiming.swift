@@ -37,7 +37,8 @@ extension SyncPlayGroup {
     nonisolated static let readyTimeout: TimeInterval = 10
     nonisolated static let readyPoll: TimeInterval = 0.1
     /// A far jump in a copied stream makes the server start again there and send segments of up to ~20 MB
-    nonisolated static let seekTimeout: TimeInterval = 45
+    /// (4K original on a home line: 46 s, owner's log)
+    nonisolated static let seekTimeout: TimeInterval = 60
     /// Once loaded, Ready waits this long at most for the preroll
     nonisolated static let prerollWait: TimeInterval = 3
     nonisolated static let restartAfter: TimeInterval = 1.5
@@ -67,6 +68,7 @@ extension PlayerModel {
 
     var syncPlaySeeking: Bool { syncSeeks > 0 || syncReopening != nil }
     var syncPlayReopening: Bool { syncReopening != nil }
+    var syncPlayLoading: Bool { currentItemId != nil && !isReady && error.isEmpty }
 
     /// Whether a group's jump to `t` needs the stream opened again: copied video, paused, and not loaded yet
     /// (what is loaded is already in the right place).

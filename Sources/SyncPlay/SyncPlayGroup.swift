@@ -328,7 +328,9 @@ final class SyncPlayGroup: ObservableObject {
             }
             do { try await sleep(Self.readyPoll) } catch { return }
             polls += 1
-            if playback()?.syncPlaySeeking != true { idle += 1 }
+            // Opening the film counts like a seek: Ready with nothing loaded started the group without this Mac
+            let q = playback()
+            if q?.syncPlaySeeking != true, q?.syncPlayLoading != true { idle += 1 }
         }
         guard !Task.isCancelled, let p = playback() else { return }
         log("SyncPlay: Ready after " + String(format: "%.1f s", Date().timeIntervalSince(began))
@@ -337,6 +339,14 @@ final class SyncPlayGroup: ObservableObject {
         // After a timeout the real position goes out: the player may not have moved at all
         await report("/SyncPlay/Ready", ticks: Self.readyTicks(current: p.syncPlayTicks, target: ok ? target : nil),
                      playing: p.syncPlayIsPlaying)
+    }
+
+    /// This Mac has to open the stream again by itself (converted, after an error): the group waits for it.
+    func playerReloading() {
+        guard isInGroup, playlistItemId != nil else { return }
+        scheduled?.cancel()
+        loadTask?.cancel()
+        loadTask = Task { await reportBufferingThenReady() }
     }
 
     // MARK: Messages
@@ -501,7 +511,7 @@ final class SyncPlayGroup: ObservableObject {
     /// still. The drift correction then catches up.
     private func playWhenLanded() {
         guard let p = playback() else { return }
-        guard p.syncPlaySeeking else { p.syncPlayPlay(); return }
+        guard p.syncPlaySeeking || p.syncPlayLoading else { p.syncPlayPlay(); return }
         log("SyncPlay: still loading the new position, playing once it's there")
         scheduled = Task {
             for _ in 0..<Int(Self.seekTimeout / Self.readyPoll) {

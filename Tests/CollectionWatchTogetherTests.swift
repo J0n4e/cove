@@ -33,6 +33,21 @@ final class CollectionWatchTogetherTests: XCTestCase {
         XCTAssertNil(CollectionPlay.groupStart(collection: box, films: [], position: { _ in 0 }))
     }
 
+    func testFromTheBeginningStartsAtTheFirstFilm() throws {
+        let box = item("b", "BoxSet"), films = [item("m1", "Movie"), item("m2", "Movie")]
+        let g = try XCTUnwrap(CollectionPlay.groupStart(collection: box, films: films, position: { $0.Id == "m2" ? 60 : 0 }))
+        XCTAssertEqual(g.queue.index, 1)
+        let first = SyncPlayGroupPicker.fromFirst(g.queue)
+        XCTAssertEqual(first.index, 0)
+        XCTAssertEqual(first.ids, ["m1", "m2"])
+    }
+
+    func testThePlayerOffersWatchTogetherOutsideAGroup() throws {
+        let p = try source("Sources/Classic/ClassicPlayer.swift")
+        XCTAssertTrue(p.contains("syncPlayOnly: !canStartGroup"))
+        XCTAssertTrue(p.contains("SyncPlayPlayerButton(group: emby.syncPlay.group, always: canStartGroup)"))
+    }
+
     func testWiring() throws {
         let d = try source("Sources/Classic/ClassicDetail.swift")
         XCTAssertTrue(d.contains("if item.isBox { WatchTogetherButton(item: item, start: 0, classic: true, films: model.kids) }"))
