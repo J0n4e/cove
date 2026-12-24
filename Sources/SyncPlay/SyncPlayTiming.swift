@@ -39,7 +39,7 @@ extension SyncPlayGroup {
     /// A far jump in a copied stream makes the server start again there and send segments of up to ~20 MB
     nonisolated static let seekTimeout: TimeInterval = 45
     /// Once loaded, Ready waits this long at most for the preroll
-    nonisolated static let prerollWait: TimeInterval = 2
+    nonisolated static let prerollWait: TimeInterval = 3
     nonisolated static let restartAfter: TimeInterval = 1.5
     /// 50 ms (ticks): a player this close to a position is there
     nonisolated static let samePosition: Int64 = 500_000
@@ -107,18 +107,30 @@ extension PlayerModel {
         localSeekCaption(c)
     }
 
+    /// Again after one that failed: right after a far seek there isn't enough loaded for it yet (owner's log: no exact
+    /// start after any jump on the slower Mac)
+    func syncPlayPreroll() {
+        if !syncPrerolled, syncPrerollRun == nil { syncPreroll() }
+    }
+
     /// Paused in a group with a ready item: preload so a timed start begins on time.
     func syncPreroll() {
         guard syncGroupMode, let p = player, p.rate == 0, p.currentItem?.status == .readyToPlay, syncSeeks == 0,
               !p.automaticallyWaitsToMinimizeStalling else { return }
         syncPrerolled = false
         let gen = syncSeekGen
+        syncPrerollCount += 1
+        let run = syncPrerollCount
+        syncPrerollRun = run
         let done = SyncOnce()
         p.preroll(atRate: speed) { [weak self] finished in
             guard done.claim() else { return }
             Task { @MainActor in
-                guard let self, gen == self.syncSeekGen else { return }
+                guard let self, run == self.syncPrerollRun else { return }
+                self.syncPrerollRun = nil
+                guard gen == self.syncSeekGen else { return }
                 self.syncPrerolled = finished
+                if !finished { self.dlog("SyncPlay: preloading the start didn't finish") }
             }
         }
     }

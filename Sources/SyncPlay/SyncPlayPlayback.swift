@@ -32,6 +32,8 @@ protocol SyncPlayPlayback: AnyObject {
     var syncPlaySeeking: Bool { get }
     /// Preloaded for a start on time
     var syncPlayPrerolled: Bool { get }
+    /// Preload now, unless that is done or running
+    func syncPlayPreroll()
     /// Seconds loaded past the current position
     var syncPlayBufferedAhead: Double { get }
     var syncPlayLikelyToKeepUp: Bool { get }
@@ -46,6 +48,7 @@ extension SyncPlayPlayback {
     func syncPlaySetGroupMode(_ on: Bool) {}
     var syncPlaySeeking: Bool { false }
     var syncPlayPrerolled: Bool { true }
+    func syncPlayPreroll() {}
     var syncPlayBufferedAhead: Double { .infinity }
     var syncPlayLikelyToKeepUp: Bool { true }
     // ↑ timing

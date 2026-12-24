@@ -323,6 +323,7 @@ final class SyncPlayGroup: ObservableObject {
                                   bufferedAhead: p.syncPlayBufferedAhead, likelyToKeepUp: p.syncPlayLikelyToKeepUp) {
                 // The preroll makes the start exact: worth a moment, not a must
                 if p.syncPlayPrerolled || loaded >= Int(Self.prerollWait / Self.readyPoll) { ok = true; break }
+                p.syncPlayPreroll()
                 loaded += 1
             }
             do { try await sleep(Self.readyPoll) } catch { return }

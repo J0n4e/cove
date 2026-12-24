@@ -12,6 +12,9 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var ready = true
     var seeking = false
     var prerolled = true
+    /// Prerolls that fail before one works (nil: none ever does)
+    var failingPrerolls: Int?
+    var prerolls = 0
     var buffered: Double = 10
     var keepUp = false
     /// The player accepts a timed start
@@ -26,6 +29,10 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var syncPlayReady: Bool { ready }
     var syncPlaySeeking: Bool { seeking }
     var syncPlayPrerolled: Bool { prerolled }
+    func syncPlayPreroll() {
+        prerolls += 1
+        if let f = failingPrerolls, prerolls > f { prerolled = true }
+    }
     var syncPlayBufferedAhead: Double { buffered }
     var syncPlayLikelyToKeepUp: Bool { keepUp }
     func syncPlayPlay() { playing = true; calls.append("play") }
@@ -202,6 +209,22 @@ final class SyncPlayTimingTests: XCTestCase {
         let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
         XCTAssertTrue(ok)
         XCTAssertEqual(waits, Int(SyncPlayGroup.prerollWait / SyncPlayGroup.readyPoll))
+    }
+
+    func testAFailedPrerollIsTriedAgainBeforeReady() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.prerolled = false; fake.failingPrerolls = 2
+        var waits = 0
+        let g = group(rec, fake, sleep: { t in
+            guard t == SyncPlayGroup.readyPoll else { try await Task.sleep(nanoseconds: 30_000_000_000); return }
+            waits += 1; await Task.yield()
+        })
+        g.handle(msg(GroupFixtures.playQueue(reason: "Queue")))
+        g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01))))
+        let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(fake.prerolls, 3)
+        XCTAssertEqual(waits, 3)
     }
 
     func testPauseAtTheSamePositionKeepsThePreroll() {

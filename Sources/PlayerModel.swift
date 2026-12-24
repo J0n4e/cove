@@ -50,6 +50,9 @@ final class PlayerModel: ObservableObject {
     // SyncPlay timing (SyncPlay/SyncPlayTiming.swift) ↓
     var syncGroupMode = false
     var syncPrerolled = false
+    /// A preroll is running (its number), nil when none is
+    var syncPrerollRun: Int?
+    var syncPrerollCount = 0
     var syncSeeks = 0
     var syncSeekGen = 0
     // ↑ SyncPlay timing
@@ -494,7 +497,7 @@ final class PlayerModel: ObservableObject {
         player = p
         watchStartWaits(p, gen: gen)   // logs every wait until the video runs
         p.defaultRate = speed
-        syncPrerolled = false; syncSeeks = 0
+        syncPrerolled = false; syncPrerollRun = nil; syncSeeks = 0
         syncGroupMode = emby.syncPlay.group.isInGroup   // SyncPlay timing: exact starts while in a group
         if syncGroupMode { p.automaticallyWaitsToMinimizeStalling = false }
         if req.startPaused { dlog("start wait: starts paused (asked by the caller)") }
