@@ -11,7 +11,11 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var itemId: String? = "film42"
     var ready = true
     var seeking = false
+    var reopening = false
     var prerolled = true
+    /// Prerolls that fail before one works (nil: none ever does)
+    var failingPrerolls: Int?
+    var prerolls = 0
     var buffered: Double = 10
     var keepUp = false
     /// The player accepts a timed start
@@ -25,7 +29,12 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var syncPlayItemId: String? { itemId }
     var syncPlayReady: Bool { ready }
     var syncPlaySeeking: Bool { seeking }
+    var syncPlayReopening: Bool { reopening }
     var syncPlayPrerolled: Bool { prerolled }
+    func syncPlayPreroll() {
+        prerolls += 1
+        if let f = failingPrerolls, prerolls > f { prerolled = true }
+    }
     var syncPlayBufferedAhead: Double { buffered }
     var syncPlayLikelyToKeepUp: Bool { keepUp }
     func syncPlayPlay() { playing = true; calls.append("play") }
@@ -202,6 +211,39 @@ final class SyncPlayTimingTests: XCTestCase {
         let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
         XCTAssertTrue(ok)
         XCTAssertEqual(waits, Int(SyncPlayGroup.prerollWait / SyncPlayGroup.readyPoll))
+    }
+
+    func testAFailedPrerollIsTriedAgainBeforeReady() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.prerolled = false; fake.failingPrerolls = 2
+        var waits = 0
+        let g = group(rec, fake, sleep: { t in
+            guard t == SyncPlayGroup.readyPoll else { try await Task.sleep(nanoseconds: 30_000_000_000); return }
+            waits += 1; await Task.yield()
+        })
+        g.handle(msg(GroupFixtures.playQueue(reason: "Queue")))
+        g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01))))
+        let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(fake.prerolls, 3)
+        XCTAssertEqual(waits, 3)
+    }
+
+    /// Copied video: a jump past what is loaded opens the stream again (segments shift after a seek)
+    func testAFarJumpInACopiedVideoOpensTheStreamAgain() {
+        XCTAssertTrue(PlayerModel.syncNeedsReopen(to: 4325.98, copied: true, playing: false, loaded: [1270...1400]))
+        XCTAssertTrue(PlayerModel.syncNeedsReopen(to: 10, copied: true, playing: false, loaded: []))
+        XCTAssertFalse(PlayerModel.syncNeedsReopen(to: 1300, copied: true, playing: false, loaded: [1270...1400]), "loaded")
+        XCTAssertFalse(PlayerModel.syncNeedsReopen(to: 4325.98, copied: false, playing: false, loaded: []), "converted or direct")
+        XCTAssertFalse(PlayerModel.syncNeedsReopen(to: 4325.98, copied: true, playing: true, loaded: []), "drift correction")
+    }
+
+    func testALateUnpauseDoesNotJumpAgainWhileTheStreamOpens() {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.canTimedStart = false; fake.seeking = true; fake.reopening = true
+        let g = group(rec, fake)
+        g.handle(msg(GroupFixtures.command("Unpause", when: Date().addingTimeInterval(-3))))
+        XCTAssertEqual(fake.calls, [])
     }
 
     func testPauseAtTheSamePositionKeepsThePreroll() {

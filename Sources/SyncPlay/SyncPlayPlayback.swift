@@ -17,6 +17,10 @@ protocol SyncPlayPlayback: AnyObject {
     func syncPlayPlay()
     func syncPlayPause()
     func syncPlaySeek(ticks: Int64)
+    /// The group starts on the item this player already has: go there, exactly
+    func syncPlayRestart(ticks: Int64)
+    /// A jump is opening the stream again
+    var syncPlayReopening: Bool { get }
     /// Phase 3: the player is waiting for data while it should be playing (a mid-playback stall)
     var syncPlayStalled: Bool { get }
     /// Phase 3: drift correction's playback rate (1.0 = normal); only while playing
@@ -32,6 +36,8 @@ protocol SyncPlayPlayback: AnyObject {
     var syncPlaySeeking: Bool { get }
     /// Preloaded for a start on time
     var syncPlayPrerolled: Bool { get }
+    /// Preload now, unless that is done or running
+    func syncPlayPreroll()
     /// Seconds loaded past the current position
     var syncPlayBufferedAhead: Double { get }
     var syncPlayLikelyToKeepUp: Bool { get }
@@ -39,6 +45,8 @@ protocol SyncPlayPlayback: AnyObject {
 }
 
 extension SyncPlayPlayback {
+    func syncPlayRestart(ticks: Int64) { syncPlaySeek(ticks: ticks) }
+    var syncPlayReopening: Bool { false }
     var syncPlayStalled: Bool { false }
     func syncPlaySetRate(_ rate: Double) {}
     // Timing ↓
@@ -46,6 +54,7 @@ extension SyncPlayPlayback {
     func syncPlaySetGroupMode(_ on: Bool) {}
     var syncPlaySeeking: Bool { false }
     var syncPlayPrerolled: Bool { true }
+    func syncPlayPreroll() {}
     var syncPlayBufferedAhead: Double { .infinity }
     var syncPlayLikelyToKeepUp: Bool { true }
     // ↑ timing
@@ -69,7 +78,6 @@ extension PlayerModel: SyncPlayPlayback {
         if was { localTogglePlay() }
         if was || !syncPrerolled { syncPreroll() }   // timing: preload the next start
     }
-    func syncPlaySeek(ticks: Int64) { syncPlayTimedSeek(to: Double(ticks) / SyncPlayGroup.ticksPerSecond) }   // timing: SyncPlayTiming.swift
     var syncPlayStalled: Bool { player?.timeControlStatus == .waitingToPlayAtSpecifiedRate }
     func syncPlaySetRate(_ rate: Double) {
         guard let p = player, p.rate > 0 else { return }

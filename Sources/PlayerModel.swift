@@ -50,6 +50,12 @@ final class PlayerModel: ObservableObject {
     // SyncPlay timing (SyncPlay/SyncPlayTiming.swift) ↓
     var syncGroupMode = false
     var syncPrerolled = false
+    /// A preroll is running (its number), nil when none is
+    var syncPrerollRun: Int?
+    var syncPrerollCount = 0
+    /// A group jump is opening the stream again at this position (seconds)
+    var syncReopening: Double?
+    var syncReopenCount = 0
     var syncSeeks = 0
     var syncSeekGen = 0
     // ↑ SyncPlay timing
@@ -64,6 +70,8 @@ final class PlayerModel: ObservableObject {
     private var forceTranscode = false
     /// The running stream copies the video and started mid-file (its picture can be a GOP off the clock).
     private(set) var streamCopiedMidFile = false
+    /// The server was asked to convert the video: its segments are exactly where the playlist says
+    private var videoConverted = false
     private var failObs: NSObjectProtocol?
     private var retrying = false
     // Embedded text subtitles read from the HLS stream (Player/LegibleSubtitles.swift) ↓
@@ -328,6 +336,7 @@ final class PlayerModel: ObservableObject {
         // The server must convert the video when HEVC can't pass through (HDR on an SDR screen) or after a
         // failure; the retry also goes back to stereo AAC, the proven audio (risk control for the audio copy).
         let mustConvert = forceTranscode || (sourceIsHEVC && !passHEVC)
+        videoConverted = mustConvert || resumeReencode || req.sub != nil || (req.maxBitrate ?? 0) > 0
         if forceTranscode { dlog("stream: retry after a playback error, forcing a conversion (video + stereo AAC)") }
         // Remote bitrate limit (Insight): cap from the start unless the user chose a lower quality
         let userQuality = req.maxBitrate ?? 0
@@ -494,7 +503,7 @@ final class PlayerModel: ObservableObject {
         player = p
         watchStartWaits(p, gen: gen)   // logs every wait until the video runs
         p.defaultRate = speed
-        syncPrerolled = false; syncSeeks = 0
+        syncPrerolled = false; syncPrerollRun = nil; syncSeeks = 0
         syncGroupMode = emby.syncPlay.group.isInGroup   // SyncPlay timing: exact starts while in a group
         if syncGroupMode { p.automaticallyWaitsToMinimizeStalling = false }
         if req.startPaused { dlog("start wait: starts paused (asked by the caller)") }
@@ -643,6 +652,42 @@ final class PlayerModel: ObservableObject {
             self.airPlayRestartInProgress = false
             self.dlog("airplay: restart settled (external playback active=\(self.player?.isExternalPlaybackActive ?? false))")
             self.recheckAirPlayEnd()
+        }
+    }
+
+    /// The running stream carries the original video in the server's segments (see `syncPlayReopen`).
+    var syncPlayCopiedVideo: Bool {
+        guard let emby, emby.isJellyfin, let m = session?.method, m != "DirectPlay" else { return false }
+        return !videoConverted && !airPlayActive
+    }
+
+    /// A group jump in a copied video: open the stream again there instead of seeking in it. Jellyfin restarts its
+    /// remux at whatever segment AVPlayer asks for first, and cuts the video differently from there: the same
+    /// segment number held the film up to 10 s further on, so two Macs with equal clocks showed different scenes.
+    /// AVPlayer asked for 1-4 segments too early after a seek, but for the right one after opening (owner's server
+    /// logs), and the first segment of a remux was exact in 42 of 42 places (6 films).
+    func syncPlayReopen(to t: Double) {
+        guard let emby, var r = req else { return }
+        syncReopenCount += 1
+        let run = syncReopenCount, before = startGen
+        syncReopening = t
+        r.start = t > 0 ? t : nil
+        r.startPaused = true
+        dlog("SyncPlay: opening the stream again at \(String(format: "%.2f", t)) s")
+        Task { @MainActor [weak self] in
+            guard let self, run == self.syncReopenCount else { return }
+            // Closed or restarted in between: that one wins
+            guard before == self.startGen else { self.syncReopening = nil; return }
+            await self.start(emby, r, seek: t)
+            for _ in 0..<450 {
+                guard run == self.syncReopenCount else { return }
+                if self.isReady || !self.error.isEmpty { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard run == self.syncReopenCount else { return }
+            self.syncReopening = nil
+            self.dlog("SyncPlay: stream open at \(String(format: "%.2f", self.now)) s (asked \(String(format: "%.2f", t)))")
+            self.syncPlayPreroll()
         }
     }
 

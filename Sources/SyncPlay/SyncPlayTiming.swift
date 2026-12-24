@@ -39,7 +39,7 @@ extension SyncPlayGroup {
     /// A far jump in a copied stream makes the server start again there and send segments of up to ~20 MB
     nonisolated static let seekTimeout: TimeInterval = 45
     /// Once loaded, Ready waits this long at most for the preroll
-    nonisolated static let prerollWait: TimeInterval = 2
+    nonisolated static let prerollWait: TimeInterval = 3
     nonisolated static let restartAfter: TimeInterval = 1.5
     /// 50 ms (ticks): a player this close to a position is there
     nonisolated static let samePosition: Int64 = 500_000
@@ -65,7 +65,37 @@ extension PlayerModel {
         if on { syncPreroll() } else { syncPrerolled = false }
     }
 
-    var syncPlaySeeking: Bool { syncSeeks > 0 }
+    var syncPlaySeeking: Bool { syncSeeks > 0 || syncReopening != nil }
+    var syncPlayReopening: Bool { syncReopening != nil }
+
+    /// Whether a group's jump to `t` needs the stream opened again: copied video, paused, and not loaded yet
+    /// (what is loaded is already in the right place).
+    nonisolated static func syncNeedsReopen(to t: Double, copied: Bool, playing: Bool, loaded: [ClosedRange<Double>]) -> Bool {
+        copied && !playing && !loaded.contains { $0.contains(t) }
+    }
+
+    func syncPlaySeek(ticks: Int64) {
+        let t = max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond)
+        if let r = syncReopening {   // the same jump again (the server repeats positions): already on its way
+            if abs(r - t) > 0.5 { syncPlayReopen(to: t) }
+            return
+        }
+        let loaded = (player?.currentItem?.loadedTimeRanges ?? []).compactMap { v -> ClosedRange<Double>? in
+            let a = v.timeRangeValue.start.seconds, b = CMTimeRangeGetEnd(v.timeRangeValue).seconds
+            return a.isFinite && b.isFinite && a <= b ? a...b : nil
+        }
+        if syncGroupMode, Self.syncNeedsReopen(to: t, copied: syncPlayCopiedVideo, playing: syncPlayIsPlaying, loaded: loaded) {
+            syncPlayReopen(to: t)
+        } else {
+            syncPlayTimedSeek(to: t)
+        }
+    }
+
+    /// A group starts on what is already playing: earlier jumps may have shifted a copied stream, so open it afresh
+    func syncPlayRestart(ticks: Int64) {
+        guard syncReopening == nil, syncPlayCopiedVideo else { syncPlaySeek(ticks: ticks); return }
+        syncPlayReopen(to: max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond))
+    }
     var syncPlayPrerolled: Bool { syncPrerolled || !syncGroupMode }
 
     var syncPlayBufferedAhead: Double {
@@ -107,18 +137,30 @@ extension PlayerModel {
         localSeekCaption(c)
     }
 
+    /// Again after one that failed: right after a far seek there isn't enough loaded for it yet (owner's log: no exact
+    /// start after any jump on the slower Mac)
+    func syncPlayPreroll() {
+        if !syncPrerolled, syncPrerollRun == nil { syncPreroll() }
+    }
+
     /// Paused in a group with a ready item: preload so a timed start begins on time.
     func syncPreroll() {
         guard syncGroupMode, let p = player, p.rate == 0, p.currentItem?.status == .readyToPlay, syncSeeks == 0,
               !p.automaticallyWaitsToMinimizeStalling else { return }
         syncPrerolled = false
         let gen = syncSeekGen
+        syncPrerollCount += 1
+        let run = syncPrerollCount
+        syncPrerollRun = run
         let done = SyncOnce()
         p.preroll(atRate: speed) { [weak self] finished in
             guard done.claim() else { return }
             Task { @MainActor in
-                guard let self, gen == self.syncSeekGen else { return }
+                guard let self, run == self.syncPrerollRun else { return }
+                self.syncPrerollRun = nil
+                guard gen == self.syncSeekGen else { return }
                 self.syncPrerolled = finished
+                if !finished { self.dlog("SyncPlay: preloading the start didn't finish") }
             }
         }
     }

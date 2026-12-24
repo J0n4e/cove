@@ -314,7 +314,7 @@ final class SyncPlayGroup: ObservableObject {
         defer { busy = false }
         let p = playback()
         let began = Date()
-        await report("/SyncPlay/Buffering", ticks: p?.syncPlayTicks ?? 0, playing: false)
+        await report("/SyncPlay/Buffering", ticks: target ?? p?.syncPlayTicks ?? 0, playing: false)
         var ok = false
         var idle = 0, polls = 0, loaded = 0
         while idle < Int(Self.readyTimeout / Self.readyPoll), polls < Int(Self.seekTimeout / Self.readyPoll) {
@@ -323,6 +323,7 @@ final class SyncPlayGroup: ObservableObject {
                                   bufferedAhead: p.syncPlayBufferedAhead, likelyToKeepUp: p.syncPlayLikelyToKeepUp) {
                 // The preroll makes the start exact: worth a moment, not a must
                 if p.syncPlayPrerolled || loaded >= Int(Self.prerollWait / Self.readyPoll) { ok = true; break }
+                p.syncPlayPreroll()
                 loaded += 1
             }
             do { try await sleep(Self.readyPoll) } catch { return }
@@ -420,7 +421,7 @@ final class SyncPlayGroup: ObservableObject {
         loadTask?.cancel()
         loadTask = Task {
             if let p = playback(), p.syncPlayItemId == itemId {
-                p.syncPlayPause(); p.syncPlaySeek(ticks: ticks)
+                p.syncPlayPause(); p.syncPlayRestart(ticks: ticks)
             } else {
                 await opener(itemId, Double(ticks) / Self.ticksPerSecond)
             }
@@ -470,7 +471,8 @@ final class SyncPlayGroup: ObservableObject {
         case "Unpause":
             if let pos = c.PositionTicks {
                 let target = pos + Int64(late * Self.ticksPerSecond)
-                if late > 0 || abs(p.syncPlayTicks - target) > Int64(0.5 * Self.ticksPerSecond) { p.syncPlaySeek(ticks: target) }
+                // (while the stream is being opened again the drift correction catches up afterwards)
+                if !p.syncPlayReopening, late > 0 || abs(p.syncPlayTicks - target) > Int64(0.5 * Self.ticksPerSecond) { p.syncPlaySeek(ticks: target) }
                 if let w = TimeSync.parseDate(c.When) {
                     if driver.stopped() { p.syncPlaySetRate(1.0) }
                     driver.unpaused(.init(positionTicks: pos, when: w, playlistItemId: c.PlaylistItemId, appliedAt: now()))

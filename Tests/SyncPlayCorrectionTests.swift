@@ -120,6 +120,25 @@ final class SyncPlayCorrectionTests: XCTestCase {
         XCTAssertEqual(step(&p, at: 10, ticks: 0), [])
     }
 
+    /// Owner's log (M2): every rate change cost ~80 ms, so correcting 80 ms left 80 ms, forever
+    func testCorrectionMakesUpForWhatTheRateChangeCosts() {
+        var d = anchored()
+        var behind = 200.0, corrections = 0, speeding = 0.0
+        for i in 0..<100 {
+            let s = 1.5 + Double(i) * 0.25
+            for o in step(&d, at: s, ticks: pos + Int64((s * 1000 - behind) * 10_000)) {
+                switch o {
+                case .correct(.speed(let rate, let duration), _):
+                    corrections += 1; speeding = (rate - 1) * duration * 1000
+                case .resetRate: behind += 80 - speeding
+                default: XCTFail("unexpected \(o)")
+                }
+            }
+        }
+        XCTAssertLessThan(abs(behind), 60)
+        XCTAssertLessThanOrEqual(corrections, 3)
+    }
+
     func testLargeDelaySkips() {
         var d = anchored()
         let out = step(&d, at: 5, ticks: pos)
