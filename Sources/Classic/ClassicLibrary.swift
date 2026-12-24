@@ -43,7 +43,7 @@ struct ClassicLibraryView: View {
                     PosterGrid(emby: emby, items: model.visibleItems,
                                header: AnyView(header.padding(.leading, Glass3DTokens.Space.pageWide).padding(.trailing, 92).padding(.top, 24)),
                                footer: model.loading ? AnyView(Spinner())
-                                   : model.loadFailed ? AnyView(LoadMoreFailedView { model.retry() }) : nil,
+                                   : model.loadFailed ? AnyView(loadFailed) : nil,
                                topInset: g.safeAreaInsets.top, willShow: { i in
                         model.cellWillShow(i)
                     }, open: { ClassicNavState.shared.open($0) })
@@ -215,10 +215,16 @@ struct ClassicLibraryView: View {
             }
             else if model.loadFailed {
                 if model.items.isEmpty { ErrorStateView(message: emby.lastFailure ?? "Couldn't load this library.") { model.reload() } }
-                else { LoadMoreFailedView { model.retry() } }
+                else { loadFailed }
             }
+            else if model.opening { EmptyView() }   // a moment, until the saved list is read
             else if model.visibleItems.isEmpty { EmptyState(symbol: "tray", title: "Nothing here.").padding(.vertical, Glass3DTokens.Space.m) }
         }
+    }
+
+    /// The next page, or the refresh of the list shown, failed
+    var loadFailed: some View {
+        LoadMoreFailedView(text: model.stale ? "Couldn't refresh this list." : "Couldn't load more.") { model.retry() }
     }
 
     var layoutToggle: some View {

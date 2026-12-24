@@ -8,9 +8,9 @@ final class LibraryModel: ObservableObject {
     /// One page request: start index, page size and sort ("random" for Shuffle). nil means the request failed.
     typealias Fetch = (_ start: Int, _ limit: Int, _ sort: String) async -> ItemList?
 
-    static let pageSize = 100
+    nonisolated static let pageSize = 100
     /// Libraries up to this size are loaded whole, page after page, with their posters prefetched.
-    static let smallLibrary = 300
+    nonisolated static let smallLibrary = 300
 
     let lib: LibPref
     @Published var tab = 0
@@ -33,6 +33,21 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var view: SavedView?
     /// Bumped by every load; a load whose generation is no longer current drops its result.
     private(set) var gen = 0
+    /// The saved copy is being read, before anything is on screen: neither a skeleton nor "Nothing here"
+    @Published private(set) var opening = false
+    /// `items` came from the saved copy or a failed refresh: the next page waits, retry() reads the list again
+    @Published private(set) var stale = false
+    /// The list on screen is being read again in the background
+    private(set) var refreshing = false
+    /// The filters `items` belong to, and where they are saved (with the account they came from)
+    private var shownKey: String?
+    private var shownListKey: SavedLists.Key?
+    /// The end of the list was reached meanwhile: the next page follows the refresh
+    private var wantsMore = false
+    /// When the server was asked for `items`
+    private var asked = Date.distantPast
+    private let store: SavedLists?
+    private let testAccount: SavedLists.Account?
     /// The one next-page load in flight (see loadMore).
     private(set) var pageTask: Task<Void, Never>?
 
@@ -45,8 +60,13 @@ final class LibraryModel: ObservableObject {
     /// Injected in tests; nil uses the server with the current filters.
     private let fetcher: Fetch?
 
-    init(lib: LibPref, view: SavedView? = nil, defaults: UserDefaults = .standard, fetch: Fetch? = nil) {
+    /// `store`, `account`: tests; the app uses the shared store and the signed-in user.
+    init(lib: LibPref, view: SavedView? = nil, defaults: UserDefaults = .standard, store: SavedLists? = nil,
+         account: SavedLists.Account? = nil, fetch: Fetch? = nil) {
         self.lib = lib
+        self.store = store ?? (fetch == nil ? SavedLists.shared : nil)
+        self.testAccount = account
+        opening = self.store != nil   // until the first load has looked for a saved copy
         self.fetcher = fetch
         self.view = view
         let d = defaults.dictionary(forKey: "lf-" + lib.id) ?? [:]
@@ -210,6 +230,7 @@ final class LibraryModel: ObservableObject {
     /// Next page from a scroll trigger: one task at a time, cancelled on reset and when the page goes away,
     /// instead of a new Task for every cell that scrolls past the trigger.
     func loadMore() {
+        if refreshing { wantsMore = true; return }   // the first page may be another one in a moment
         guard pageTask == nil else { return }
         pageTask = Task { await load(reset: false); pageTask = nil }
     }
@@ -217,38 +238,130 @@ final class LibraryModel: ObservableObject {
     /// The page went away: stop the next-page load.
     func cancel() { pageTask?.cancel(); pageTask = nil }
 
-    /// "Load more failed" → Try again.
-    func retry() { Task { await load(reset: false) } }
+    /// "Load more failed" → Try again. A list that couldn't be refreshed is read again from the start.
+    func retry() {
+        loadFailed = false
+        Task { await load(reset: stale) }
+    }
 
     /// Refresh, or the error state's Try again: from the start.
     func reload() { Task { await load(reset: true) } }
 
     func load(reset: Bool) async {
-        if reset { pageTask?.cancel(); pageTask = nil }
+        if reset { await refresh(); return }
+        guard !refreshing, !stale else { return }
         // Items hidden locally (watched since they loaded, in an Unwatched library) are already gone from the
         // server's filtered list, so the next page starts that many places earlier, or it would skip items
         let kept = visibleItems
         let next = Self.nextStart(loaded: items.count, hidden: items.count - kept.count)
-        if !Self.mayLoad(reset: reset, loading: loading, failed: loadFailed, count: next, total: total) { return }
+        if !Self.mayLoad(reset: false, loading: loading, failed: loadFailed, count: next, total: total) { return }
         gen += 1
         let my = gen
         loading = true; loadFailed = false
-        let r = await fetch(start: reset ? 0 : next, limit: Self.pageSize, sort: sort)
+        let r = await fetch(start: next, limit: Self.pageSize, sort: sort)
         guard my == gen else { return }
         loading = false
         // A failed page keeps what's already shown and offers to try again (it used to end paging for good)
         guard let r else { loadFailed = true; return }
         // After a page, the list matches the server again: hidden items are dropped (the new total no longer
         // counts them), and nothing already shown is added twice
-        if reset { items = r.Items } else { items = Self.appendPage(Self.visible(items, watch: watch, played: played), r.Items) }
+        items = Self.appendPage(Self.visible(items, watch: watch, played: played), r.Items)
         total = r.TotalRecordCount ?? items.count
-        // Posters of the new page start downloading now, before they scroll into view. A small library (Collections,
-        // up to 300) is loaded and fetched whole, so no poster has to load while you scroll through it.
-        let small = total <= Self.smallLibrary
-        if let emby {
-            ImageCache.shared.prefetch(r.Items.prefix(small ? 100 : 40).map { emby.image($0.posterId, width: 360) })
+        await landed(r.Items)
+    }
+
+    /// From the start. What this Mac saved for these filters is shown first; the server's answer then takes its place in
+    /// one step, as long as what is on screen, so nothing jumps. If it fails the list stays and can be tried again.
+    private func refresh() async {
+        pageTask?.cancel(); pageTask = nil
+        gen += 1
+        let my = gen
+        loadFailed = false; wantsMore = false; refreshing = true
+        let shows = key, saveKey = listKey
+        if shownKey != shows {
+            stale = false
+            if let store, let saveKey {
+                if items.isEmpty { opening = true }
+                let s = await store.read(saveKey)
+                guard my == gen else { return }
+                if let s, !s.items.isEmpty {
+                    Emby.remember(s.items, saved: true)
+                    items = s.items; total = s.total
+                    shownKey = shows; shownListKey = saveKey; stale = true; asked = s.asked
+                    loading = false
+                    prefetch(items)
+                }
+            }
         }
+        // Read again behind the list on screen, as much of it as is shown
+        let quiet = shownKey == shows && !items.isEmpty
+        let want = quiet ? items.count : 0
+        loading = !quiet
+        opening = false
+        let began = Date()
+        var fresh: [Item] = [], all = 0
+        repeat {
+            let r = await fetch(start: fresh.count, limit: Self.refreshLimit(want: want, have: fresh.count), sort: sort)
+            guard my == gen else { return }
+            guard let r else {
+                refreshing = false; loading = false
+                // (the page was closed meanwhile: not a failure, the next visit reads it again)
+                stale = !items.isEmpty
+                if !(quiet && Task.isCancelled) { loadFailed = true }
+                return
+            }
+            let before = fresh.count
+            fresh = Self.appendPage(fresh, r.Items)
+            all = r.TotalRecordCount ?? fresh.count
+            if fresh.count == before { break }
+        } while fresh.count < min(want, all)
+        refreshing = false; loading = false; stale = false
+        shownKey = shows; shownListKey = saveKey; asked = began
+        if items != fresh { items = fresh }
+        if total != all { total = all }
+        await landed(fresh)
+        if wantsMore { wantsMore = false; loadMore() }
+    }
+
+    /// How many to ask for: a page, or in one go what a longer list on screen needs (whole pages, at most 500).
+    nonisolated static func refreshLimit(want: Int, have: Int) -> Int {
+        let pages = (max(0, want - have) + pageSize - 1) / pageSize
+        return min(500, max(1, pages) * pageSize)
+    }
+
+    /// New items are on screen: their posters, the copy on disk, the rest of a small library.
+    private func landed(_ new: [Item]) async {
+        let small = total <= Self.smallLibrary
+        prefetch(new)
+        saveList()
         if small && items.count < total { await load(reset: false) }
+    }
+
+    /// Posters start downloading now, before they scroll into view. A small library (Collections, up to 300) is loaded
+    /// and fetched whole, so no poster has to load while you scroll through it.
+    private func prefetch(_ new: [Item]) {
+        guard let emby else { return }
+        ImageCache.shared.prefetch(new.prefix(total <= Self.smallLibrary ? Self.smallLibrary : 40).map { emby.image($0.posterId, width: 360) })
+    }
+
+    // MARK: Saved copy
+
+    private var account: SavedLists.Account? { testAccount ?? emby?.listAccount }
+
+    /// Where this list is saved: server, user, library and every choice that changes it.
+    var listKey: SavedLists.Key? {
+        guard let account, tab != 2 else { return nil }
+        return SavedLists.libraryKey(account, lib: lib.id, types: types, sort: sort, desc: desc, watch: watch, genre: genre,
+                                     letter: letter, favorites: tab == 3, grouping: grouping, addedDays: addedDays)
+    }
+
+    /// A small library whole, else its first page.
+    nonisolated static func savedCount(items: Int, total: Int) -> Int { total <= smallLibrary ? items : min(items, pageSize) }
+
+    private func saveList() {
+        guard let store, let k = listKey, k == shownListKey else { return }   // (not after a filter or account change)
+        store.write(k, rows: [.init(title: lib.title, items: Array(items.prefix(Self.savedCount(items: items.count, total: total))))],
+                    total: total, asked: asked)
     }
 
     func shuffle() async {

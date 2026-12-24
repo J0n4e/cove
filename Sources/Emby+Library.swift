@@ -33,6 +33,7 @@ extension Emby {
                       watch: String = "all", genre: String = "", letter: String = "", favorites: Bool = false,
                       types: String = "Movie,Series,BoxSet,Video,MusicVideo", groupCollections: Bool = false,
                       addedDays: Int = 0) async -> ItemList? {
+        let types = Emby.libraryTypes(types, kind: lib.kind, jellyfin: isJellyfin)
         var q = ["ParentId": lib.id, "Fields": "Overview,Genres,EndDate,Status" + (addedDays > 0 ? ",DateCreated" : ""),
                  "Limit": String(limit), "StartIndex": String(start), "Recursive": "true", "IncludeItemTypes": types]
         var by = "DateCreated", down = true
@@ -64,14 +65,25 @@ extension Emby {
         return try? await get("/Users/\(userId)/Items", q)
     }
 
+    /// The item types to ask a library for. Jellyfin answers a request for ONE type 2 times faster than one for several,
+    /// 4 to 6 times with grouping (measured on 12.4: 0.6 s instead of 1.3 s, 0.7 s instead of 2.9 s), with the same
+    /// titles in the same order: a movie library holds only movies, a TV library only shows. Mixed and unknown libraries
+    /// keep the whole list. So does Emby: it is as fast either way, and there the narrower request changed the results.
+    nonisolated static func libraryTypes(_ types: String, kind: String?, jellyfin: Bool) -> String {
+        guard jellyfin, let only = ["movies": "Movie", "tvshows": "Series", "boxsets": "BoxSet"][kind ?? ""],
+              types.split(separator: ",").contains(where: { $0 == only }) else { return types }
+        return only
+    }
+
     /// "Group by Collection" query parameters. Emby reads GroupItemsIntoCollections; Jellyfin ignores it and
-    /// uses CollapseBoxSetItems instead. Never both. BoxSet is always among the types so collections show up.
+    /// uses CollapseBoxSetItems instead. Never both. BoxSet is among the types so collections show up; not for a
+    /// Jellyfin movie library, whose answer is the same without it and 4 times faster (see libraryTypes).
     /// (Also applies to the Jellyfin "Added within" fallback, which reuses this query: a collection is then
     /// kept or dropped by its own DateCreated, not its newest film's.)
     nonisolated static func groupParams(_ on: Bool, types: String, jellyfin: Bool) -> [String: String] {
         guard on else { return [:] }
         var q = [jellyfin ? "CollapseBoxSetItems" : "GroupItemsIntoCollections": "true"]
-        if !types.split(separator: ",").contains("BoxSet") { q["IncludeItemTypes"] = types + ",BoxSet" }
+        if !(jellyfin && types == "Movie"), !types.split(separator: ",").contains("BoxSet") { q["IncludeItemTypes"] = types + ",BoxSet" }
         return q
     }
 
@@ -97,14 +109,17 @@ extension Emby {
     }
 
     /// Emby's "Latest" list for a library (what the Emby apps show in their Latest rows).
-    func latest(_ lib: LibPref, limit: Int) async -> [Item] {
+    func latest(_ lib: LibPref, limit: Int) async -> [Item] { await latestRow(lib, limit: limit) ?? [] }
+
+    /// Nil when the request failed
+    private func latestRow(_ lib: LibPref, limit: Int) async -> [Item]? {
         let r: [Item]? = try? await get("/Users/\(userId)/Items/Latest",
             ["ParentId": lib.id, "Limit": String(limit), "Fields": "Overview,Genres,EndDate,Status",
              // videos only: music libraries would otherwise put albums on Home (and in the banner)
              "IncludeItemTypes": "Movie,Series,Episode,BoxSet,Video,MusicVideo"])
         // Jellyfin ignores the type filter here, so drop albums, songs, books and photos ourselves
         let video: Set<String> = ["Movie", "Series", "Episode", "BoxSet", "Video", "MusicVideo"]
-        return (r ?? []).filter { video.contains($0.`Type` ?? "") }
+        return r?.filter { video.contains($0.`Type` ?? "") }
     }
 
     func genres(_ lib: LibPref) async -> [String] {
@@ -114,7 +129,9 @@ extension Emby {
 
     func loadHome() async -> [Row] {
         lastFailure = nil
+        homeFailed = []
         await ensureLibs()
+        homeLibsFailed = libs.isEmpty && lastFailure != nil
         // Settings → Home & Libraries → Sections → Up Next row (on by default)
         let showUp = UserDefaults.standard.object(forKey: "showUpNextRow") as? Bool ?? true
         // Libraries and saved views in Settings → Home & Libraries' order (a view's Home box adds its row)
@@ -131,11 +148,11 @@ extension Emby {
             return Self.inOrder(got, count: entries.count, empty: [])
         }
         var rows: [Row] = []
-        let resume = await resumeItems
+        let resume = await resumeItems ?? failedRow(Feed.resume.rawValue)
         if !resume.isEmpty { rows.append(Row(title: "Continue Watching", items: resume, feed: .resume)) }
         // Up Next (Apple TV): the next episode of each show you're watching, minus ones already in Continue Watching
         let started = Set(resume.map { $0.id })
-        let up = (await upItems).filter { !started.contains($0.id) }
+        let up = (await upItems ?? failedRow(Feed.nextUp.rawValue)).filter { !started.contains($0.id) }
         if !up.isEmpty { rows.append(Row(title: "Up Next", items: up, feed: .nextUp)) }
         for (i, e) in entries.enumerated() {
             let items = libItems[i]
@@ -158,15 +175,20 @@ extension Emby {
         return out
     }
 
-    private func homeResume() async -> [Item] {
+    /// A Home row that couldn't be read: noted, so the one shown now stays (HomeModel.keepingFailed)
+    private func failedRow(_ id: String) -> [Item] { homeFailed.insert(id); return [] }
+
+    private func homeResume() async -> [Item]? {
         let fromServer: ItemList? = try? await get("/Users/\(userId)/Items/Resume",
             ["Fields": "Overview,Genres", "Limit": "20", "MediaTypes": "Video", "Recursive": "true"])
-        return Array(await withLocalResume(fromServer?.Items ?? []).prefix(20))
+        guard let fromServer else { return nil }
+        return Array(await withLocalResume(fromServer.Items).prefix(20))
     }
 
-    private func homeUpNext(_ show: Bool) async -> [Item] {
+    private func homeUpNext(_ show: Bool) async -> [Item]? {
         guard show else { return [] }
-        return await feed(.nextUp, limit: 20)
+        let r: ItemList? = try? await get("/Shows/NextUp", ["UserId": userId, "Fields": "Overview,Genres", "Limit": "20", "Legacynextup": "true"])
+        return r?.Items
     }
 
     /// One Home library or saved-view row's titles (empty for an entry that has no Home row).
@@ -175,13 +197,14 @@ extension Emby {
         case .library(let lib) where lib.visible && lib.onHome:
             // "Latest" rows use Emby's own Latest list, like the Emby apps (newest titles, no collections,
             // new episodes grouped under their show)
-            return lib.style == "latest" ? await latest(lib, limit: 20) : (await libraryItems(lib, limit: 20))?.Items ?? []
+            let items = lib.style == "latest" ? await latestRow(lib, limit: 20) : (await libraryItems(lib, limit: 20))?.Items
+            return items ?? failedRow(lib.id)
         case .view(let v, let lib):
             // The view's own filters and sort; "›" opens the view
             let q = SavedViewQuery(v.filters, lib: lib)
             return (await libraryItems(lib, limit: 20, sort: q.sort, desc: q.desc, watch: q.watch, genre: q.genre,
                                        favorites: q.favorites, types: q.types, groupCollections: q.groupCollections,
-                                       addedDays: q.addedDays))?.Items ?? []
+                                       addedDays: q.addedDays))?.Items ?? failedRow(SavedViewNav.id(v))
         default: return []
         }
     }

@@ -27,10 +27,11 @@ struct ErrorStateView: View {
 
 /// "Couldn't load more" at the end of a library grid, with a button to try the next page again.
 struct LoadMoreFailedView: View {
+    var text = "Couldn't load more."
     var retry: () -> Void
     var body: some View {
         HStack(spacing: Glass3DTokens.Space.m) {
-            Text("Couldn't load more.").foregroundStyle(Glass3DTokens.Grey.secondary)
+            Text(text).foregroundStyle(Glass3DTokens.Grey.secondary)
             // A glass pill, not a grey system button
             Button(action: retry) { Label("Try Again", systemImage: "arrow.clockwise").classicGlassPill(size: 32, iconOnly: false) }
                 .buttonStyle(HoverButton())

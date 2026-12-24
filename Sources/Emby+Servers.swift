@@ -92,6 +92,7 @@ extension Emby {
         saveServers()
         ImageCache.shared.clear()
         SubtitleCache.shared.removeServer(e.url)
+        SavedLists.shared.removeServer(e.url)
         PlaybackReportingStore.shared.removeServer(e.url)
         NotInterestedStore.shared.removeServer(e.url)   // Discover's ✕ list for this server
     }

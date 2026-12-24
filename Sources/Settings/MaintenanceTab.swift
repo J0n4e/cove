@@ -17,12 +17,13 @@ struct MaintenanceTab: View {
     }
 }
 
-/// Storage (the three caches, sizes read off the main thread) and Backup & Reset.
+/// Storage (the four caches, sizes read off the main thread) and Backup & Reset.
 struct MaintenanceSettings: View {
     @EnvironmentObject var emby: Emby
     @State private var cacheBytes = 0
     @State private var subtitleBytes = 0
     @State private var playStatsBytes = 0
+    @State private var listBytes = 0
     @State private var confirmReset = false
     @State private var backupMessage: String?
 
@@ -79,16 +80,17 @@ struct MaintenanceSettings: View {
     /// Sizes are read off the main thread so Settings opens at once.
     private func refreshStorage() {
         Task {
-            let (img, subs, plays) = await Task.detached(priority: .userInitiated) {
-                (ImageCache.shared.diskUsage, SubtitleCache.shared.totalBytes(), PlaybackReportingStore.totalBytes())
+            let (img, subs, plays, lists) = await Task.detached(priority: .userInitiated) {
+                (ImageCache.shared.diskUsage, SubtitleCache.shared.totalBytes(), PlaybackReportingStore.totalBytes(), SavedLists.shared.totalBytes())
             }.value
-            cacheBytes = img; subtitleBytes = subs; playStatsBytes = plays
+            cacheBytes = img; subtitleBytes = subs; playStatsBytes = plays; listBytes = lists
         }
     }
 
     var body: some View {
         PrefSection(title: "Storage", anchor: "storage") {
             storageRow("Images", hint: "Posters and banners, up to 500 MB", bytes: cacheBytes) { ImageCache.shared.clear() }
+            storageRow("Lists", hint: "Last list of each library and Home, up to 50 MB", bytes: listBytes) { SavedLists.shared.clear() }
             storageRow("Subtitles", hint: "Subtitle tracks, up to 100 MB", bytes: subtitleBytes) { emby.reloadAllSubtitles() }
             storageRow("Play statistics", hint: "Playback Reporting plays for Insights", bytes: playStatsBytes) { PlaybackReportingStore.shared.clear() }
         }
