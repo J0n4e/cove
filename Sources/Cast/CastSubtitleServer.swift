@@ -596,6 +596,14 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Seconds since the relay last finished sending something to the TV (0 while a request runs).
     func relayIdle() -> TimeInterval { queue.sync { relayStreams.isEmpty ? Date().timeIntervalSince(relayLastDone) : 0 } }
 
+    /// The longest segment (s) in the media playlists fetched ahead (0: none kept).
+    func relayLongestSegment() -> Double {
+        queue.sync {
+            relayCache.values.compactMap { String(data: $0, encoding: .utf8) }
+                .filter { AirPlayRelay.kind(of: $0) == .media }.map(AirPlayHLS.longestSegment).max() ?? 0
+        }
+    }
+
     /// Whether a local path still resolves in the relay (after a stop it must not).
     func relayResolves(_ path: String) -> Bool { queue.sync { AirPlayRelay.lookup(path, table: relay) != nil } }
 

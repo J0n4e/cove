@@ -73,9 +73,10 @@ final class NowPlayingGroupTests: XCTestCase {
         XCTAssertEqual(ids(e), ["a", "b", "g1:c+d"])
     }
 
-    func testASingleMemberAndIdleSessionsStaySingle() {
+    /// Changed on purpose (group visible): one playing member is enough for a group card; idle sessions stay out.
+    func testASingleMemberIsAGroupCardAndIdleSessionsStaySingle() {
         let s = [session("a", user: "jonae", item: "film"), session("b", user: "ldoctoru", item: nil)]
-        XCTAssertEqual(ids(NowPlayingGroups.entries(s, groups: [group("g1", ["jonae", "ldoctoru"])], own: ("g1", "film"))), ["a", "b"])
+        XCTAssertEqual(ids(NowPlayingGroups.entries(s, groups: [group("g1", ["jonae", "ldoctoru"])], own: ("g1", "film"))), ["g1:a", "b"])
     }
 
     func testTwoGroupsEachGetTheirCardAndASessionIsInOnlyOne() {

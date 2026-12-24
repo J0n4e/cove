@@ -36,6 +36,8 @@ extension Glass3DTokens {
         /// Activity's markers on its icon: the streams count circle (top-right) and the unread dot (top-left)
         static let countSize: CGFloat = 14
         static let dotSize: CGFloat = 6
+        /// The green Watch together dot on Activity's icon
+        static let groupDot: CGFloat = 7
     }
 }
 
@@ -150,7 +152,8 @@ extension View {
 
 /// Activity's markers anchored on its icon (or its name when only names show): the red count circle on the
 /// top-right corner (streams playing) and the small red dot on the top-left (unread notifications), so both can
-/// show at once. `enabled` false = no markers (every other section).
+/// show at once; plus the green Watch together dot (top-right, below the count while that shows). `enabled` false =
+/// no markers (every other section).
 struct ToolbarActivityMarkers: ViewModifier {
     var streams: Int
     var enabled = true
@@ -158,6 +161,7 @@ struct ToolbarActivityMarkers: ViewModifier {
     func body(content: Content) -> some View {
         let t = Glass3DTokens.Toolbar.self
         content
+            .modifier(WatchTogetherDot(enabled: enabled, corner: GroupVisibility.cornerWithCount(streams: streams)))
             .overlay(alignment: .topTrailing) {
                 if enabled && ToolbarBadges.showCount(streams: streams) {
                     CountBadge(count: streams, size: t.countSize)

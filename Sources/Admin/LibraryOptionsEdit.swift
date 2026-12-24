@@ -170,13 +170,18 @@ enum LibraryOptionsEdit {
         }
     }
 
-    /// ↑ (delta -1) / ↓ (+1); out of range = unchanged.
-    static func move(_ rows: [FetcherRow], index: Int, by delta: Int) -> [FetcherRow] {
-        let to = index + delta
-        guard rows.indices.contains(index), rows.indices.contains(to) else { return rows }
+    /// The row at `from` moved to position `to`, the others closing up; out of range = unchanged.
+    static func moved(_ rows: [FetcherRow], from: Int, to: Int) -> [FetcherRow] {
+        guard from != to, rows.indices.contains(from), rows.indices.contains(to) else { return rows }
         var r = rows
-        r.swapAt(index, to)
+        r.insert(r.remove(at: from), at: to)
         return r
+    }
+
+    /// Where a row dragged by `translation` points lands: one place per `step`, kept inside its list.
+    static func dragTarget(from: Int, translation: CGFloat, step: CGFloat, count: Int) -> Int {
+        guard step > 0, count > 0 else { return from }
+        return min(max(from + Int((translation / step).rounded()), 0), count - 1)
     }
 
     static func toggled(_ rows: [FetcherRow], name: String) -> [FetcherRow] {

@@ -131,6 +131,14 @@ enum AirPlayHLS {
         }
     }
 
+    /// The longest EXTINF of a media playlist (0: none).
+    nonisolated static func longestSegment(_ media: String) -> Double {
+        media.components(separatedBy: "\n").reduce(0) { m, l in
+            guard l.hasPrefix("#EXTINF:") else { return m }
+            return max(m, Double(l.dropFirst(8).split(separator: ",").first.map(String.init) ?? "") ?? 0)
+        }
+    }
+
     nonisolated static func segmentCount(duration: Double, length: Double = segmentLength) -> Int {
         max(1, Int((max(0, duration) / length).rounded(.up)))
     }

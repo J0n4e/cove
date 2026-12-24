@@ -100,6 +100,7 @@ struct LibraryOptionsView: View {
         .padding(.horizontal, Glass3DTokens.Space.xl).padding(.bottom, Glass3DTokens.Space.xl)
         .foregroundColor(.white)
         .dropdownLayer()
+        .tipLayer()   // the handles' tooltip is drawn over the rows and kept inside the window
         .keepsWindowOpen(busy || !model.summary.isEmpty)
         .task { await model.load(lib, kind: kind, emby: emby) }
     }
@@ -142,36 +143,16 @@ struct LibraryOptionsView: View {
             Text(LibraryOptionsEdit.typeTitle(t.type)).cvFont(14, weight: .bold)
             HStack(alignment: .top, spacing: Glass3DTokens.Space.l) {
                 if !t.metadata.isEmpty {
-                    list("Metadata downloaders", t.metadata) { model.edited[i].metadata = $0; confirming = false }
+                    FetcherListView(title: "Metadata downloaders", rows: t.metadata) { model.edited[i].metadata = $0; confirming = false }
                 }
                 if !t.images.isEmpty {
-                    list("Image downloaders", t.images) { model.edited[i].images = $0; confirming = false }
+                    FetcherListView(title: "Image downloaders", rows: t.images) { model.edited[i].images = $0; confirming = false }
                 }
             }
             Text(LibraryOptionsEdit.note).cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .itemAdminCard()
-    }
-
-    func list(_ title: String, _ rows: [FetcherRow], set: @escaping ([FetcherRow]) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
-            Text(title).cvFont(12, weight: .semibold).foregroundColor(Glass3DTokens.Grey.primary)
-            ForEach(Array(rows.enumerated()), id: \.element.id) { idx, r in
-                HStack(spacing: Glass3DTokens.Space.s) {
-                    Toggle(isOn: Binding(get: { r.enabled }, set: { _ in set(LibraryOptionsEdit.toggled(rows, name: r.name)) })) {
-                        Text(r.name).cvFont(12).lineLimit(1).truncationMode(.tail)
-                            .foregroundColor(r.enabled ? .white : Glass3DTokens.Grey.secondary)
-                    }.toggleStyle(.checkbox)
-                    Spacer(minLength: 0)
-                    Button { set(LibraryOptionsEdit.move(rows, index: idx, by: -1)) } label: { Image(systemName: "chevron.up").cvFont(10, weight: .bold) }
-                        .buttonStyle(HoverButton(backing: true)).disabled(idx == 0).help("Move up")
-                    Button { set(LibraryOptionsEdit.move(rows, index: idx, by: 1)) } label: { Image(systemName: "chevron.down").cvFont(10, weight: .bold) }
-                        .buttonStyle(HoverButton(backing: true)).disabled(idx == rows.count - 1).help("Move down")
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     // MARK: Footer
