@@ -370,7 +370,7 @@ enum HelpTopics {
                                   "On a collection page, Watch together starts the group on the whole collection: everyone plays the films in order, from the film in progress or from the first one.",
                                   "Everyone in the group plays, pauses and seeks together.",
                                   "In the player, the Watch together button starts a group from where you are, or joins one. In a group it shows the members.",
-                                  "If someone is still loading, the group waits and Cove shows it."]),
+                                  "If someone is still loading, the group waits and Cove shows it. A Mac that needs long, as with a 4K film, asks the group for more time, up to about a minute and a half."]),
                         .place("A title's page → Watch together"),
                     ]),
                     HelpSection(heading: "Join a group that is already on", blocks: [

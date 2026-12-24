@@ -155,6 +155,7 @@ struct CastMenuPopover: ViewModifier {
     func body(content: Content) -> some View {
         content.popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             CastDeviceList(pick: { d in open = false; pick(d) }, pickMac: { open = false; pickMac() })
+                .popoverTips()
                 .environment(\.colorScheme, .dark)
         }
     }

@@ -65,8 +65,17 @@ final class PlayerModel: ObservableObject {
     private var carried: Emby.PlaySession?
     /// The new stream goes on with the reported playback
     private var adopted = false
-    /// The player whose last picture stays on screen during a jump
-    @Published private(set) var heldPlayer: AVPlayer?
+    /// The last picture, on screen while a jump opens the stream again. A still: the old player went on downloading,
+    /// and the server then prepared the old stream next to the new one (owner's logs, 4K)
+    @Published private(set) var heldPicture: HeldPicture?
+    /// The still is being taken: the old player stays paused
+    private var takingPicture = false
+    /// The layer the video is drawn in (its picture becomes the still)
+    private weak var videoLayer: AVPlayerLayer?
+    /// Where the stream was opened. A group's target can move ahead of it while it loads (syncReopening)
+    var syncOpenAt: Double?
+    /// The group plays, but nothing is loaded at the clock's position (syncPlayStalled)
+    var syncRanDry = false
     var syncSeeks = 0
     var syncSeekGen = 0
     // ↑ SyncPlay timing
@@ -219,6 +228,7 @@ final class PlayerModel: ObservableObject {
         stop()
         Self.live.add(self)
         pendingSeek = Self.effectiveStart(keep: seek, requestStart: req.start)
+        syncOpenAt = pendingSeek
         startGen += 1
         let gen = startGen
         func current() -> Bool { gen == startGen && !Task.isCancelled }
@@ -540,8 +550,9 @@ final class PlayerModel: ObservableObject {
         if syncGroupMode { dlog("start wait: SyncPlay group decides when playback starts") }
         if !req.startPaused, !AirPlayDetailStart.shared.holdsStart { p.play() }   // detail AirPlay: paused until a route   // a SyncPlay group starts it once everyone is ready
         // A conversion that never starts would otherwise leave a black screen with a spinner forever
+        let limit = Self.openLimit(group: syncGroupMode)
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(60))
+            try? await Task.sleep(for: .seconds(limit))
             guard let self, gen == self.startGen, !self.isReady, self.error.isEmpty else { return }
             self.error = "The server didn't start the video. Try again, or choose a lower quality."
         }
@@ -613,7 +624,7 @@ final class PlayerModel: ObservableObject {
         if Self.failureAction(.player, alreadyConverted: forceTranscode) == .retryConverted {
             dlog("retrying with the video converted by the server")
             forceTranscode = true          // at most one automatic retry per item
-            if !airPlayActive, isReady || heldPlayer != nil {
+            if Self.retryAsJump(airPlay: airPlayActive, ready: isReady, jumping: syncReopening != nil) {
                 // Like a jump to the same spot: the last picture stays, and a group waits for this Mac
                 failedGen = gen
                 let pos = StartWaits.currentPosition(playerNow: now, lastGood: lastGoodTime, pending: pendingSeek)
@@ -704,7 +715,7 @@ final class PlayerModel: ObservableObject {
     /// matched the picture, and two Macs in a group with equal clocks showed different scenes. AVPlayer asked for
     /// 1-4 segments too early after a seek, but for the right one after opening (owner's server logs), and the first
     /// segment of a remux was exact in 42 of 42 places (6 films).
-    /// The old picture stays until the new one is there, and the server sees one playback, not a stop and a start.
+    /// A still of the old picture stays until the new one is there, and the server sees one playback, not a stop and a start.
     /// `solo`: not a group's jump, so it goes on playing by itself; quick repeated jumps open the stream once.
     /// `plays`: whether it goes on playing (nil: if it plays now).
     func reopenStream(at t: Double, solo: Bool, plays: Bool? = nil) {
@@ -714,6 +725,7 @@ final class PlayerModel: ObservableObject {
         syncReopenCount += 1
         let run = syncReopenCount, before = startGen
         syncReopening = t
+        syncOpenAt = t
         soloReopening = solo
         Task { @MainActor [weak self] in
             if solo { try? await Task.sleep(for: .milliseconds(300)) }
@@ -721,10 +733,10 @@ final class PlayerModel: ObservableObject {
             // Closed or restarted in between: that one wins
             guard before == self.startGen else { self.endReopen(); return }
             self.dlog("jump: opening the stream again at \(String(format: "%.2f", t)) s")
-            if self.heldPlayer == nil, self.isReady, let p = self.player {
-                p.pause()
-                p.currentItem?.preferredForwardBufferDuration = 1
-                self.heldPlayer = p
+            if self.heldPicture == nil, self.isReady, let p = self.player {
+                await self.holdPicture(of: p)
+                guard run == self.syncReopenCount else { return }
+                guard before == self.startGen else { self.endReopen(); return }
             }
             r.start = t > 0 ? t : nil
             r.startPaused = !solo || !self.soloPlays
@@ -735,46 +747,108 @@ final class PlayerModel: ObservableObject {
                 self.req?.startPaused = false   // a later restart (another subtitle) plays, as always
                 self.applySoloPlays()           // play / pause pressed meanwhile
             }
-            let mine = self.startGen
-            for _ in 0..<600 {
-                guard run == self.syncReopenCount else { return }
-                if self.startGen != mine || self.isReady || !self.error.isEmpty { break }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            guard run == self.syncReopenCount else { return }
-            self.endReopen()
-            guard self.startGen == mine else { return }
-            self.dlog("jump: stream open at \(String(format: "%.2f", self.now)) s (asked \(String(format: "%.2f", t)))")
+            guard await self.finishOpening(run: run, mine: self.startGen, solo: solo) else { return }
             if solo {
                 self.playing = (self.player?.rate ?? 0) > 0
                 if !self.playing { self.pausedAt = Date(); self.pausedKeepAlive(true) }
-            } else { self.syncPlayPreroll() }
+            }
         }
     }
 
-    /// The jump is over (or was overtaken): the clock is the player's again, the old picture goes.
+    /// Pauses the old player and keeps its last picture. None to be had: the screen stays black while loading.
+    private func holdPicture(of p: AVPlayer) async {
+        takingPicture = true
+        defer { takingPicture = false }
+        let run = syncReopenCount
+        p.pause()
+        // (the layer gives its picture only while paused, which can take a moment)
+        for _ in 0..<8 {
+            guard run == syncReopenCount, player === p else { return }
+            if let l = videoLayer, l.player === p, let b = l.displayedPixelBuffer() {
+                heldPicture = HeldPicture(buffer: b)
+                try? await Task.sleep(for: .milliseconds(50))   // on screen before the old player goes
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        dlog("jump: no picture to keep on screen")
+    }
+
+    /// Waits until the stream is open and, in a group, until it is where the group is by now. False: something else
+    /// took over, or it was closed.
+    private func finishOpening(run: Int, mine: Int, solo: Bool) async -> Bool {
+        for _ in 0..<Int(Self.openLimit(group: !solo) * 10) {
+            guard run == syncReopenCount else { return false }
+            if startGen != mine || isReady || !error.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard run == syncReopenCount else { return false }
+        if !solo, startGen == mine, isReady {
+            guard await goToMovedTarget(run: run, mine: mine) else { return false }
+        }
+        let asked = syncReopening
+        endReopen()
+        guard startGen == mine else { return false }
+        dlog("jump: stream open at \(String(format: "%.2f", now)) s (asked \(String(format: "%.2f", asked ?? now)))")
+        if !solo { syncPlayPreroll() }
+        return true
+    }
+
+    /// The group moved a little ahead while the stream was opening: load up to there, then seek inside what is loaded.
+    /// A seek past it would show a different scene (see `reopenStream`), so if it doesn't come the stream is opened there.
+    private func goToMovedTarget(run: Int, mine: Int) async -> Bool {
+        let from = Date()
+        while run == syncReopenCount, startGen == mine, error.isEmpty, let t = syncReopening, let a = syncOpenAt {
+            switch Self.settleStep(openedAt: a, target: t, copied: syncPlayCopiedVideo, loaded: syncLoadedRanges,
+                                   waited: Date().timeIntervalSince(from)) {
+            case .there: return true
+            case .seek:
+                player?.currentItem?.preferredForwardBufferDuration = 0
+                syncPlayTimedSeek(to: t)
+                return true
+            case .wait:
+                player?.currentItem?.preferredForwardBufferDuration = t - a + 10
+                try? await Task.sleep(for: .milliseconds(100))
+            case .reopen:
+                dlog("jump: \(String(format: "%.2f", t)) s didn't load in time")
+                reopenStream(at: t, solo: false)
+                return false
+            }
+        }
+        return run == syncReopenCount
+    }
+
+    /// A group's stream is being opened (a jump, or the film itself) and can still be moved ahead.
+    var syncStreamOpening: Bool {
+        if syncReopening != nil { return true }
+        return !isReady && error.isEmpty && req != nil && syncOpenAt != nil && (session == nil || syncPlayCopiedVideo)
+    }
+    var syncSoloJump: Bool { soloReopening }
+
+    /// The group's position changed a little while the stream opens: keep loading, go there at the end.
+    func syncMoveOpening(to t: Double) {
+        if syncReopening != nil {
+            guard abs((syncReopening ?? t) - t) > 0.01 else { return }
+            syncReopening = t; time = t
+        } else {   // the film itself is opening
+            guard let a = syncOpenAt, abs(t - a) > Self.sameSpot else { return }
+            syncReopening = t; time = t; soloReopening = false
+            syncReopenCount += 1
+            let run = syncReopenCount, mine = startGen
+            Task { @MainActor [weak self] in _ = await self?.finishOpening(run: run, mine: mine, solo: false) }
+        }
+        dlog("jump: the group is at \(String(format: "%.2f", t)) s now, loading goes on")
+    }
+
+    /// The jump is over (or was overtaken): the clock is the player's again, the still goes.
     private func endReopen() {
         syncReopening = nil; soloReopening = false
-        if let h = heldPlayer {
-            heldPlayer = nil
-            if h !== player { Self.releaseAirPlayPlayer(h, why: "jump done") }
-        }
+        if heldPicture != nil { heldPicture = nil }
     }
 
     private func applySoloPlays() {
-        guard let p = player, p !== heldPlayer else { return }
+        guard let p = player, !takingPicture else { return }
         if soloPlays { if p.rate == 0 { p.play() } } else if p.rate > 0 { p.pause() }
-    }
-
-    /// What the player view shows: the player, and during a jump the old one's last picture on top of it.
-    struct Picture: Identifiable {
-        let player: AVPlayer
-        var id: ObjectIdentifier { ObjectIdentifier(player) }
-    }
-    var pictures: [Picture] {
-        var out = [player, heldPlayer].compactMap { $0 }
-        if out.count == 2, out[0] === out[1] { out.removeLast() }
-        return out.map { Picture(player: $0) }
     }
 
     private func restart(_ emby: Emby, _ change: (inout PlayRequest) -> Void) async {
@@ -1044,6 +1118,7 @@ final class PlayerModel: ObservableObject {
     var pipSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
 
     func attach(_ layer: AVPlayerLayer) {
+        videoLayer = layer
         guard pipSupported, pip?.playerLayer !== layer else { return }
         pip = AVPictureInPictureController(playerLayer: layer)
         pipObs = pip?.observe(\.isPictureInPictureActive, options: [.new]) { [weak self] c, _ in
@@ -1338,14 +1413,13 @@ final class PlayerModel: ObservableObject {
         if !keptForRestart {
             // A dropped player is fully released (item, external playback): a lingering one that once held the
             // AirPlay route kept the next player from getting it (owner: AirPlay only once per launch)
-            if swap, let p = player, p === heldPlayer {
-                p.pause()   // its last picture stays until the jump is done
-            } else if let p = player, AirPlayReconnect.releaseOnStop(stashed: stashed, keptForRestart: keptForRestart) {
+            if let p = player, AirPlayReconnect.releaseOnStop(stashed: stashed, keptForRestart: keptForRestart) {
                 Self.releaseAirPlayPlayer(p, why: "player stopped")
             } else { player?.pause() }
             player = nil
         }
         obs = nil; caption = ""; resumeTarget = 0; startWaitObs = nil
+        syncOpenAt = nil; syncRanDry = false
         pendingSeek = 0                           // a start that was interrupted must not leak its position
         if !swap, syncReopening != nil { syncReopenCount += 1; endReopen() }
     }

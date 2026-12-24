@@ -31,7 +31,7 @@ final class ResumeDirectStreamTests: XCTestCase {
 
     @MainActor func testPicturesAndPositionWithoutAPlayer() {
         let m = PlayerModel()
-        XCTAssertTrue(m.pictures.isEmpty)
+        XCTAssertNil(m.heldPicture)
         XCTAssertEqual(m.now, 0)
         m.syncReopening = 1234.5
         XCTAssertEqual(m.now, 1234.5, "during a jump the position is where it goes")

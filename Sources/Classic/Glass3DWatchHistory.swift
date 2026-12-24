@@ -62,7 +62,7 @@ struct WatchHistoryPill: View {
                 .onHover { h in hover = h; popovers.historyActive = h || open }
                 // Always below the pill: arrow on the panel's top edge, anchored to the pill's bounds.
                 .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                    WatchHistoryPanel(item: item).environmentObject(emby)
+                    WatchHistoryPanel(item: item).popoverTips().environmentObject(emby)
                 }
                 .onChange(of: open) { _, o in
                     if !o { closedAt = Date() }

@@ -43,6 +43,12 @@ protocol SyncPlayPlayback: AnyObject {
     /// Seconds loaded past the current position
     var syncPlayBufferedAhead: Double { get }
     var syncPlayLikelyToKeepUp: Bool { get }
+    /// Copied 4K-type video: the start needs more loaded than usual
+    var syncPlayHeavy: Bool { get }
+    /// Seconds left of the film (infinite while unknown)
+    var syncPlayRemaining: Double { get }
+    /// Stalled because nothing is loaded where the clock is, while the clock runs on
+    var syncPlayRanDry: Bool { get }
     // ↑ timing
 }
 
@@ -60,6 +66,9 @@ extension SyncPlayPlayback {
     func syncPlayPreroll() {}
     var syncPlayBufferedAhead: Double { .infinity }
     var syncPlayLikelyToKeepUp: Bool { true }
+    var syncPlayHeavy: Bool { false }
+    var syncPlayRemaining: Double { .infinity }
+    var syncPlayRanDry: Bool { false }
     // ↑ timing
 }
 
@@ -74,6 +83,7 @@ extension PlayerModel: SyncPlayPlayback {
     func syncPlayPlay() {
         guard !syncPlayIsPlaying else { return }
         syncPrerolled = false
+        dlog("SyncPlay: starting with \(String(format: "%.1f", syncPlayBufferedAhead)) s loaded")
         localTogglePlay()
     }
     func syncPlayPause() {
@@ -81,7 +91,21 @@ extension PlayerModel: SyncPlayPlayback {
         if was { localTogglePlay() }
         if was || !syncPrerolled { syncPreroll() }   // timing: preload the next start
     }
-    var syncPlayStalled: Bool { player?.timeControlStatus == .waitingToPlayAtSpecifiedRate }
+    /// (in a group AVPlayer doesn't wait for data: the clock and the subtitles ran on over a frozen picture, and
+    /// timeControlStatus showed no stall)
+    var syncPlayStalled: Bool {
+        let dry = syncGroupMode && isReady && !syncPlaySeeking
+            && Self.ranDry(was: syncRanDry, playing: syncPlayIsPlaying, ahead: syncPlayBufferedAhead,
+                           remaining: syncPlayRemaining, heavy: syncPlayHeavy)
+        if dry != syncRanDry {
+            syncRanDry = dry
+            if !syncPlaySeeking { dlog("SyncPlay: \(dry ? "nothing left to play" : "enough loaded again") at \(String(format: "%.2f", now)) s, \(String(format: "%.1f", syncPlayBufferedAhead)) s loaded") }
+        }
+        return dry || player?.timeControlStatus == .waitingToPlayAtSpecifiedRate
+    }
+    var syncPlayRanDry: Bool { syncRanDry }
+    var syncPlayHeavy: Bool { sourceIsHEVC && syncPlayCopiedVideo }
+    var syncPlayRemaining: Double { duration > 0 && now.isFinite ? max(0, duration - now) : .infinity }
     func syncPlaySetRate(_ rate: Double) {
         guard let p = player, p.rate > 0 else { return }
         p.rate = speed * Float(rate)

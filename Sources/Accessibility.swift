@@ -58,6 +58,12 @@ private struct TipBubble: View {
 enum TipPlacement {
     static let margin: CGFloat = 8
     static let gap: CGFloat = 8
+    /// Whether the whole bubble has room under or above its control. In a popover there may be none: no tip then.
+    static func fits(anchor: CGRect, bubble: CGSize, container: CGSize) -> Bool {
+        let needed = gap + bubble.height + margin
+        return bubble.width + 2 * margin <= container.width
+            && (anchor.maxY + needed <= container.height || anchor.minY - needed >= 0)
+    }
     static func position(anchor: CGRect, bubble: CGSize, container: CGSize) -> CGPoint {
         let halfW = bubble.width / 2, halfH = bubble.height / 2
         let minX = margin + halfW, maxX = container.width - margin - halfW
@@ -78,6 +84,8 @@ enum TipPlacement {
 /// Draws the window's tooltip on top of everything, centered just below its control (kept inside the window).
 private struct TipLayer: View {
     @ObservedObject var center: TipCenter
+    /// Popovers: a tip without room isn't shown
+    var onlyIfItFits = false
     @State private var measured: (text: String, size: CGSize)?
     var body: some View {
         GeometryReader { g in
@@ -90,6 +98,7 @@ private struct TipLayer: View {
                             .onChange(of: b.size) { _, s in measured = (t.text, s) }
                     })
                     .position(TipPlacement.position(anchor: t.frame, bubble: size, container: g.size))
+                    .opacity(!onlyIfItFits || TipPlacement.fits(anchor: t.frame, bubble: size, container: g.size) ? 1 : 0)
                     .transition(.opacity)
             }
         }
@@ -99,18 +108,23 @@ private struct TipLayer: View {
 }
 
 private struct TipLayerModifier: ViewModifier {
+    var onlyIfItFits = false
     @StateObject private var center = TipCenter()
     func body(content: Content) -> some View {
         content
             .environment(\.tipCenter, center)
             .coordinateSpace(name: "tipLayer")
-            .overlay { TipLayer(center: center) }
+            .overlay { TipLayer(center: center, onlyIfItFits: onlyIfItFits) }
     }
 }
 
 extension View {
     /// Root of a window: tooltips inside it are drawn over everything else.
     func tipLayer() -> some View { modifier(TipLayerModifier()) }
+
+    /// The content of every `.popover(`: it is a window of its own, but inherits the main window's tooltips, which
+    /// then showed at the main window's top left. Its tooltips are drawn inside it, or not at all without room.
+    func popoverTips() -> some View { modifier(TipLayerModifier(onlyIfItFits: true)) }
 }
 
 /// The bubble exists only while the pointer rests on the view, so idle controls carry nothing extra. Inside a

@@ -45,6 +45,7 @@ struct WatchActivityPill: View {
         .onHover { h in hoverPill = h; hoverChanged() }
         .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             WatchActivityList(item: item, data: d, folder: folder)
+                .popoverTips()
                 .onHover { h in hoverList = h; hoverChanged() }
         }
         .onChange(of: popovers.historyActive) { _, on in if on { open = false } }
