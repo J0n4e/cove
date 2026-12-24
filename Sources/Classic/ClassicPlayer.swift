@@ -647,7 +647,8 @@ struct ClassicPlayerView: View {
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case .syncPlay:
-            HStack { Spacer(); ClassicSyncPlayPanel(group: emby.syncPlay.group, classic: classic) { ui.panel = nil }.closesWhenPointerLeaves { ui.panel = nil } }
+            HStack { Spacer(); ClassicSyncPlayPanel(group: emby.syncPlay.group, classic: classic, service: emby.syncPlay, item: item,
+                                                          collection: req.collection, position: { [model] in model.now }) { ui.panel = nil }.closesWhenPointerLeaves { ui.panel = nil } }
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case nil: EmptyView()
@@ -898,6 +899,12 @@ extension ClassicPlayerView {
         }
     }
 
+    /// Jellyfin with Watch together, and a film or episode (no intro): the player can start or join a group.
+    var canStartGroup: Bool {
+        req.cinema == nil && CollectionPlay.watchTogetherShown(isJellyfin: emby.isJellyfin, syncPlay: emby.syncPlay.syncPlayAvailable,
+                                                               item: item, films: [])
+    }
+
     /// The Glass3D right-hand bar, in the owner's order (Glass3DBarItem.order).
     var glass3DBarItems: [Glass3DBarItem] {
         var a: [Glass3DBarItem] = []
@@ -926,7 +933,7 @@ extension ClassicPlayerView {
         }
         a.append(Glass3DBarItem(id: "quality", icon: "dial.medium", on: model.quality != 0 || model.speed != 1,
                                 help: "Quality & speed", menu: qualitySpeedMenu))
-        a.append(Glass3DBarItem(id: "syncplay", icon: "person.2.fill", on: ui.panel == .syncPlay, help: "Watch together", syncPlayOnly: true) {
+        a.append(Glass3DBarItem(id: "syncplay", icon: "person.2.fill", on: ui.panel == .syncPlay, help: "Watch together", syncPlayOnly: !canStartGroup) {
             withAnimation(Glass3DTokens.Motion.spring) { ui.toggleSyncPlay() }
         })
         a.append(Glass3DBarItem(id: "info", icon: "info.circle", on: ui.showInfo, help: "Playback info (I)") { ui.showInfo.toggle() })
@@ -968,7 +975,7 @@ extension ClassicPlayerView {
                     withAnimation(Glass3DTokens.Motion.spring) { ui.toggleChapters() }
                 }.helpLabel("Chapters (C)")
             }
-            SyncPlayPlayerButton(group: emby.syncPlay.group) {
+            SyncPlayPlayerButton(group: emby.syncPlay.group, always: canStartGroup) {
                 iconButton("person.2.fill", size: 18, on: ui.panel == .syncPlay) {
                     withAnimation(Glass3DTokens.Motion.spring) { ui.toggleSyncPlay() }
                 }.helpLabel("Watch together")

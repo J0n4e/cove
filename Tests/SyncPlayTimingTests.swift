@@ -12,6 +12,7 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var ready = true
     var seeking = false
     var reopening = false
+    var loading = false
     var prerolled = true
     /// Prerolls that fail before one works (nil: none ever does)
     var failingPrerolls: Int?
@@ -30,6 +31,7 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var syncPlayReady: Bool { ready }
     var syncPlaySeeking: Bool { seeking }
     var syncPlayReopening: Bool { reopening }
+    var syncPlayLoading: Bool { loading }
     var syncPlayPrerolled: Bool { prerolled }
     func syncPlayPreroll() {
         prerolls += 1
@@ -281,6 +283,34 @@ final class SyncPlayTimingTests: XCTestCase {
         fake.buffered = 10
         g.driverStep()
         XCTAssertEqual(fake.calls, ["play"])
+    }
+
+    func testTheGroupWaitsWhileTheFilmIsStillOpening() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.ready = false; fake.loading = true
+        var waits = 0
+        let g = group(rec, fake, sleep: { t in
+            guard t == SyncPlayGroup.readyPoll else { try await Task.sleep(nanoseconds: 30_000_000_000); return }
+            waits += 1
+            if waits == 460 { fake.loading = false; fake.ready = true }   // 46 s, as for the 4K film
+            await Task.yield()
+        })
+        g.handle(msg(GroupFixtures.playQueue(start: 600_000_000)))
+        let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
+        XCTAssertTrue(ok)
+        XCTAssertGreaterThanOrEqual(waits, 460, "not after 10 s with nothing loaded")
+    }
+
+    func testReloadingAfterAnErrorMakesTheGroupWait() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        let g = group(rec, fake)
+        g.handle(msg(GroupFixtures.playQueue(start: 600_000_000)))
+        let first = await waitUntil { rec.paths.filter { $0 == "/SyncPlay/Ready" }.count == 1 }
+        XCTAssertTrue(first)
+        g.playerReloading()
+        let again = await waitUntil { rec.paths.filter { $0 == "/SyncPlay/Ready" }.count == 2 }
+        XCTAssertTrue(again)
+        XCTAssertEqual(rec.paths.filter { $0 == "/SyncPlay/Buffering" }.count, 2)
     }
 
     func testReadyIsSentAnywayAfterTheTimeout() async {

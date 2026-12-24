@@ -120,7 +120,30 @@ struct SyncPlayGroupPicker: View {
     var collection: CollectionQueue? = nil
     /// Plays the collection for the group (Emby.playCollection, which sends the queue when in a group)
     var playCollection: (@MainActor (CollectionQueue, Double) -> Void)? = nil
+    /// In the player: the position the group starts at, read when the button is clicked
+    var position: (@MainActor () -> Double)? = nil
     let done: () -> Void
+
+    /// The collection from its first film
+    nonisolated static func fromFirst(_ q: CollectionQueue) -> CollectionQueue { var r = q; r.index = 0; return r }
+
+    private func create(from seconds: Double, _ coll: CollectionQueue?) {
+        let name = SyncPlayGroup.defaultName(user: service.userName)
+        let ticks = Int64((seconds.isFinite ? max(0, seconds) : 0) * SyncPlayGroup.ticksPerSecond)
+        if let q = coll {
+            CollectionPlay.groupQueue = q   // the group's playback stays in collection mode here
+            Task { await group.create(name: name, itemId: nil, startTicks: ticks, queue: q.ids, index: q.index) }
+        } else {
+            Task { await group.create(name: name, itemId: item?.Id, startTicks: ticks) }
+        }
+        done()
+    }
+
+    private func newGroupButton(_ title: String, _ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).spFont(classic, 13, weight: .semibold).modifier(SyncPlayPill(classic: classic))
+        }.buttonStyle(HoverButton()).helpLabel(help)
+    }
 
     var canCreate: Bool { service.syncPlayAccess == "CreateAndJoinGroups" }
 
@@ -156,20 +179,23 @@ struct SyncPlayGroupPicker: View {
                 }
                 if canCreate {
                     Divider().padding(.vertical, 2)
-                    Button {
-                        let name = SyncPlayGroup.defaultName(user: service.userName)
-                        let ticks = Int64(max(0, start) * SyncPlayGroup.ticksPerSecond)
-                        if let q = collection {
-                            CollectionPlay.groupQueue = q   // the group's playback stays in collection mode here
-                            Task { await group.create(name: name, itemId: nil, startTicks: ticks, queue: q.ids, index: q.index) }
-                        } else {
-                            Task { await group.create(name: name, itemId: item?.Id, startTicks: ticks) }
+                    if let position {
+                        newGroupButton("New group from here", "plus", "Start a group with this video where you are now") {
+                            create(from: position(), collection)
                         }
-                        done()
-                    } label: {
-                        Label("New group", systemImage: "plus").spFont(classic, 13, weight: .semibold)
-                            .modifier(SyncPlayPill(classic: classic))
-                    }.buttonStyle(HoverButton()).helpLabel(collection == nil ? "Start a group with this video" : "Start a group with this collection")
+                    } else if start > 1 {
+                        Text("New group").spFont(classic, 13).foregroundColor(.secondary)
+                        newGroupButton("Resume at \(CollectionPlay.clock(start))", "play.fill", "Start a group where you stopped") {
+                            create(from: start, collection)
+                        }
+                        newGroupButton("From the beginning", "arrow.counterclockwise", "Start a group from the beginning") {
+                            create(from: 0, collection.map(Self.fromFirst))
+                        }
+                    } else {
+                        newGroupButton("New group", "plus", collection == nil ? "Start a group with this video" : "Start a group with this collection") {
+                            create(from: start, collection)
+                        }
+                    }
                 }
             }
         }
@@ -192,16 +218,18 @@ struct SyncPlayGroupPicker: View {
     }
 }
 
-/// The player's SyncPlay button: only while in a group.
+/// The player's SyncPlay button: while in a group, or (`always`) when one can be started from here.
 struct SyncPlayPlayerButton<B: View>: View {
     @ObservedObject var group: SyncPlayGroup
+    let always: Bool
     let button: () -> B
-    init(group: SyncPlayGroup, @ViewBuilder button: @escaping () -> B) {
+    init(group: SyncPlayGroup, always: Bool = false, @ViewBuilder button: @escaping () -> B) {
         self.group = group
+        self.always = always
         self.button = button
     }
     var body: some View {
-        if group.isActive { button() }
+        if always || group.isActive { button() }
     }
 }
 

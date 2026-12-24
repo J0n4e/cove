@@ -5,10 +5,24 @@ import SwiftUI
 struct ClassicSyncPlayPanel: View {
     @ObservedObject var group: SyncPlayGroup
     let classic: Bool
+    @ObservedObject var service: SyncPlayService
+    /// What plays here: a group started from the player goes on with it, from where it is
+    let item: Item
+    let collection: CollectionQueue?
+    let position: @MainActor () -> Double
     let close: () -> Void
     @AppStorage("accent") private var accentName = "red"
 
     var body: some View {
+        if group.isActive { members } else {
+            SyncPlayGroupPicker(group: group, service: service, item: item, start: 0, classic: classic, collection: collection,
+                                position: position, done: close)
+                .modifier(PanelSurface(classic: classic))
+                .onTapGesture {}   // keep taps inside the panel
+        }
+    }
+
+    private var members: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Watch together").spFont(classic, 18, weight: .bold)

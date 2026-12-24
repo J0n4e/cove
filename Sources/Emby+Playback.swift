@@ -144,14 +144,19 @@ extension Emby {
     static let tsAudioCodecs = "eac3,ac3,aac,mp3"
     static let maxAudioChannels = "8"
 
-    static func transcodingProfile(hevc: Bool, safeAudio: Bool = false) -> [String: Any] {
-        [
+    /// `everyKeyframe` (Jellyfin, HEVC passed through): a segment per keyframe. With the default 6 s the server's
+    /// playlist and its remux cut the film at different places (up to 5 s apart); with 1 s they matched in every
+    /// segment measured (170 in 5 films), and the first one after a jump is smaller.
+    static func transcodingProfile(hevc: Bool, safeAudio: Bool = false, everyKeyframe: Bool = false) -> [String: Any] {
+        var p: [String: Any] = [
             "Container": hevc ? "mp4" : "ts", "Type": "Video",
             "AudioCodec": safeAudio ? "aac" : (hevc ? fmp4AudioCodecs : tsAudioCodecs),
             "VideoCodec": hevc ? "h264,hevc" : "h264",
             "Context": "Streaming", "Protocol": "hls", "MaxAudioChannels": safeAudio ? "2" : maxAudioChannels,
             "MinSegments": "1", "BreakOnNonKeyFrames": true,
         ]
+        if hevc, everyKeyframe { p["SegmentLength"] = 1 }
+        return p
     }
 
     /// Codec conditions. macOS can't decode 10-bit H.264 (Hi10P): the server converts it. AC3/EAC3 carry at most
@@ -190,7 +195,8 @@ extension Emby {
             "DirectPlayProfiles": canDirect
                 ? [["Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": "h264,hevc", "AudioCodec": "aac,ac3,eac3,mp3"]]
                 : [[String: Any]](),
-            "TranscodingProfiles": [Self.transcodingProfile(hevc: hevc, safeAudio: safeAudio)],
+            "TranscodingProfiles": [Self.transcodingProfile(hevc: hevc, safeAudio: safeAudio,
+                                                              everyKeyframe: isJellyfin && !convert && !reencode && !burning && req.maxBitrate == nil)],
             "CodecProfiles": Self.codecProfiles(),
             // vtt/Hls: embedded text tracks can come inside the HLS stream (see PlayRequest.hlsSub)
             "SubtitleProfiles": [["Format": "vtt", "Method": "Hls"]]

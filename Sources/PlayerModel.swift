@@ -85,6 +85,8 @@ final class PlayerModel: ObservableObject {
     private var videoConverted = false
     private var failObs: NSObjectProtocol?
     private var retrying = false
+    /// The start whose failure is already being handled (`playbackFailed`)
+    private var failedGen = -1
     // Embedded text subtitles read from the HLS stream (Player/LegibleSubtitles.swift) ↓
     var legible: LegibleSubtitles?
     var legibleGroup: AVMediaSelectionGroup?
@@ -426,6 +428,14 @@ final class PlayerModel: ObservableObject {
                 dlog("airplay: relay couldn't start (no LAN address?): the TV gets the server's link")
             }
         }
+        // HDR passed through by Jellyfin: hide the converted stream it offers next to the original (OriginalVariant.swift)
+        var original: AVURLAsset?
+        if OriginalVariant.usable, passHEVC, sourceIsHDR, emby.isJellyfin, playURL == u, !airPlayActive, u.path.lowercased().hasSuffix("master.m3u8"), current(),
+           let (d, _) = try? await Net.session.data(from: u),
+           let m = OriginalVariant.filter(String(decoding: d, as: UTF8.self), base: u) {
+            original = OriginalVariant.asset(m)
+            dlog("HEVC source: only the original stream is offered to the player")
+        }
         let ps = Emby.PlaySession(itemId: req.item.id, sourceId: req.sourceId, method: method, url: u,
                                   server: emby.server, token: emby.token)
         guard current() else {
@@ -435,7 +445,7 @@ final class PlayerModel: ObservableObject {
         }
         session = ps
         if carried != nil { carried = nil; reportedStart = true; adopted = true }   // a jump: same playback
-        let it = AVPlayerItem(url: playURL)
+        let it = original.map { AVPlayerItem(asset: $0) } ?? AVPlayerItem(url: playURL)
         if let s = wantInStream {
             if method == "DirectPlay", airPlayActive {   // the TV can't get Cove's cues: burn it in
                 dlog("airplay: Direct Play has no subtitle stream: restarting with track \(s) burned in")
@@ -591,7 +601,7 @@ final class PlayerModel: ObservableObject {
     /// position with the same audio and subtitles; only if that fails too is the error shown.
     private func playbackFailed(_ code: String, gen: Int) {
         // Both the item status and the "failed to play to end" notice can report the same failure: act once
-        guard gen == startGen, player != nil, let emby, error.isEmpty, !retrying else { return }
+        guard gen == startGen, player != nil, let emby, error.isEmpty, !retrying, failedGen != gen else { return }
         if airPlayLocalFailed(gen: gen) { return }   // local AirPlay HLS: server burn-in once instead
         var info = code
         if let ev = player?.currentItem?.errorLog()?.events.last {   // (its URI holds the token: not logged)
@@ -603,6 +613,14 @@ final class PlayerModel: ObservableObject {
         if Self.failureAction(.player, alreadyConverted: forceTranscode) == .retryConverted {
             dlog("retrying with the video converted by the server")
             forceTranscode = true          // at most one automatic retry per item
+            if !airPlayActive, isReady || heldPlayer != nil {
+                // Like a jump to the same spot: the last picture stays, and a group waits for this Mac
+                failedGen = gen
+                let pos = StartWaits.currentPosition(playerNow: now, lastGood: lastGoodTime, pending: pendingSeek)
+                reopenStream(at: pos, solo: !syncGroupMode, plays: soloReopening ? soloPlays : true)
+                if syncGroupMode { emby.syncPlay.group.playerReloading() }
+                return
+            }
             retrying = true
             Task {
                 // Stopped or switched to another film meanwhile: don't start anything
@@ -688,9 +706,11 @@ final class PlayerModel: ObservableObject {
     /// segment of a remux was exact in 42 of 42 places (6 films).
     /// The old picture stays until the new one is there, and the server sees one playback, not a stop and a start.
     /// `solo`: not a group's jump, so it goes on playing by itself; quick repeated jumps open the stream once.
-    func reopenStream(at t: Double, solo: Bool) {
+    /// `plays`: whether it goes on playing (nil: if it plays now).
+    func reopenStream(at t: Double, solo: Bool, plays: Bool? = nil) {
         guard let emby, var r = req else { return }
-        if syncReopening == nil || !soloReopening { soloPlays = (player?.rate ?? 0) > 0 }
+        if let plays { soloPlays = plays }
+        else if syncReopening == nil || !soloReopening { soloPlays = (player?.rate ?? 0) > 0 }
         syncReopenCount += 1
         let run = syncReopenCount, before = startGen
         syncReopening = t
@@ -716,7 +736,7 @@ final class PlayerModel: ObservableObject {
                 self.applySoloPlays()           // play / pause pressed meanwhile
             }
             let mine = self.startGen
-            for _ in 0..<450 {
+            for _ in 0..<600 {
                 guard run == self.syncReopenCount else { return }
                 if self.startGen != mine || self.isReady || !self.error.isEmpty { break }
                 try? await Task.sleep(for: .milliseconds(100))

@@ -21,6 +21,8 @@ protocol SyncPlayPlayback: AnyObject {
     func syncPlayRestart(ticks: Int64)
     /// A jump is opening the stream again
     var syncPlayReopening: Bool { get }
+    /// The film is still being opened (and hasn't failed)
+    var syncPlayLoading: Bool { get }
     /// Phase 3: the player is waiting for data while it should be playing (a mid-playback stall)
     var syncPlayStalled: Bool { get }
     /// Phase 3: drift correction's playback rate (1.0 = normal); only while playing
@@ -47,6 +49,7 @@ protocol SyncPlayPlayback: AnyObject {
 extension SyncPlayPlayback {
     func syncPlayRestart(ticks: Int64) { syncPlaySeek(ticks: ticks) }
     var syncPlayReopening: Bool { false }
+    var syncPlayLoading: Bool { false }
     var syncPlayStalled: Bool { false }
     func syncPlaySetRate(_ rate: Double) {}
     // Timing ↓
