@@ -124,7 +124,9 @@ struct ClassicHomeView: View {
             Group {
                 if toolbarStyle.markersOnIcon { sideRow(ActivitySection.title, ActivitySection.icon, "nowplaying", badge: activeCount, activity: true) }
                 else { sideRow(ActivitySection.title, ActivitySection.icon, "nowplaying", badge: activeCount).modifier(ActivityUnreadDot(inset: 7)) }
-            }.navArrangeable("nowplaying", .sidebar)
+            }
+            .modifier(ActivityTip(base: "", activity: true))   // what the green dot means
+            .navArrangeable("nowplaying", .sidebar)
         }
     }
 
@@ -142,10 +144,12 @@ struct ClassicHomeView: View {
     /// Activity: the streams circle and the unread dot sit on its icon (as in the top bar).
     func sideRow(_ title: String, _ icon: String, _ id: String, badge: Int = 0, activity: Bool = false) -> some View {
         let on = sel == id
+        let classicDot = id == "nowplaying" && !activity
         return Button { if on { popToRoot() } else { selB.wrappedValue = id } } label: {
             HStack(spacing: Glass3DTokens.Space.m) {
                 Image(systemName: icon).cvFont(13).frame(width: 18).foregroundStyle(.tint)
                     .modifier(ToolbarActivityMarkers(streams: badge, enabled: activity))
+                    .modifier(WatchTogetherDot(enabled: classicDot))   // Classic style
                 Text(title).cvFont(13, weight: on ? .semibold : .regular).lineLimit(1)
                 Spacer(minLength: 0)
                 if badge > 0 && !activity { CountBadge(count: badge, size: 18) }   // Classic style: count at the row end
@@ -519,9 +523,10 @@ struct ClassicTopNavButtons: View {
     }
 
     @ViewBuilder func item(_ e: Entry) -> some View {
+        let tipText: String = labels == "icons" ? e.title : ""
         let button = Button { select(e.id) } label: { barLabel(e) }
             .buttonStyle(.plainHand)
-            .tip(labels == "icons" ? e.title : "")   // names show on hover when only icons are shown
+            .modifier(ActivityTip(base: tipText, activity: e.id == "nowplaying"))   // names show on hover when only icons are shown
             .focusEffectDisabled()   // no blue keyboard-focus ring around a section
         // Home stays first; the others drag left/right, drag down to hide, right-click (a saved view's own items too)
         if e.id == "home" { button } else { button.navArrangeable(e.id, .bar, view: e.view) }

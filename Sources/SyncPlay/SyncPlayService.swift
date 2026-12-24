@@ -256,6 +256,7 @@ final class SyncPlayService: ObservableObject {
 
     func stop() {
         group.reset()
+        group.clearList()
         socket?.stop(); socket = nil
         tasks.forEach { $0.cancel() }; tasks = []
         current = nil
