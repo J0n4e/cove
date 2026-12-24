@@ -30,6 +30,8 @@ protocol SyncPlayPlayback: AnyObject {
     func syncPlaySetGroupMode(_ on: Bool)
     /// A group seek hasn't completed yet
     var syncPlaySeeking: Bool { get }
+    /// Preloaded for a start on time
+    var syncPlayPrerolled: Bool { get }
     /// Seconds loaded past the current position
     var syncPlayBufferedAhead: Double { get }
     var syncPlayLikelyToKeepUp: Bool { get }
@@ -43,6 +45,7 @@ extension SyncPlayPlayback {
     func syncPlayPlay(atItemSeconds: Double?, hostDelay: TimeInterval) -> Bool { false }
     func syncPlaySetGroupMode(_ on: Bool) {}
     var syncPlaySeeking: Bool { false }
+    var syncPlayPrerolled: Bool { true }
     var syncPlayBufferedAhead: Double { .infinity }
     var syncPlayLikelyToKeepUp: Bool { true }
     // ↑ timing
@@ -56,8 +59,16 @@ extension PlayerModel: SyncPlayPlayback {
     var syncPlayIsPlaying: Bool { (player?.rate ?? 0) > 0 }
     var syncPlayItemId: String? { currentItemId }
     var syncPlayReady: Bool { isReady }
-    func syncPlayPlay() { if !syncPlayIsPlaying { localTogglePlay() } }
-    func syncPlayPause() { if syncPlayIsPlaying { localTogglePlay() }; syncPreroll() }   // timing: preload the next start
+    func syncPlayPlay() {
+        guard !syncPlayIsPlaying else { return }
+        syncPrerolled = false
+        localTogglePlay()
+    }
+    func syncPlayPause() {
+        let was = syncPlayIsPlaying
+        if was { localTogglePlay() }
+        if was || !syncPrerolled { syncPreroll() }   // timing: preload the next start
+    }
     func syncPlaySeek(ticks: Int64) { syncPlayTimedSeek(to: Double(ticks) / SyncPlayGroup.ticksPerSecond) }   // timing: SyncPlayTiming.swift
     var syncPlayStalled: Bool { player?.timeControlStatus == .waitingToPlayAtSpecifiedRate }
     func syncPlaySetRate(_ rate: Double) {
