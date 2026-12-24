@@ -37,8 +37,8 @@ extension SyncPlayGroup {
     nonisolated static let readyTimeout: TimeInterval = 10
     nonisolated static let readyPoll: TimeInterval = 0.1
     /// A far jump in a copied stream makes the server start again there and send segments of up to ~20 MB
-    /// (4K original on a home line: 46 s, owner's log)
-    nonisolated static let seekTimeout: TimeInterval = 60
+    /// (4K original on a home line: 46 s, owner's log). Longer than the group can be held (holdAfter, maxHolds)
+    nonisolated static let seekTimeout: TimeInterval = 110
     /// Once loaded, Ready waits this long at most for the preroll
     nonisolated static let prerollWait: TimeInterval = 3
     nonisolated static let restartAfter: TimeInterval = 1.5
@@ -47,9 +47,60 @@ extension SyncPlayGroup {
     /// A timed start can't jump: with a later item time the player started from where it was (4.6 s behind)
     nonisolated static let timedJump: Double = 0.25
 
-    /// Ready to tell the group: the item is ready, the seek has landed and enough is loaded.
-    nonisolated static func readyToReport(ready: Bool, seeking: Bool, bufferedAhead: Double, likelyToKeepUp: Bool) -> Bool {
-        ready && !seeking && (bufferedAhead >= readyBuffer || likelyToKeepUp)
+    /// Copied HEVC (4K): the picture stood still when it started with little loaded, whatever AVPlayer said
+    nonisolated static let heavyBuffer: Double = 8
+    /// ...but not longer than this once the stream is open: then the usual rule
+    nonisolated static let heavyWait: TimeInterval = 20
+
+    /// Ready to tell the group: the item is ready, the seek has landed and enough is loaded. `heavy`: copied HEVC;
+    /// `waited`: how long it has been loading since the seek landed; `remaining`: what is left of the film.
+    nonisolated static func readyToReport(ready: Bool, seeking: Bool, bufferedAhead: Double, likelyToKeepUp: Bool,
+                                          heavy: Bool = false, remaining: Double = .infinity, waited: TimeInterval = 0) -> Bool {
+        guard ready, !seeking else { return false }
+        if heavy, waited < heavyWait { return bufferedAhead >= min(heavyBuffer, max(0, remaining - 1)) }
+        return bufferedAhead >= readyBuffer || likelyToKeepUp
+    }
+
+    // MARK: Holding the group
+    // Jellyfin (Group.cs, GroupWaitTimeout) waits 30 s for the slowest member, then starts without it. Reporting
+    // Buffering again doesn't extend that, a Seek does (WaitingGroupState: SetAllBuffering(true)), and whether the
+    // group plays afterwards is kept. So a Mac still loading asks for the same position again before the 30 s are over.
+
+    /// What the group waits for
+    struct Wait: Equatable {
+        var target: Int64
+        /// When the server's 30 s began (our clock)
+        var since: Date
+        /// How often this Mac asked for more time
+        var holds = 0
+    }
+    nonisolated static let holdAfter: TimeInterval = 22
+    /// Later than this the server may have given up: a Seek would pull a playing group back
+    nonisolated static let holdBefore: TimeInterval = 28
+    nonisolated static let maxHolds = 3
+
+    nonisolated static func shouldHold(_ w: Wait?, state: String?, ignoreWait: Bool, now: Date) -> Bool {
+        guard let w, state == "Waiting", !ignoreWait, w.holds < maxHolds else { return false }
+        let waited = now.timeIntervalSince(w.since)
+        return waited >= holdAfter && waited < holdBefore
+    }
+
+    /// A group Seek to `target` arrived: a new wait, or (the same target, asked by this or another Mac) more time for
+    /// the running one.
+    nonisolated static func waitAfterSeek(_ w: Wait?, target: Int64, at: Date) -> Wait {
+        guard let w, abs(w.target - target) <= samePosition else { return Wait(target: target, since: at) }
+        return Wait(target: w.target, since: max(w.since, at), holds: w.holds)
+    }
+
+    /// The group paused at `target`: the running wait goes on, or it moved.
+    nonisolated static func waitAfterPause(_ w: Wait?, target: Int64, at: Date) -> Wait {
+        guard let w, abs(w.target - target) <= samePosition else { return Wait(target: target, since: at) }
+        return w
+    }
+
+    /// Already at the Seek's position, paused and loaded: nothing to do but answer Ready again.
+    nonisolated static func alreadyThere(current: Int64, target: Int64, ready: Bool, seeking: Bool, playing: Bool) -> Bool {
+        ready && !seeking && !playing && abs(current - target) <= Int64(0.5 * ticksPerSecond)
     }
 }
 
@@ -76,6 +127,42 @@ extension PlayerModel {
         copied && !playing && !loaded.contains { $0.contains(t) }
     }
 
+    /// Closer than this counts as the same spot (seconds; the server's own tolerance)
+    nonisolated static let sameSpot: Double = 0.5
+    /// This far ahead of where the stream opens, loading up to there beats opening it again
+    nonisolated static let keepLoadingAhead: Double = 60
+    /// How long an open stream may take to load up to the group's new position
+    nonisolated static let settleWait: TimeInterval = 30
+
+    /// How long a stream may take to open. In a group as long as the group can be made to wait.
+    nonisolated static func openLimit(group: Bool) -> TimeInterval { group ? SyncPlayGroup.seekTimeout : 60 }
+
+    /// A failed stream is opened again (converted) like a jump: the picture stays and a group waits. Before anything
+    /// was shown it is a plain new start.
+    nonisolated static func retryAsJump(airPlay: Bool, ready: Bool, jumping: Bool) -> Bool { !airPlay && (ready || jumping) }
+
+    /// The group goes to `t` while the stream opens at `a`: true = keep loading, false = open it at `t`.
+    nonisolated static func keepsOpening(at a: Double, target t: Double) -> Bool {
+        t >= a - sameSpot && t <= a + keepLoadingAhead
+    }
+
+    enum SettleStep: Equatable { case there, seek, wait, reopen }
+    /// The stream opened at `a`, the group is at `t` by now. Copied video is only sought where it is loaded.
+    nonisolated static func settleStep(openedAt a: Double, target t: Double, copied: Bool, loaded: [ClosedRange<Double>],
+                                       waited: TimeInterval) -> SettleStep {
+        if abs(t - a) <= sameSpot { return .there }
+        if !copied || loaded.contains(where: { $0.contains(t) }) { return .seek }
+        return waited < settleWait ? .wait : .reopen
+    }
+
+    /// Nothing loaded where the clock is, while playing. Over again only once there is enough for a fresh start, so it
+    /// doesn't flap; not in the film's last seconds, where nothing more comes.
+    nonisolated static func ranDry(was: Bool, playing: Bool, ahead: Double, remaining: Double, heavy: Bool) -> Bool {
+        guard remaining > 3 else { return false }
+        if was { return ahead < min(heavy ? SyncPlayGroup.heavyBuffer : SyncPlayGroup.readyBuffer, remaining - 1) }
+        return playing && ahead < 0.2
+    }
+
     /// What the player has loaded (seconds)
     var syncLoadedRanges: [ClosedRange<Double>] {
         (player?.currentItem?.loadedTimeRanges ?? []).compactMap { v -> ClosedRange<Double>? in
@@ -86,8 +173,11 @@ extension PlayerModel {
 
     func syncPlaySeek(ticks: Int64) {
         let t = max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond)
-        if let r = syncReopening {   // the same jump again (the server repeats positions): already on its way
-            if abs(r - t) > 0.5 { reopenStream(at: t, solo: false) }
+        if syncStreamOpening, let a = syncOpenAt {
+            // The same jump again (the server repeats positions), or a pause a little further on: already on its way
+            if syncSoloJump { if abs((syncReopening ?? a) - t) > Self.sameSpot { reopenStream(at: t, solo: false) } }
+            else if Self.keepsOpening(at: a, target: t) { syncMoveOpening(to: t) }
+            else { reopenStream(at: t, solo: false) }
             return
         }
         if syncGroupMode, Self.syncNeedsReopen(to: t, copied: syncPlayCopiedVideo, playing: syncPlayIsPlaying, loaded: syncLoadedRanges) {
@@ -172,7 +262,7 @@ extension PlayerModel {
     }
 
     func syncPlayPlay(atItemSeconds item: Double?, hostDelay: TimeInterval) -> Bool {
-        guard let p = player, syncGroupMode, !p.automaticallyWaitsToMinimizeStalling, p.rate == 0,
+        guard let p = player, syncReopening == nil, syncGroupMode, !p.automaticallyWaitsToMinimizeStalling, p.rate == 0,
               p.currentItem?.status == .readyToPlay, syncSeeks == 0 else { return false }
         // Starting from the current position needs the preroll; a jump (late command) accepts the seek's latency
         if item == nil, !syncPrerolled { return false }
@@ -180,10 +270,11 @@ extension PlayerModel {
         let host = Self.hostTime(after: hostDelay)
         let itemTime = item.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
         let startItem = item ?? p.currentTime().seconds
+        let ahead = syncPlayBufferedAhead
         p.setRate(speed, time: itemTime, atHostTime: host)
         syncPrerolled = false
         syncTimedStartBegan()
-        dlog("SyncPlay: timed start at \(String(format: "%.2f", startItem)) s in \(Int(hostDelay * 1000)) ms")
+        dlog("SyncPlay: timed start at \(String(format: "%.2f", startItem)) s in \(Int(hostDelay * 1000)) ms, \(String(format: "%.1f", ahead)) s loaded")
         // Measure once how far off the start was: item time vs. host time since the planned start
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64((max(0, hostDelay) + 1) * 1_000_000_000))

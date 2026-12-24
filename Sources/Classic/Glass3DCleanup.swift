@@ -321,6 +321,7 @@ struct CleanupRow: View {
             if let item = entry.item {
                 WatchActivityList(item: item, data: WatchActivityData(entries: entry.entries, dateAdded: entry.dateAdded, loadedAt: Date()),
                                   folder: entry.isSeries)
+                    .popoverTips()
             }
         }
     }

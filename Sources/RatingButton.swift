@@ -37,6 +37,7 @@ struct RatingButton: View {
                         open = false
                         Task { await trakt.rate(kind: kind, ids: ids, v) }
                     }
+                    .popoverTips()
                 }
                 .onChange(of: open) { _, on in Self.pickerOpen = on }
                 .onDisappear { if open { Self.pickerOpen = false } }

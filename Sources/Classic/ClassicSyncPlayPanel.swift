@@ -15,10 +15,31 @@ struct ClassicSyncPlayPanel: View {
 
     var body: some View {
         if group.isActive { members } else {
-            SyncPlayGroupPicker(group: group, service: service, item: item, start: 0, classic: classic, collection: collection,
-                                position: position, done: close)
+            ViewThatFits(in: .vertical) {   // many groups on the server: it scrolls
+                picker
+                ScrollView { picker }.classicScrollBars()
+            }
+                .frame(width: 300)
                 .modifier(PanelSurface(classic: classic))
                 .onTapGesture {}   // keep taps inside the panel
+        }
+    }
+
+    private var picker: some View {
+        SyncPlayGroupPicker(group: group, service: service, item: item, start: 0, classic: classic, collection: collection,
+                            position: position, done: close)
+    }
+
+    private func names(_ participants: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(participants.enumerated()), id: \.offset) { _, name in
+                HStack(spacing: Glass3DTokens.Space.m) {
+                    Image(systemName: "person.fill").spFont(classic, 14).frame(width: 20)
+                    Text(name).spFont(classic, 14, weight: .medium).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.s)
+            }
         }
     }
 
@@ -40,19 +61,10 @@ struct ClassicSyncPlayPanel: View {
                 Divider().padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.s)
                 Text(SyncPlayGroup.watchingText(i.participants.count).uppercased()).spFont(classic, 10, weight: .semibold)
                     .foregroundColor(.secondary).kerning(0.6).padding(.horizontal, Glass3DTokens.Space.xl).padding(.bottom, Glass3DTokens.Space.xs)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(i.participants.enumerated()), id: \.offset) { _, name in
-                            HStack(spacing: Glass3DTokens.Space.m) {
-                                Image(systemName: "person.fill").spFont(classic, 14).frame(width: 20)
-                                Text(name).spFont(classic, 14, weight: .medium).lineLimit(1)
-                                Spacer()
-                            }
-                            .padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.s)
-                        }
-                    }
+                ViewThatFits(in: .vertical) {   // as tall as the list, at most 260 or the room in the window
+                    names(i.participants)
+                    ScrollView { names(i.participants) }.classicScrollBars()   // thin overlay bars, only while scrolling
                 }
-                .classicScrollBars()   // thin overlay bars, only while scrolling
                 .frame(maxHeight: 260)
             } else {
                 HStack(spacing: Glass3DTokens.Space.s) {

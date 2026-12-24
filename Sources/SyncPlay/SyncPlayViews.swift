@@ -92,6 +92,7 @@ private struct WatchTogetherInner: View {
                 .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                     SyncPlayGroupPicker(group: service.group, service: service, item: item, start: start,
                                         classic: classic, collection: collection, playCollection: playCollection) { open = false }
+                        .popoverTips()
                 }
         }
     }
