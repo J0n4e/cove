@@ -17,9 +17,6 @@ protocol SyncPlayPlayback: AnyObject {
     func syncPlayPlay()
     func syncPlayPause()
     func syncPlaySeek(ticks: Int64)
-    /// Opens the stream again, paused at `at` seconds, when the running one isn't exact enough for a group.
-    /// False: nothing done, seek instead.
-    func syncPlayReopen(at: Double) async -> Bool
     /// Phase 3: the player is waiting for data while it should be playing (a mid-playback stall)
     var syncPlayStalled: Bool { get }
     /// Phase 3: drift correction's playback rate (1.0 = normal); only while playing
@@ -44,7 +41,6 @@ protocol SyncPlayPlayback: AnyObject {
 }
 
 extension SyncPlayPlayback {
-    func syncPlayReopen(at: Double) async -> Bool { false }
     var syncPlayStalled: Bool { false }
     func syncPlaySetRate(_ rate: Double) {}
     // Timing ↓

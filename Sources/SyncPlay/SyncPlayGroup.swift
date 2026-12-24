@@ -421,10 +421,7 @@ final class SyncPlayGroup: ObservableObject {
         loadTask?.cancel()
         loadTask = Task {
             if let p = playback(), p.syncPlayItemId == itemId {
-                p.syncPlayPause()
-                let reopened = await p.syncPlayReopen(at: Double(ticks) / Self.ticksPerSecond)
-                guard !Task.isCancelled else { return }
-                if !reopened { p.syncPlaySeek(ticks: ticks) }
+                p.syncPlayPause(); p.syncPlaySeek(ticks: ticks)
             } else {
                 await opener(itemId, Double(ticks) / Self.ticksPerSecond)
             }
