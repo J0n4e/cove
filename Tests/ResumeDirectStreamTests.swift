@@ -20,6 +20,23 @@ final class ResumeDirectStreamTests: XCTestCase {
                        "video copy (no Cove-drawn subtitle)")
     }
 
+    func testJellyfinKeepsTheOriginalVideoWithCoveDrawnSubtitles() throws {
+        let src = try String(contentsOfFile: #filePath.replacingOccurrences(of: "Tests/ResumeDirectStreamTests.swift",
+                                                                          with: "Sources/PlayerModel.swift"), encoding: .utf8)
+        XCTAssertTrue(src.contains("coveDrawnSub: coveDrawn && !emby.isJellyfin)"))
+        XCTAssertTrue(src.contains("streamCopiedMidFile = midFile && !resumeReencode && !emby.isJellyfin"))
+        // a far jump, alone as in a group, opens the stream again
+        XCTAssertTrue(src.contains("if jumpNeedsReopen(to: c) { reopenStream(at: c, solo: true)"))
+    }
+
+    @MainActor func testPicturesAndPositionWithoutAPlayer() {
+        let m = PlayerModel()
+        XCTAssertTrue(m.pictures.isEmpty)
+        XCTAssertEqual(m.now, 0)
+        m.syncReopening = 1234.5
+        XCTAssertEqual(m.now, 1234.5, "during a jump the position is where it goes")
+    }
+
     func testBurnInIsNotCoveDrawn() {
         // burn-in: start() passes coveDrawnSub false (the server converts for the burn-in anyway, as before)
         XCTAssertFalse(ResumeStrategy.reencode(resuming: true, forceTranscode: false, coveDrawnSub: false))

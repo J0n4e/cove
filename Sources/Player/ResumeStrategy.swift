@@ -13,6 +13,8 @@ import Foundation
 /// claims the requested time, so the picture runs up to a GOP off the clock the cues use. So a mid-file start
 /// re-encodes (exact timeline, as before) when a Cove-drawn text subtitle is on, and copies otherwise.
 /// In-stream (HLS WebVTT) subtitles are timed by the player with the segments and don't need it.
+/// Jellyfin never needs it: a stream opened mid-file starts exactly where its playlist says (42 of 42 places), and
+/// far jumps open it again (`PlayerModel.reopenStream`). Emby 4.10 started up to 6 s early in 12 of 12 places.
 enum ResumeStrategy {
     static let name = "whole-file playlist + seek"
 

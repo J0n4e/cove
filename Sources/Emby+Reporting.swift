@@ -132,6 +132,16 @@ extension Emby {
         }
     }
 
+    /// A jump opened the stream again: end the old conversion without reporting a stop. Again shortly after, for the
+    /// same reason as in `reportStopped`.
+    func stopEncodingQuietly(_ s: PlaySession) async {
+        await stopEncoding(s)
+        for delay in [2.0, 6.0] {
+            try? await Task.sleep(for: .seconds(delay))
+            await stopEncoding(s)
+        }
+    }
+
     /// Called before a new playback asks for its stream: make sure nothing left over from earlier playbacks is running.
     func killStaleEncodings() async {
         let list = recentStopped
