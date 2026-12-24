@@ -65,7 +65,37 @@ extension PlayerModel {
         if on { syncPreroll() } else { syncPrerolled = false }
     }
 
-    var syncPlaySeeking: Bool { syncSeeks > 0 }
+    var syncPlaySeeking: Bool { syncSeeks > 0 || syncReopening != nil }
+    var syncPlayReopening: Bool { syncReopening != nil }
+
+    /// Whether a group's jump to `t` needs the stream opened again: copied video, paused, and not loaded yet
+    /// (what is loaded is already in the right place).
+    nonisolated static func syncNeedsReopen(to t: Double, copied: Bool, playing: Bool, loaded: [ClosedRange<Double>]) -> Bool {
+        copied && !playing && !loaded.contains { $0.contains(t) }
+    }
+
+    func syncPlaySeek(ticks: Int64) {
+        let t = max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond)
+        if let r = syncReopening {   // the same jump again (the server repeats positions): already on its way
+            if abs(r - t) > 0.5 { syncPlayReopen(to: t) }
+            return
+        }
+        let loaded = (player?.currentItem?.loadedTimeRanges ?? []).compactMap { v -> ClosedRange<Double>? in
+            let a = v.timeRangeValue.start.seconds, b = CMTimeRangeGetEnd(v.timeRangeValue).seconds
+            return a.isFinite && b.isFinite && a <= b ? a...b : nil
+        }
+        if syncGroupMode, Self.syncNeedsReopen(to: t, copied: syncPlayCopiedVideo, playing: syncPlayIsPlaying, loaded: loaded) {
+            syncPlayReopen(to: t)
+        } else {
+            syncPlayTimedSeek(to: t)
+        }
+    }
+
+    /// A group starts on what is already playing: earlier jumps may have shifted a copied stream, so open it afresh
+    func syncPlayRestart(ticks: Int64) {
+        guard syncReopening == nil, syncPlayCopiedVideo else { syncPlaySeek(ticks: ticks); return }
+        syncPlayReopen(to: max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond))
+    }
     var syncPlayPrerolled: Bool { syncPrerolled || !syncGroupMode }
 
     var syncPlayBufferedAhead: Double {
