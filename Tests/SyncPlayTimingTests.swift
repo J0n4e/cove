@@ -11,6 +11,7 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var itemId: String? = "film42"
     var ready = true
     var seeking = false
+    var prerolled = true
     var buffered: Double = 10
     var keepUp = false
     /// The player accepts a timed start
@@ -24,6 +25,7 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var syncPlayItemId: String? { itemId }
     var syncPlayReady: Bool { ready }
     var syncPlaySeeking: Bool { seeking }
+    var syncPlayPrerolled: Bool { prerolled }
     var syncPlayBufferedAhead: Double { buffered }
     var syncPlayLikelyToKeepUp: Bool { keepUp }
     func syncPlayPlay() { playing = true; calls.append("play") }
@@ -167,6 +169,74 @@ final class SyncPlayTimingTests: XCTestCase {
         fake.buffered = 2.5
         let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
         XCTAssertTrue(ok)
+    }
+
+    /// Owner's logs from both Macs: a jump took 12 s to load, Ready went out after 10 s
+    func testASlowSeekIsNotReportedReadyAfterTenSeconds() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.seeking = true
+        var waits = 0
+        let g = group(rec, fake, sleep: { t in
+            guard t == SyncPlayGroup.readyPoll else { try await Task.sleep(nanoseconds: 30_000_000_000); return }
+            waits += 1
+            if waits == 150 { fake.seeking = false }
+            await Task.yield()
+        })
+        g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01))))
+        let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(waits, 150)
+    }
+
+    func testReadyWaitsOnlyBrieflyForThePreroll() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.prerolled = false
+        var waits = 0
+        let g = group(rec, fake, sleep: { t in
+            guard t == SyncPlayGroup.readyPoll else { try await Task.sleep(nanoseconds: 30_000_000_000); return }
+            waits += 1; await Task.yield()
+        })
+        g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01))))
+        let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(waits, Int(SyncPlayGroup.prerollWait / SyncPlayGroup.readyPoll))
+    }
+
+    func testPauseAtTheSamePositionKeepsThePreroll() {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.ticks = 999_900_000   // 10 ms before the command's position
+        let g = group(rec, fake)
+        g.handle(msg(GroupFixtures.command("Pause", when: Date().addingTimeInterval(-0.01))))
+        XCTAssertEqual(fake.calls, ["pause"])
+    }
+
+    func testUnpauseDuringASeekPlaysOnceItHasLanded() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.canTimedStart = false; fake.seeking = true
+        let g = group(rec, fake)
+        g.handle(msg(GroupFixtures.command("Unpause", when: Date().addingTimeInterval(-0.01))))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(fake.calls.contains("play"))
+        fake.seeking = false
+        let ok = await waitUntil { fake.calls.contains("play") }
+        XCTAssertTrue(ok)
+    }
+
+    func testAStoppedPlayerIsStartedAgainWhileTheGroupPlays() {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.ticks = 1_000_000_000
+        let g = group(rec, fake)
+        g.handle(msg(GroupFixtures.command("Unpause", when: Date())))
+        fake.playing = false; fake.calls = []
+        g.driverStep()
+        XCTAssertEqual(fake.calls, [], "just started")
+        g.now = { Date().addingTimeInterval(3) }
+        fake.buffered = 0
+        g.driverStep()
+        XCTAssertEqual(fake.calls, [], "nothing loaded, or the end of the film")
+        fake.buffered = 10
+        g.driverStep()
+        XCTAssertEqual(fake.calls, ["play"])
     }
 
     func testReadyIsSentAnywayAfterTheTimeout() async {

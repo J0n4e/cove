@@ -36,6 +36,15 @@ extension SyncPlayGroup {
     nonisolated static let readyBuffer: Double = 2
     nonisolated static let readyTimeout: TimeInterval = 10
     nonisolated static let readyPoll: TimeInterval = 0.1
+    /// A far jump in a copied stream makes the server start again there and send segments of up to ~20 MB
+    nonisolated static let seekTimeout: TimeInterval = 45
+    /// Once loaded, Ready waits this long at most for the preroll
+    nonisolated static let prerollWait: TimeInterval = 2
+    nonisolated static let restartAfter: TimeInterval = 1.5
+    /// 50 ms (ticks): a player this close to a position is there
+    nonisolated static let samePosition: Int64 = 500_000
+    /// A timed start can't jump: with a later item time the player started from where it was (4.6 s behind)
+    nonisolated static let timedJump: Double = 0.25
 
     /// Ready to tell the group: the item is ready, the seek has landed and enough is loaded.
     nonisolated static func readyToReport(ready: Bool, seeking: Bool, bufferedAhead: Double, likelyToKeepUp: Bool) -> Bool {
@@ -57,6 +66,7 @@ extension PlayerModel {
     }
 
     var syncPlaySeeking: Bool { syncSeeks > 0 }
+    var syncPlayPrerolled: Bool { syncPrerolled || !syncGroupMode }
 
     var syncPlayBufferedAhead: Double {
         guard let it = player?.currentItem else { return 0 }
@@ -118,6 +128,7 @@ extension PlayerModel {
               p.currentItem?.status == .readyToPlay, syncSeeks == 0 else { return false }
         // Starting from the current position needs the preroll; a jump (late command) accepts the seek's latency
         if item == nil, !syncPrerolled { return false }
+        if let item, abs(item - p.currentTime().seconds) > SyncPlayGroup.timedJump { return false }
         let host = Self.hostTime(after: hostDelay)
         let itemTime = item.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
         let startItem = item ?? p.currentTime().seconds

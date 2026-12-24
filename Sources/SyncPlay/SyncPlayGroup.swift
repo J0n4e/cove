@@ -113,6 +113,8 @@ final class SyncPlayGroup: ObservableObject {
     var sleep: (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }
 
     private var scheduled: Task<Void, Never>?
+    /// When `restartIfStopped` last started the player
+    private var lastRestart: Date?
     private var pingTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
@@ -304,7 +306,8 @@ final class SyncPlayGroup: ObservableObject {
 
     /// Buffering, then Ready once the player is ready (as jellyfin-web does after a load or a seek).
     /// Timing: Ready as soon as the item is ready, the seek has landed and enough is buffered (SyncPlayTiming.swift),
-    /// or after a 10 s safety timeout.
+    /// or after a 10 s safety timeout. A seek still loading doesn't count towards it (owner's log: a far jump took
+    /// 12 s, Ready went out after 10 s and the group started without this Mac); `seekTimeout` is the limit then.
     /// `target`: the position of the group Seek this answers (readyTicks).
     private func reportBufferingThenReady(target: Int64? = nil) async {
         busy = true
@@ -313,13 +316,18 @@ final class SyncPlayGroup: ObservableObject {
         let began = Date()
         await report("/SyncPlay/Buffering", ticks: p?.syncPlayTicks ?? 0, playing: false)
         var ok = false
-        for _ in 0..<Int(Self.readyTimeout / Self.readyPoll) {
+        var idle = 0, polls = 0, loaded = 0
+        while idle < Int(Self.readyTimeout / Self.readyPoll), polls < Int(Self.seekTimeout / Self.readyPoll) {
             if let p = playback(), playingItemId == nil || p.syncPlayItemId == playingItemId,
                Self.readyToReport(ready: p.syncPlayReady, seeking: p.syncPlaySeeking,
                                   bufferedAhead: p.syncPlayBufferedAhead, likelyToKeepUp: p.syncPlayLikelyToKeepUp) {
-                ok = true; break
+                // The preroll makes the start exact: worth a moment, not a must
+                if p.syncPlayPrerolled || loaded >= Int(Self.prerollWait / Self.readyPoll) { ok = true; break }
+                loaded += 1
             }
             do { try await sleep(Self.readyPoll) } catch { return }
+            polls += 1
+            if playback()?.syncPlaySeeking != true { idle += 1 }
         }
         guard !Task.isCancelled, let p = playback() else { return }
         log("SyncPlay: Ready after " + String(format: "%.1f s", Date().timeIntervalSince(began))
@@ -468,10 +476,14 @@ final class SyncPlayGroup: ObservableObject {
                     driver.unpaused(.init(positionTicks: pos, when: w, playlistItemId: c.PlaylistItemId, appliedAt: now()))
                 }
             }
-            p.syncPlayPlay()
+            playWhenLanded()
         case "Pause":
             p.syncPlayPause()
-            if let pos = c.PositionTicks { p.syncPlaySeek(ticks: pos) }
+            // Already there (the server pauses whoever is ready first after a Seek): another seek would only throw
+            // the preroll away
+            if let pos = c.PositionTicks, p.syncPlaySeeking || abs(p.syncPlayTicks - pos) > Self.samePosition {
+                p.syncPlaySeek(ticks: pos)
+            }
         case "Seek":
             p.syncPlayPause()
             if let pos = c.PositionTicks { p.syncPlaySeek(ticks: pos) }
@@ -481,6 +493,35 @@ final class SyncPlayGroup: ObservableObject {
             p.syncPlayPause()
         default: break
         }
+    }
+
+    /// Plays now, or once a running seek has landed and loaded: play() in the middle of one left the player standing
+    /// still. The drift correction then catches up.
+    private func playWhenLanded() {
+        guard let p = playback() else { return }
+        guard p.syncPlaySeeking else { p.syncPlayPlay(); return }
+        log("SyncPlay: still loading the new position, playing once it's there")
+        scheduled = Task {
+            for _ in 0..<Int(Self.seekTimeout / Self.readyPoll) {
+                guard let p = playback() else { return }
+                if Self.readyToReport(ready: p.syncPlayReady, seeking: p.syncPlaySeeking,
+                                      bufferedAhead: p.syncPlayBufferedAhead, likelyToKeepUp: p.syncPlayLikelyToKeepUp) { break }
+                do { try await sleep(Self.readyPoll) } catch { return }
+            }
+            guard !Task.isCancelled, isInGroup else { return }
+            playback()?.syncPlayPlay()
+        }
+    }
+
+    /// The group plays but this player stands still with enough loaded (in a group AVPlayer doesn't wait for data by
+    /// itself, it stops): start it again. Not at the end of the film: nothing is loaded ahead there.
+    private func restartIfStopped(_ p: SyncPlayPlayback, now t: Date) {
+        guard let a = driver.anchor, !busy, !p.syncPlayIsPlaying, !p.syncPlaySeeking, p.syncPlayReady,
+              p.syncPlayBufferedAhead >= Self.readyBuffer, t.timeIntervalSince(a.appliedAt) > Self.restartAfter,
+              lastRestart.map({ t.timeIntervalSince($0) > Self.restartAfter }) ?? true else { return }
+        lastRestart = t
+        log("SyncPlay: the group plays but this player stopped, playing again")
+        p.syncPlayPlay()
     }
 
     // MARK: Phase 3: drift correction, mid-playback buffering, rejoin, don't wait
@@ -503,6 +544,7 @@ final class SyncPlayGroup: ObservableObject {
     func driverStep() {
         guard isInGroup, let p = playback() else { return }
         let t = now()
+        restartIfStopped(p, now: t)
         let out = driver.step(now: t, serverNow: clock().serverNow(local: t), ticks: p.syncPlayTicks,
                               playing: p.syncPlayIsPlaying, stalled: p.syncPlayStalled, busy: busy,
                               playlistItemId: playlistItemId)
