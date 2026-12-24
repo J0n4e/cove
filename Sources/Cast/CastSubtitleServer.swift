@@ -287,6 +287,8 @@ final class CastSubtitleServer: @unchecked Sendable {
     private var relayCache: [String: Data] = [:]
     /// Relayed requests so far per kind (the log keeps every playlist and error, but only some segments).
     private var relayCounts: [String: Int] = [:]
+    /// When the relay last finished a request
+    private var relayLastDone = Date()
     /// Who runs the relay session: "airplay" or "cast" (CastRelay.swift). Each side only stops its own.
     private var relayOwner = ""
     private var relayLog: String { relayOwner == "cast" ? "cast: relay" : "airplay relay" }
@@ -556,7 +558,7 @@ final class CastSubtitleServer: @unchecked Sendable {
                                        if self.relay?.code == t.code { self.relay = t }
                                        return out
                                    },
-                                   done: { [weak self] in self?.relayStreams[cid] = nil },
+                                   done: { [weak self] in self?.relayStreams[cid] = nil; self?.relayLastDone = Date() },
                                    report: { status, bytes, err in
                                        let failed = err != nil || (status ?? 0) >= 400 || status == nil
                                        guard AirPlayRelay.shouldLog(kind: kind, count: n, failed: failed) else { return }
@@ -590,6 +592,9 @@ final class CastSubtitleServer: @unchecked Sendable {
 
     /// True while a Cast relay session runs (tests, log).
     var castRelayActive: Bool { queue.sync { relayOwner == "cast" && relay != nil } }
+
+    /// Seconds since the relay last finished sending something to the TV (0 while a request runs).
+    func relayIdle() -> TimeInterval { queue.sync { relayStreams.isEmpty ? Date().timeIntervalSince(relayLastDone) : 0 } }
 
     /// Whether a local path still resolves in the relay (after a stop it must not).
     func relayResolves(_ path: String) -> Bool { queue.sync { AirPlayRelay.lookup(path, table: relay) != nil } }
