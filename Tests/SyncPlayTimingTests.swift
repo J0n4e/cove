@@ -182,6 +182,7 @@ final class SyncPlayTimingTests: XCTestCase {
             if waits == 150 { fake.seeking = false }
             await Task.yield()
         })
+        g.handle(msg(GroupFixtures.playQueue(reason: "Queue")))   // reports need the queue's playlist item
         g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01))))
         let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
         XCTAssertTrue(ok)
@@ -196,6 +197,7 @@ final class SyncPlayTimingTests: XCTestCase {
             guard t == SyncPlayGroup.readyPoll else { try await Task.sleep(nanoseconds: 30_000_000_000); return }
             waits += 1; await Task.yield()
         })
+        g.handle(msg(GroupFixtures.playQueue(reason: "Queue")))   // reports need the queue's playlist item
         g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01))))
         let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
         XCTAssertTrue(ok)
