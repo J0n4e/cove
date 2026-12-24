@@ -9,6 +9,13 @@ import Foundation
 enum OriginalVariant {
     static let scheme = "cove-master"
 
+    /// Only where it is known to work: macOS 26 and later (played through it in a test; macOS 15 rejected the playlist
+    /// in the unit test), on a Mac that plays HDR (else AVPlayer refuses a playlist with nothing but HDR, -11868).
+    @MainActor static var usable: Bool {
+        if #available(macOS 26, *) { return AVPlayer.eligibleForHDRPlayback }
+        return false
+    }
+
     /// The master playlist without the SDR streams, its links absolute. Nil: nothing to leave out.
     static func filter(_ master: String, base: URL) -> String? {
         let lines = master.split(whereSeparator: \.isNewline).map(String.init)

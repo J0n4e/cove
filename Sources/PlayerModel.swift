@@ -430,7 +430,7 @@ final class PlayerModel: ObservableObject {
         }
         // HDR passed through by Jellyfin: hide the converted stream it offers next to the original (OriginalVariant.swift)
         var original: AVURLAsset?
-        if passHEVC, sourceIsHDR, emby.isJellyfin, playURL == u, !airPlayActive, u.path.lowercased().hasSuffix("master.m3u8"), current(),
+        if OriginalVariant.usable, passHEVC, sourceIsHDR, emby.isJellyfin, playURL == u, !airPlayActive, u.path.lowercased().hasSuffix("master.m3u8"), current(),
            let (d, _) = try? await Net.session.data(from: u),
            let m = OriginalVariant.filter(String(decoding: d, as: UTF8.self), base: u) {
             original = OriginalVariant.asset(m)

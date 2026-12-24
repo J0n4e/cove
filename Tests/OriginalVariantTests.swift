@@ -33,6 +33,7 @@ final class OriginalVariantTests: XCTestCase {
 
     /// The real AVFoundation reads the playlist through the loader and finds one stream
     func testAVFoundationSeesOneStream() async throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("Cove only uses it on macOS 26 and later") }
         let m = try XCTUnwrap(OriginalVariant.filter(master, base: base))
         let a = try XCTUnwrap(OriginalVariant.asset(m))
         let v = try await a.load(.variants)
