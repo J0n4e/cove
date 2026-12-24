@@ -23,6 +23,16 @@ extension SyncPlayGroup {
         return (pos + max(0, -delay), max(0, delay))
     }
 
+    /// The position a Ready reports after a group Seek to `target`: a player that can't stop exactly there but is
+    /// within `landingSlack` reports the target. The timed start then begins at the group's position anyway, and the
+    /// server doesn't repeat the Seek forever. Further off (the seek failed): the real position.
+    nonisolated static func readyTicks(current: Int64, target: Int64?) -> Int64 {
+        guard let target, abs(current - target) <= Int64(landingSlack * ticksPerSecond) else { return current }
+        return target
+    }
+    /// Copied streams have keyframes up to ~15 s apart
+    nonisolated static let landingSlack: Double = 15
+
     nonisolated static let readyBuffer: Double = 2
     nonisolated static let readyTimeout: TimeInterval = 10
     nonisolated static let readyPoll: TimeInterval = 0.1
@@ -62,7 +72,8 @@ extension PlayerModel {
 
     var syncPlayLikelyToKeepUp: Bool { player?.currentItem?.isPlaybackLikelyToKeepUp ?? false }
 
-    /// A group seek: small tolerance (drift correction handles the rest), then preroll for the next start.
+    /// A group seek, exact: with a 0.1 s tolerance AVPlayer landed 2.9 s late in a copied HLS stream (owner's log:
+    /// asked 2577.78 s, got 2580.66 s), and the server answers a Ready more than 0.5 s off with the same Seek again.
     func syncPlayTimedSeek(to t: Double) {
         guard let p = player else { return }
         let c = max(0, duration > 0 ? min(t, duration - 1) : t)
@@ -71,14 +82,16 @@ extension PlayerModel {
         syncSeeks += 1
         let gen = syncSeekGen &+ 1
         syncSeekGen = gen
-        let tol = CMTime(seconds: 0.1, preferredTimescale: 600)
         let done = SyncOnce()
-        p.seek(to: CMTime(seconds: c, preferredTimescale: 600), toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
+        p.seek(to: CMTime(seconds: c, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             guard done.claim() else { return }
             Task { @MainActor in
                 guard let self else { return }
                 self.syncSeeks = max(0, self.syncSeeks - 1)
-                if gen == self.syncSeekGen { self.syncPreroll() }
+                guard gen == self.syncSeekGen else { return }
+                let at = self.player?.currentTime().seconds ?? c
+                self.dlog("SyncPlay: seek to \(String(format: "%.2f", c)) s landed at \(String(format: "%.2f", at)) s")
+                self.syncPreroll()
             }
         }
         localSeekCaption(c)

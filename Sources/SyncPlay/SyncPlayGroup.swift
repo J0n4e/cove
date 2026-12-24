@@ -248,7 +248,8 @@ final class SyncPlayGroup: ObservableObject {
     /// Buffering, then Ready once the player is ready (as jellyfin-web does after a load or a seek).
     /// Timing: Ready as soon as the item is ready, the seek has landed and enough is buffered (SyncPlayTiming.swift),
     /// or after a 10 s safety timeout.
-    private func reportBufferingThenReady() async {
+    /// `target`: the position of the group Seek this answers (readyTicks).
+    private func reportBufferingThenReady(target: Int64? = nil) async {
         busy = true
         defer { busy = false }
         let p = playback()
@@ -267,7 +268,9 @@ final class SyncPlayGroup: ObservableObject {
         log("SyncPlay: Ready after " + String(format: "%.1f s", Date().timeIntervalSince(began))
             + (ok ? "" : " (timeout: ready \(p.syncPlayReady), seeking \(p.syncPlaySeeking), "
                + String(format: "%.1f s buffered)", p.syncPlayBufferedAhead)))
-        await report("/SyncPlay/Ready", ticks: p.syncPlayTicks, playing: p.syncPlayIsPlaying)
+        // After a timeout the real position goes out: the player may not have moved at all
+        await report("/SyncPlay/Ready", ticks: Self.readyTicks(current: p.syncPlayTicks, target: ok ? target : nil),
+                     playing: p.syncPlayIsPlaying)
     }
 
     // MARK: Messages
@@ -415,7 +418,7 @@ final class SyncPlayGroup: ObservableObject {
             p.syncPlayPause()
             if let pos = c.PositionTicks { p.syncPlaySeek(ticks: pos) }
             loadTask?.cancel()
-            loadTask = Task { await reportBufferingThenReady() }
+            loadTask = Task { await reportBufferingThenReady(target: c.PositionTicks) }
         case "Stop":
             p.syncPlayPause()
         default: break
