@@ -42,9 +42,9 @@ final class ServerLibrariesB6Tests: XCTestCase {
         let o = original()
         let base = E.lists(options: o, available: available)
         var ed = base
-        ed[0].metadata = E.move(ed[0].metadata, index: 1, by: -1)
+        ed[0].metadata = E.moved(ed[0].metadata, from: 1, to: 0)
         XCTAssertEqual(ed[0].metadata.first?.name, "The Open Movie Database")
-        XCTAssertEqual(E.move(ed[0].metadata, index: 0, by: -1), ed[0].metadata)   // out of range: unchanged
+        XCTAssertEqual(E.moved(ed[0].metadata, from: 0, to: -1), ed[0].metadata)   // out of range: unchanged
         let out = E.apply(original: o, baseline: base, edited: ed, bools: E.bools(o), strings: E.strings(o))
         let t = (out["TypeOptions"] as? [[String: Any]])?.first
         XCTAssertEqual(t?["MetadataFetcherOrder"] as? [String], ["The Open Movie Database", "TheMovieDb"])
@@ -57,6 +57,45 @@ final class ServerLibrariesB6Tests: XCTestCase {
         XCTAssertTrue(E.metadataChanged("Movie", baseline: base, edited: ed))
         let sum = E.summary(original: o, baseline: base, edited: ed, bools: E.bools(o), strings: E.strings(o))
         XCTAssertEqual(sum, ["Movies metadata: The Open Movie Database → TheMovieDb"])
+    }
+
+    private let four = [FetcherRow(name: "A", enabled: true), FetcherRow(name: "B", enabled: false),
+                        FetcherRow(name: "C", enabled: true), FetcherRow(name: "D", enabled: false)]
+
+    func testMovedSeveralPlacesKeepsTicks() {
+        let down = E.moved(four, from: 0, to: 2)
+        XCTAssertEqual(down.map(\.name), ["B", "C", "A", "D"])
+        XCTAssertEqual(down.map(\.enabled), [false, true, true, false])
+        let up = E.moved(four, from: 3, to: 0)
+        XCTAssertEqual(up.map(\.name), ["D", "A", "B", "C"])
+        XCTAssertEqual(up.map(\.enabled), [false, true, false, true])
+        XCTAssertEqual(E.moved(four, from: 0, to: 3).map(\.name), ["B", "C", "D", "A"])
+    }
+
+    func testMovedSamePlaceOrOutOfRangeIsUnchanged() {
+        XCTAssertEqual(E.moved(four, from: 2, to: 2), four)
+        for (from, to) in [(0, 4), (0, -1), (4, 0), (-1, 0)] {
+            XCTAssertEqual(E.moved(four, from: from, to: to), four, "\(from) → \(to)")
+        }
+        XCTAssertEqual(E.moved([], from: 0, to: 0), [])
+    }
+
+    func testDragTargetStepsAndStaysInItsList() {
+        XCTAssertEqual(E.dragTarget(from: 1, translation: 10, step: 22, count: 4), 1)    // under half a row
+        XCTAssertEqual(E.dragTarget(from: 1, translation: 12, step: 22, count: 4), 2)
+        XCTAssertEqual(E.dragTarget(from: 0, translation: 66, step: 22, count: 4), 3)
+        XCTAssertEqual(E.dragTarget(from: 1, translation: 900, step: 22, count: 4), 3)
+        XCTAssertEqual(E.dragTarget(from: 2, translation: -900, step: 22, count: 4), 0)
+    }
+
+    @MainActor func testHandleNeverMovesTheWindowAndRowsFitLargeText() {
+        XCTAssertFalse(WindowDragBlocker.Blocker().mouseDownCanMoveWindow)
+        XCTAssertEqual(FetcherListView.rowHeight(scale: 1), 20)
+        XCTAssertEqual(FetcherListView.rowHeight(scale: 0.8), 20)
+        for scale: CGFloat in [1.15, 1.3, 2.0] {
+            let font = NSFont.systemFont(ofSize: TextScale.scaledSize(base: 12, scale: scale))
+            XCTAssertGreaterThanOrEqual(FetcherListView.rowHeight(scale: scale), font.ascender - font.descender + font.leading)
+        }
     }
 
     func testEnableDisableAndToggles() {
