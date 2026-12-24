@@ -184,8 +184,8 @@ enum HelpTopics {
                     ]),
                     HelpSection(heading: "Lists show at once", blocks: [
                         .text("Cove keeps the last list of each library (for each sort and filter) and of Home on this Mac. A page you opened before shows it right away and is brought up to date in the background. If that fails, the list stays and Try Again is under it."),
-                        .text("The lists are deleted when you sign out or remove the server."),
-                        .place("Settings → Maintenance → Storage → Lists"),
+                        .text("While a big library is open, Cove also saves the posters further down (up to 1500), slowly and never during a film. The lists are deleted when you sign out or remove the server."),
+                        .place("Settings → Maintenance → Storage → Lists, Images"),
                     ]),
                     HelpSection(heading: "Filter and sort", blocks: [
                         .bullets(["Tabs on a library page: the library itself, Collections, Genres and Favorites.",
@@ -468,7 +468,7 @@ enum HelpTopics {
                                   "Subtitles: your subtitle language, Style (Subtitle size and color, with a preview) and, for admins, Repair (Gemini API key). Advanced: shadow, Subtitle background, distance from the bottom, Restore Defaults and the picture subtitle warning.",
                                   "Servers: this server (Sign Out), saved servers (3 shown, Show all; Add Server) and Sign-in security (Keychain, Cove's sign-ins on other devices). Advanced: the live connection.",
                                   "Integrations: one card each with a Connected / Not set up dot: Trakt (connect, scrobble, sync watched status, Show stats… opens your Trakt numbers in their own window) and, for admins, Bazarr, nexcrate, Nexview and Ratings (Weekly refresh). Advanced: Trakt's Client ID and setup steps, the Emby Trakt plugin note, Follow Bazarr changes live.",
-                                  "Maintenance: Updates (Check for Updates, Check automatically, Get beta versions), Storage (image cache, saved lists, subtitles, play statistics, each with Clear; Subtitles → Clear reloads all subtitles from the server) and Backup & Reset. Advanced: the debug log.",
+                                  "Maintenance: Updates (Check for Updates, Check automatically, Get beta versions), Storage (images up to 1 GB, saved lists, subtitles, play statistics, each with Clear; Subtitles → Clear reloads all subtitles from the server) and Backup & Reset. Advanced: the debug log.",
                                   "The full list of keyboard shortcuts is here in Help, under Keyboard shortcuts.",
                                   "Backup & Reset → Save… writes your settings to a file you can Load later or on another Mac. Servers, sign-ins and keys (Trakt, nexcrate, Nexview, Bazarr, Gemini) are never saved in that file; Load and Reset All Settings keep the ones on this Mac."]),
                         .place("Cove → Settings… (⌘,)"),

@@ -7,7 +7,12 @@ import ImageIO
 /// changes when the artwork changes, so a saved copy is used without asking the server again.
 ///
 /// Pictures on screen download first: a download nobody is waiting for any more (scrolled past) is cancelled,
-/// and look-ahead downloads (`prefetch`) run at low priority, a few at a time.
+/// and look-ahead downloads (`prefetch`) run at low priority, a few at a time, only while no picture on screen is
+/// loading and no film plays. The rest of a library (`prefetchQuietly`) comes last.
+///
+/// Measured (40 posters, server 1000 km away, HTTP/2): the wait is the server making the smaller picture (about 0.1 s
+/// each, 0.05 s once made), the transfer takes 5 ms. So WebP (a quarter smaller) gained nothing, and the first time
+/// it took the server longer; 6 downloads at a time took half as long as 3, more than 6 hardly less.
 // @unchecked: jobs/prefetch state are guarded by `lock`, auth by `authLock`; NSCache/URLCache/URLSession are thread-safe
 final class ImageCache: @unchecked Sendable {
     static let shared = ImageCache()
@@ -23,7 +28,7 @@ final class ImageCache: @unchecked Sendable {
     /// Look-ahead downloads still queued for the previous server are dropped.
     func setAuth(server: String, headers: [String: String]) {
         authLock.withLock { _auth = (URL(string: server), headers) }
-        lock.withLock { prefetchQueue.removeAll() }
+        lock.withLock { prefetchQueue.removeAll(); quietQueue.removeAll() }
     }
 
     /// The headers for one picture: only when it is on the server they belong to, so a download queued
@@ -53,7 +58,23 @@ final class ImageCache: @unchecked Sendable {
     private var jobs: [URL: Job] = [:]
     private var prefetchQueue: [URL] = []
     private var prefetchRunning = 0
-    private let prefetchLimit = 3
+    private var quietQueue: [URL] = []
+    private var quietRunning = 0
+    private var playing = false
+
+    enum Lane: Equatable { case soon, quiet }
+    static let soonLimit = 6
+    static let quietLimit = 2
+
+    /// Which look-ahead download may start now. `onScreen`: pictures a view waits for; `soon` / `quiet`: queued;
+    /// `room`: the disk limit isn't near, so saving ahead doesn't push out pictures seen before.
+    static func nextLane(onScreen: Int, soon: Int, soonRunning: Int, quiet: Int, quietRunning: Int, playing: Bool, room: Bool) -> Lane? {
+        guard !playing, onScreen == 0 else { return nil }
+        if soon > 0 { return soonRunning < soonLimit ? .soon : nil }
+        return quiet > 0 && soonRunning == 0 && quietRunning < quietLimit && room ? .quiet : nil
+    }
+
+    static func hasRoom(used: Int, limit: Int) -> Bool { used < limit / 100 * 85 }
 
     static var directory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -69,7 +90,7 @@ final class ImageCache: @unchecked Sendable {
         // makeTask saves the picture by hand, keyed by the bare link, so the cache on disk holds no token.
         cfg.urlCache = nil
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.httpMaximumConnectionsPerHost = 10   // (HTTP/1.1) look-ahead takes 6 at most, so the screen never waits for it
         cfg.timeoutIntervalForRequest = 60
         cfg.httpAdditionalHeaders = Net.englishHeaders   // same language as every other server request
         // Same redirect rule as the rest of the app: image links carry the token, so never follow them to another host
@@ -91,7 +112,7 @@ final class ImageCache: @unchecked Sendable {
     // MARK: Disk limit (audit D9)
 
     /// Most the saved pictures may take on disk.
-    static let diskLimit = 500 * 1024 * 1024
+    static let diskLimit = 1024 * 1024 * 1024
     /// One saved file: its size and when it was last used (read or written).
     struct DiskFile: Equatable { let url: URL; let size: Int; let used: Date }
 
@@ -185,7 +206,7 @@ final class ImageCache: @unchecked Sendable {
 
     private func makeTask(_ url: URL, priority: TaskPriority) -> Task<NSImage?, Never> {
         let headers = headers(for: url)
-        return Task(priority: priority) { [session, memory, urlCache, self] in
+        return Task(priority: priority) { [memory, urlCache, self] in
             // Looked up and stored by the bare link (no headers), so a saved copy is found whatever the sign-in
             let key = URLRequest(url: url)
             // A link with the server's image tag changes when the artwork changes, so its copy is kept. Without a
@@ -197,20 +218,37 @@ final class ImageCache: @unchecked Sendable {
                 memory.setObject(img, forKey: url as NSURL, cost: cost)
                 return img
             }
-            var r = URLRequest(url: url)
-            r.cachePolicy = .reloadIgnoringLocalCacheData
-            for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-            guard let (data, resp) = try? await ResponseCap.data(for: r, session: session, limit: ResponseCap.images,
-                                                                 what: "image"),
-                  (resp as? HTTPURLResponse)?.statusCode ?? 200 == 200,
+            guard let (data, resp) = await self.download(url, headers: headers),
                   let (img, cost) = ImageCache.decode(data) else { return nil }
-            // Saved copies are kept no matter what caching rules the server sends
-            urlCache.storeCachedResponse(CachedURLResponse(response: resp, data: data, userInfo: ["saved": Date()],
-                                                           storagePolicy: .allowed), for: key)
-            if urlCache.currentDiskUsage > ImageCache.diskLimit { self.trimDiskIfNeeded() }
+            self.save(data, resp, for: key)
             memory.setObject(img, forKey: url as NSURL, cost: cost)
             return img
         }
+    }
+
+    private func download(_ url: URL, headers: [String: String]) async -> (Data, URLResponse)? {
+        var r = URLRequest(url: url)
+        r.cachePolicy = .reloadIgnoringLocalCacheData
+        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
+        guard let (data, resp) = try? await ResponseCap.data(for: r, session: session, limit: ResponseCap.images, what: "image"),
+              (resp as? HTTPURLResponse)?.statusCode ?? 200 == 200 else { return nil }
+        return (data, resp)
+    }
+
+    /// Saved copies are kept no matter what caching rules the server sends
+    private func save(_ data: Data, _ resp: URLResponse, for key: URLRequest) {
+        urlCache.storeCachedResponse(CachedURLResponse(response: resp, data: data, userInfo: ["saved": Date()],
+                                                       storagePolicy: .allowed), for: key)
+        if urlCache.currentDiskUsage > ImageCache.diskLimit { trimDiskIfNeeded() }
+    }
+
+    /// Saves a picture for later without keeping it in memory; nothing to do when it is saved already.
+    private func saveOnly(_ url: URL) async {
+        let key = URLRequest(url: url)
+        guard urlCache.cachedResponse(for: key) == nil,
+              let (data, resp) = await download(url, headers: headers(for: url)),
+              let src = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(src) > 0 else { return }
+        save(data, resp, for: key)
     }
 
     /// The picture for a view on screen. If the view goes away first, its share of the download is dropped, and
@@ -227,12 +265,14 @@ final class ImageCache: @unchecked Sendable {
         return await withTaskCancellationHandler {
             let img = await job.task.value
             lock.withLock { if jobs[url] === job { jobs[url] = nil } }
+            pumpPrefetch()
             return img
         } onCancel: {
             lock.withLock {
                 job.waiters -= 1
                 if job.waiters <= 0 && !job.pinned { job.task.cancel(); if jobs[url] === job { jobs[url] = nil } }
             }
+            pumpPrefetch()
         }
     }
 
@@ -246,14 +286,47 @@ final class ImageCache: @unchecked Sendable {
         pumpPrefetch()
     }
 
+    /// The rest of a library's posters: saved on disk only, two at a time, after everything else.
+    func prefetchQuietly(_ urls: [URL?]) {
+        lock.withLock {
+            let queued = Set(quietQueue)
+            quietQueue += urls.compactMap { $0 }.filter { !queued.contains($0) }
+        }
+        pumpPrefetch()
+    }
+
+    /// Look-ahead downloads still waiting
+    var prefetchWaiting: Int { lock.withLock { prefetchQueue.count + quietQueue.count } }
+
+    /// A film plays: nothing is downloaded ahead until it ends.
+    func setPlaying(_ on: Bool) {
+        lock.withLock { playing = on }
+        if !on { pumpPrefetch() }
+    }
+
     private func pumpPrefetch() {
         while true {
-            let next: URL? = lock.withLock {
-                guard prefetchRunning < prefetchLimit, !prefetchQueue.isEmpty else { return nil }
-                prefetchRunning += 1
-                return prefetchQueue.removeFirst()
+            let next: (Lane, URL)? = lock.withLock {
+                guard !(prefetchQueue.isEmpty && quietQueue.isEmpty) else { return nil }
+                let lane = Self.nextLane(onScreen: jobs.values.reduce(0) { $0 + ($1.waiters > 0 ? 1 : 0) },
+                                         soon: prefetchQueue.count, soonRunning: prefetchRunning,
+                                         quiet: quietQueue.count, quietRunning: quietRunning, playing: playing,
+                                         room: prefetchQueue.isEmpty && Self.hasRoom(used: urlCache.currentDiskUsage, limit: Self.diskLimit))
+                switch lane {
+                case .soon: prefetchRunning += 1; return (.soon, prefetchQueue.removeFirst())
+                case .quiet: quietRunning += 1; return (.quiet, quietQueue.removeFirst())
+                case nil: return nil
+                }
             }
-            guard let url = next else { return }
+            guard let (lane, url) = next else { return }
+            if lane == .quiet {
+                Task(priority: .background) {
+                    await self.saveOnly(url)
+                    self.lock.withLock { self.quietRunning -= 1 }
+                    self.pumpPrefetch()
+                }
+                continue
+            }
             let job = lock.withLock { () -> Job in
                 if let j = jobs[url] { j.pinned = true; return j }
                 let j = Job(); j.pinned = true
@@ -278,7 +351,7 @@ final class ImageCache: @unchecked Sendable {
     func clear() {
         // Stop downloads first, so none of them saves a picture again right after the cache was emptied
         lock.withLock {
-            prefetchQueue.removeAll()
+            prefetchQueue.removeAll(); quietQueue.removeAll()
             for job in jobs.values { job.task.cancel() }
             jobs.removeAll()
         }

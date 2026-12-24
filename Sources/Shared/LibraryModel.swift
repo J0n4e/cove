@@ -42,6 +42,7 @@ final class LibraryModel: ObservableObject {
     /// The filters `items` belong to, and where they are saved (with the account they came from)
     private var shownKey: String?
     private var shownListKey: SavedLists.Key?
+    private var quietTask: Task<Void, Never>?
     /// The end of the list was reached meanwhile: the next page follows the refresh
     private var wantsMore = false
     /// When the server was asked for `items`
@@ -236,7 +237,7 @@ final class LibraryModel: ObservableObject {
     }
 
     /// The page went away: stop the next-page load.
-    func cancel() { pageTask?.cancel(); pageTask = nil }
+    func cancel() { pageTask?.cancel(); pageTask = nil; quietTask?.cancel(); quietTask = nil }
 
     /// "Load more failed" → Try again. A list that couldn't be refreshed is read again from the start.
     func retry() {
@@ -274,6 +275,7 @@ final class LibraryModel: ObservableObject {
     /// one step, as long as what is on screen, so nothing jumps. If it fails the list stays and can be tried again.
     private func refresh() async {
         pageTask?.cancel(); pageTask = nil
+        quietTask?.cancel(); quietTask = nil
         gen += 1
         let my = gen
         loadFailed = false; wantsMore = false; refreshing = true
@@ -334,7 +336,7 @@ final class LibraryModel: ObservableObject {
         let small = total <= Self.smallLibrary
         prefetch(new)
         saveList()
-        if small && items.count < total { await load(reset: false) }
+        if small && items.count < total { await load(reset: false) } else { startQuietPrefetch() }
     }
 
     /// Posters start downloading now, before they scroll into view. A small library (Collections, up to 300) is loaded
@@ -342,6 +344,32 @@ final class LibraryModel: ObservableObject {
     private func prefetch(_ new: [Item]) {
         guard let emby else { return }
         ImageCache.shared.prefetch(new.prefix(total <= Self.smallLibrary ? Self.smallLibrary : 40).map { emby.image($0.posterId, width: 360) })
+    }
+
+    /// Posters of the rest of a big library, saved in the background while its page is open: at most this many
+    nonisolated static let quietLimit = 1500
+    /// How far that got, per list (this session)
+    private static var quietDone: [String: Int] = [:]
+
+    private func startQuietPrefetch() {
+        guard fetcher == nil, quietTask == nil, let emby, let k = listKey, !filtered, letter.isEmpty, total > items.count else { return }
+        let from = max(items.count, Self.quietDone[k.text] ?? 0), end = min(total, Self.quietLimit)
+        guard from < end else { return }
+        quietTask = Task { [weak self] in
+            var at = from
+            while at < end {
+                // One page at a time, after what is wanted now and never during a film
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                if PlaybackFlag.shared.active || CastSession.shared.isCasting || ImageCache.shared.prefetchWaiting > 20 { continue }
+                guard let self, let r = await self.fetch(start: at, limit: Self.pageSize, sort: self.sort), !r.Items.isEmpty,
+                      !Task.isCancelled, self.listKey == k else { return }
+                ImageCache.shared.prefetchQuietly(r.Items.map { emby.image($0.posterId, width: 360) })
+                at += r.Items.count
+                Self.quietDone[k.text] = at
+            }
+            DebugLog.write("images: posters up to \(end) of a library are saved ahead")
+        }
     }
 
     // MARK: Saved copy
