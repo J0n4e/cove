@@ -40,7 +40,7 @@ final class OriginalVariantTests: XCTestCase {
         XCTAssertEqual(v.first?.videoAttributes?.videoRange, .pq)
     }
 
-    func testAKeyframePerSegmentOnlyForHEVC() {
+    @MainActor func testAKeyframePerSegmentOnlyForHEVC() {
         XCTAssertEqual(Emby.transcodingProfile(hevc: true, everyKeyframe: true)["SegmentLength"] as? Int, 1)
         XCTAssertNil(Emby.transcodingProfile(hevc: true)["SegmentLength"])
         XCTAssertNil(Emby.transcodingProfile(hevc: false, everyKeyframe: true)["SegmentLength"])
