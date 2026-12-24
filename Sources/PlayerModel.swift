@@ -371,9 +371,15 @@ final class PlayerModel: ObservableObject {
             dlog("insight: remote limit \(insight?.user?.remoteBitrateLimit ?? 0) bps, starting capped at \(c) bps")
             req.maxBitrate = c
         }
+        // In a group every Mac loads at once: a video the server converts anyway takes less data (never a copied one)
+        let sourceWidth = (streams.first { $0.`Type` == "Video" })?.Width
+        let groupLimit = Emby.groupConversionLimit(
+            inGroup: emby.syncPlay.group.isActive, converts: (sourceIsHEVC && !passHEVC) || resumeReencode || req.sub != nil,
+            userQuality: userQuality, width: [sourceWidth, Self.screenWidth].compactMap { $0 }.min())
+        if let g = groupLimit { dlog("SyncPlay: the server converts the video, at most \(g / 1_000_000) Mbps in a group") }
         var resolved = await emby.resolveStream(req, direct: direct && !forceTranscode, reencode: resumeReencode,
                                                 hevc: passHEVC, maxWidth: Self.screenWidth,
-                                                convert: mustConvert, safeAudio: forceTranscode)
+                                                convert: mustConvert, safeAudio: forceTranscode, groupLimit: groupLimit)
         // Busy server (Insight), quality on Auto and the video still needs converting: start lower
         let busyAudio = (audioStreams.first { $0.Index == req.audio } ?? audioStreams.first { $0.IsDefault == true }
                          ?? audioStreams.first)?.Codec
@@ -385,7 +391,7 @@ final class PlayerModel: ObservableObject {
             req.maxBitrate = cap; insightCap = cap
             resolved = await emby.resolveStream(req, direct: false, reencode: resumeReencode, hevc: passHEVC,
                                                 maxWidth: min(Self.screenWidth ?? InsightPlan.busyWidth, InsightPlan.busyWidth),
-                                                convert: true, safeAudio: forceTranscode) ?? u0
+                                                convert: true, safeAudio: forceTranscode, groupLimit: groupLimit) ?? u0
             guard current() else { return }
             showInsightToast("Server is busy — starting at a lower quality")
         }
@@ -811,6 +817,8 @@ final class PlayerModel: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(100))
             case .reopen:
                 dlog("jump: \(String(format: "%.2f", t)) s didn't load in time")
+                // The group comes here instead of this Mac loading again further on
+                if t > a, emby?.syncPlay.group.bringGroup(to: a, behind: t - a) == true { syncReopening = a; return true }
                 reopenStream(at: t, solo: false)
                 return false
             }

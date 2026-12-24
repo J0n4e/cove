@@ -98,6 +98,83 @@ extension SyncPlayGroup {
         return w
     }
 
+    // MARK: Play while the group waits
+    // Jellyfin (WaitingGroupState.cs): the group plays by itself once everyone is ready if it was playing before
+    // (ResumePlaying). An Unpause then means "start now without whoever isn't ready", and the group ignores their
+    // Buffering from there on. If it was paused before, the first Unpause only says "play once everyone is ready".
+
+    enum PlayStep: Equatable { case send, wait }
+
+    /// Play pressed. `resumes`: the waiting group will play by itself (nil: not known, e.g. just joined).
+    nonisolated static func playStep(waiting: Bool, resumes: Bool?, loadingWhilePlaying: Bool) -> PlayStep {
+        if waiting { return resumes == false ? .send : .wait }
+        return loadingWhilePlaying ? .wait : .send   // it plays already: this Mac joins in once it has loaded
+    }
+
+    /// Whether a waiting group will play once everyone is ready, after a state update (`was`: before it).
+    nonisolated static func resumes(after state: String, reason: String?, from old: String, was: Bool?) -> Bool? {
+        guard state == "Waiting" else { return nil }
+        switch reason {
+        case "Pause": return false
+        case "Unpause": return true
+        default: break
+        }
+        switch old {
+        case "Waiting": return was
+        case "Paused": return false
+        default: return true   // it played, or a new queue started
+        }
+    }
+
+    /// Start anyway is offered after this long; later while this Mac is itself the one loading.
+    nonisolated static let offerStart: TimeInterval = 10
+    nonisolated static let offerStartLoading: TimeInterval = 45
+    nonisolated static func offersStart(waited: TimeInterval?, resumes: Bool?, loading: Bool) -> Bool {
+        guard let waited, resumes != false else { return false }
+        return waited >= (loading ? offerStartLoading : offerStart)
+    }
+
+    // MARK: Behind the group
+    // Opening a copied 4K stream further ahead takes about as long as the group moves on meanwhile, so a slow Mac never
+    // got there (owner's log: 40 s to load, then 37 s behind, then loading again). In the Playing state the server
+    // ignores Buffering after a forced start, but always honours a Seek: everybody waits again, at that position.
+
+    enum CatchUp: Equatable {
+        /// Go to the group's position: it is loaded
+        case go
+        /// Only a little behind (or no second pull yet): play from here
+        case play
+        /// Bring the group here
+        case pull
+        /// Go there although it has to be loaded
+        case jump
+    }
+    /// Up to this far behind, the drift correction gets there as more loads
+    nonisolated static let pullAfter: Double = 5
+    nonisolated static let pullGap: TimeInterval = 60
+    nonisolated static let pullWindow: TimeInterval = 300
+    nonisolated static let maxPulls = 2
+
+    /// `here`: this Mac's position; `start`: the position of the Unpause it answers (nil: already playing), `group`: where
+    /// the group is now.
+    nonisolated static func catchUp(here: Double, start: Double?, group: Double, loaded: [ClosedRange<Double>],
+                                    ignoreWait: Bool, mayPull: Bool) -> CatchUp {
+        if loaded.contains(where: { $0.contains(group) && $0.upperBound - group >= 1 }) { return .go }
+        let behind = group - here
+        if behind < -0.5 { return .jump }
+        if behind <= pullAfter { return .play }
+        // Never was where the group started (it stood somewhere else in the film)
+        if let start, abs(here - start) > landingSlack { return .jump }
+        if ignoreWait { return .jump }
+        return mayPull ? .pull : .play
+    }
+
+    /// Two slow Macs must not pull the group back and forth: a minute between two pulls, two in five minutes.
+    nonisolated static func mayPull(_ pulls: [Date], now: Date) -> Bool {
+        if let l = pulls.last, now.timeIntervalSince(l) < pullGap { return false }
+        return pulls.filter { now.timeIntervalSince($0) < pullWindow }.count < maxPulls
+    }
+
     /// Already at the Seek's position, paused and loaded: nothing to do but answer Ready again.
     nonisolated static func alreadyThere(current: Int64, target: Int64, ready: Bool, seeking: Bool, playing: Bool) -> Bool {
         ready && !seeking && !playing && abs(current - target) <= Int64(0.5 * ticksPerSecond)

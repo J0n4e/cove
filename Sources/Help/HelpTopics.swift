@@ -375,7 +375,10 @@ enum HelpTopics {
                                   "On a collection page, Watch together starts the group on the whole collection: everyone plays the films in order, from the film in progress or from the first one.",
                                   "Everyone in the group plays, pauses and seeks together.",
                                   "In the player, the Watch together button starts a group from where you are, or joins one. In a group it shows the members.",
-                                  "If someone is still loading, the group waits and Cove shows it. A Mac that needs long, as with a 4K film, asks the group for more time, up to about a minute and a half."]),
+                                  "If someone is still loading, the group waits and Cove shows it. A Mac that needs long, as with a 4K film, asks the group for more time, up to about a minute and a half.",
+                                  "While the group waits it starts by itself; pressing Play doesn't start it without the others. After a while Start anyway appears: it starts for everyone who is ready. Keep paused in the Watch together panel makes the group stay paused once everyone is there.",
+                                  "A Mac that finishes loading far behind the others brings the group back to its own position, at most twice in five minutes. With Don't wait for others on, it jumps ahead instead.",
+                                  "If the server has to convert the video for a Mac, it uses less data while in a group (about 12 Mbps at 1080p), unless you chose a quality yourself."]),
                         .place("A title's page → Watch together"),
                     ]),
                     HelpSection(heading: "Join a group that is already on", blocks: [
