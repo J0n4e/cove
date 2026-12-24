@@ -139,10 +139,11 @@ extension CastSession {
 
     /// IDLE(ERROR) soon after a LOAD: 1) reload with a forced video transcode (side track kept, remembered per
     /// device + item), 2) transcode without subtitles; true when a retry was sent.
-    func retryAfterError() -> Bool {
+    /// `stalled`: the TV never started and reported nothing (checkStall), so the time since the LOAD doesn't count.
+    func retryAfterError(stalled: Bool = false) -> Bool {
         guard var r = request, transportId != nil else { return false }
         let mode: CastSubtitles.Mode = r.sub == nil ? .none : (r.subIsImage ? .burned : .side)
-        let step = CastSubtitles.retry(mode: mode, sinceLoad: Date().timeIntervalSince(loadAt), transcoded: r.transcode,
+        let step = CastSubtitles.retry(mode: mode, sinceLoad: stalled ? 0 : Date().timeIntervalSince(loadAt), transcoded: r.transcode,
                                        triedNoSubs: subRetryNoSubs)
         if step == .fail { return false }
         if step == .transcode {
@@ -167,6 +168,26 @@ extension CastSession {
         reportStop()
         sendLoad()
         return true
+    }
+
+    /// Every second while casting: a LOAD that never starts playing goes the same way as a receiver error.
+    func checkStall() {
+        guard awaitingStart, !reconnecting, transportId != nil else { return }
+        let since = Date().timeIntervalSince(loadAt)
+        var idle: TimeInterval?
+        #if canImport(Network)
+        if castRelayed, since >= CastTranscode.stallAfter { idle = CastSubtitleServer.shared.relayIdle() }
+        #endif
+        guard CastTranscode.stalled(sinceLoad: since, relayIdle: idle) else { return }
+        awaitingStart = false
+        let quiet = idle.map { String(Int($0)) } ?? "?"
+        DebugLog.write("cast: the TV didn't start \(Int(since)) s after LOAD (relay quiet for \(quiet) s)")
+        let wasCopy = request?.transcode == false
+        if retryAfterError(stalled: true) {
+            if wasCopy { show(notice: "The TV didn't start the original video, so the server converts it.") }
+            return
+        }
+        fail("The TV didn't start playing this video.")
     }
 
     /// Fields the receiver gives about an error (MEDIA_STATUS / ERROR message), for the log.

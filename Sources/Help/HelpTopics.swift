@@ -357,6 +357,7 @@ enum HelpTopics {
                         .bullets(["Subtitles show on the TV as on the Mac: the same preferred language, including subtitles Cove draws, extracts or repairs.",
                                   "Resume, seek and pause work from Cove, and the server sees the playback start, progress and stop.",
                                   "Keep this Mac awake and on the same network as the TV while casting. Stopping the cast ends it on the server too.",
+                                  "If the TV doesn't start a film's original video, Cove asks the server to convert it (after 20 to 45 seconds) and remembers that for this film on this TV.",
                                   "If the Mac can't send the video itself, Cove gives the TV the server's address as before."]),
                     ]),
                   ]),
