@@ -49,6 +49,8 @@ protocol SyncPlayPlayback: AnyObject {
     var syncPlayRemaining: Double { get }
     /// Stalled because nothing is loaded where the clock is, while the clock runs on
     var syncPlayRanDry: Bool { get }
+    /// What is loaded (seconds)
+    var syncPlayLoaded: [ClosedRange<Double>] { get }
     // ↑ timing
 }
 
@@ -69,6 +71,7 @@ extension SyncPlayPlayback {
     var syncPlayHeavy: Bool { false }
     var syncPlayRemaining: Double { .infinity }
     var syncPlayRanDry: Bool { false }
+    var syncPlayLoaded: [ClosedRange<Double>] { [-Double.infinity ... Double.infinity] }
     // ↑ timing
 }
 
@@ -104,6 +107,7 @@ extension PlayerModel: SyncPlayPlayback {
         return dry || player?.timeControlStatus == .waitingToPlayAtSpecifiedRate
     }
     var syncPlayRanDry: Bool { syncRanDry }
+    var syncPlayLoaded: [ClosedRange<Double>] { syncLoadedRanges }
     var syncPlayHeavy: Bool { sourceIsHEVC && syncPlayCopiedVideo }
     var syncPlayRemaining: Double { duration > 0 && now.isFinite ? max(0, duration - now) : .infinity }
     func syncPlaySetRate(_ rate: Double) {

@@ -4,7 +4,7 @@ import os
 /// Problems that are otherwise silent (failed server calls, unreadable saved data). See them in Console.app, filter "eu.jonae.cove".
 let coveLog = Logger(subsystem: "eu.jonae.cove", category: "emby")
 
-struct Item: Identifiable, Decodable, Hashable {
+struct Item: Identifiable, Codable, Hashable {
     let Id: String
     let Name: String
     let `Type`: String?
@@ -38,7 +38,7 @@ struct Item: Identifiable, Decodable, Hashable {
     var ParentThumbItemId: String? = nil
     var ParentThumbImageTag: String? = nil
     var SeriesThumbImageTag: String? = nil
-    let UserData: UD?
+    var UserData: UD?
     let RunTimeTicks: Int64?
     let CommunityRating: Double?
     let Genres: [String]?
@@ -47,7 +47,7 @@ struct Item: Identifiable, Decodable, Hashable {
     let PremiereDate: String?            // a person's birth date
     let ProductionLocations: [String]?   // a person's birthplace
     let ProviderIds: [String: String]?   // IMDb / TMDB / TVDB ids, for Trakt (ratings on posters, watched sync)
-    struct UD: Decodable, Hashable { let Played: Bool?; let IsFavorite: Bool?; let PlayedPercentage: Double?; let UnplayedItemCount: Int?; let PlaybackPositionTicks: Int64?
+    struct UD: Codable, Hashable { let Played: Bool?; let IsFavorite: Bool?; let PlayedPercentage: Double?; let UnplayedItemCount: Int?; let PlaybackPositionTicks: Int64?
         /// When this user last played it (series Play picks the most recent episode in progress)
         var LastPlayedDate: String? = nil }
     var id: String { Id }
@@ -445,14 +445,24 @@ final class Emby: ObservableObject {
     }
     @Published var played: [String: Bool] = [:] {
         // A collection's ✓ follows its films: any change recomputes the collections whose films are known
-        didSet { if !boxFilms.isEmpty { syncCollections() } }
+        didSet {
+            SavedLists.shared.note(listAccount, played: SavedLists.changed(oldValue, played))
+            if !boxFilms.isEmpty { syncCollections() }
+        }
     }
     /// Collections whose films are known (collection id → film ids), from the collection page or the badges.
     /// Their ✓ is derived from the films' (CollectionWatched.swift).
     var boxFilms: [String: [String]] = [:]
     /// Collections whose films are being fetched (one fetch each)
     var boxLoading: Set<String> = []
-    @Published var faved: [String: Bool] = [:]
+    @Published var faved: [String: Bool] = [:] {
+        didSet { SavedLists.shared.note(listAccount, favorite: SavedLists.changed(oldValue, faved)) }
+    }
+    /// Whose saved lists these are (SavedLists); nil while signed out
+    var listAccount: SavedLists.Account? { SavedLists.Account(server: server, user: userId) }
+    /// Home rows the last `loadHome` couldn't read (row ids), and whether the libraries themselves couldn't be read
+    var homeFailed: Set<String> = []
+    var homeLibsFailed = false
     /// Favorite people from the last `favoritePeople()` call (cast tiles have no favorite flag of their own)
     @Published var favPeopleIds: Set<String> = []
     /// Goes up once the server has taken a favorite change, so the Favorites page can reload what it shows
@@ -472,7 +482,9 @@ final class Emby: ObservableObject {
         return URL(string: server)?.host ?? server
     }
     /// Resume positions (seconds) saved during this session; overrides what the server sent with the item.
-    @Published var positions: [String: Double] = [:]
+    @Published var positions: [String: Double] = [:] {
+        didSet { SavedLists.shared.note(listAccount, seconds: SavedLists.changed(oldValue, positions)) }
+    }
     /// Subtitle track identities (see cueFile)
     var subtitleFingerprints: [String: String] = [:]
     var loggedIn: Bool { !token.isEmpty }

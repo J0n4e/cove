@@ -13,16 +13,21 @@ extension Emby {
     nonisolated static let imageTags = Locked(BoundedMap<String>(cap: imageTagCap))
     nonisolated static let imageTagCap = 10_000
 
-    nonisolated static func remember(_ items: [Item]) {
+    private nonisolated static func putTag(_ m: inout BoundedMap<String>, _ k: String, _ tag: String, onlyNew: Bool) {
+        if !onlyNew || m[k] == nil { m[k] = tag }
+    }
+
+    /// `saved`: a list saved earlier (SavedLists): it only fills in what isn't known yet, never an older tag over a newer.
+    nonisolated static func remember(_ items: [Item], saved: Bool = false) {
         imageTags.withLock { imageTags in
             for it in items {
-                for (k, v) in it.ImageTags ?? [:] { imageTags[it.Id + "|" + k] = v }
-                if let b = it.BackdropImageTags?.first { imageTags[it.Id + "|Backdrop"] = b }
-                if let p = it.ParentBackdropItemId, let b = it.ParentBackdropImageTags?.first { imageTags[p + "|Backdrop"] = b }
-                if let p = it.ParentLogoItemId, let t = it.ParentLogoImageTag { imageTags[p + "|Logo"] = t }
-                if let p = it.SeriesId, let t = it.SeriesPrimaryImageTag { imageTags[p + "|Primary"] = t }
-                if let p = it.ParentThumbItemId, let t = it.ParentThumbImageTag { imageTags[p + "|Thumb"] = t }
-                if let p = it.SeriesId, let t = it.SeriesThumbImageTag { imageTags[p + "|Thumb"] = t }
+                for (k, v) in it.ImageTags ?? [:] { putTag(&imageTags, it.Id + "|" + k, v, onlyNew: saved) }
+                if let b = it.BackdropImageTags?.first { putTag(&imageTags, it.Id + "|Backdrop", b, onlyNew: saved) }
+                if let p = it.ParentBackdropItemId, let b = it.ParentBackdropImageTags?.first { putTag(&imageTags, p + "|Backdrop", b, onlyNew: saved) }
+                if let p = it.ParentLogoItemId, let t = it.ParentLogoImageTag { putTag(&imageTags, p + "|Logo", t, onlyNew: saved) }
+                if let p = it.SeriesId, let t = it.SeriesPrimaryImageTag { putTag(&imageTags, p + "|Primary", t, onlyNew: saved) }
+                if let p = it.ParentThumbItemId, let t = it.ParentThumbImageTag { putTag(&imageTags, p + "|Thumb", t, onlyNew: saved) }
+                if let p = it.SeriesId, let t = it.SeriesThumbImageTag { putTag(&imageTags, p + "|Thumb", t, onlyNew: saved) }
                 // Blurred previews: match each hash to the item that owns that image (by its tag)
                 for (kind, byTag) in it.ImageBlurHashes ?? [:] {
                     for (tag, hash) in byTag {

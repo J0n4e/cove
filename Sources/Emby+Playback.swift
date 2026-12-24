@@ -15,7 +15,7 @@ extension Emby {
 
     /// Without a quality chosen by the user, a converted video is limited to this. A 4K source would otherwise
     /// be converted at up to ~100 Mbit/s, more than most networks carry and far more than the picture needs.
-    static let defaultConversionBitrate = 40_000_000
+    nonisolated static let defaultConversionBitrate = 40_000_000
 
     /// Whether a stream URL gets the width/bitrate caps. Servers refuse to copy the video when the requested
     /// VideoBitrate is below the source's or MaxWidth below its width, so the caps go on only when converting is
@@ -26,10 +26,27 @@ extension Emby {
         (maxBitrate ?? 0) > 0 || forcedConversion
     }
 
+    /// A converted video in a Watch together group: 12 Mbps up to 1080p. That is about 0.24 bits per pixel at 24 frames
+    /// a second, enough for H.264 to look clean, while 40 Mbps next to the other Mac's original 4K (64 Mbps) is more than
+    /// the server's line was seen carrying (73 Mbps). Larger pictures get more, less than in proportion to their
+    /// pixels (they compress better): 18 Mbps at 1440p, 33 at 4K, never above the usual limit.
+    nonisolated static func groupConversionBitrate(width: Int?) -> Int {
+        let w = Double(max(1920, width ?? 1920))
+        return min(defaultConversionBitrate, Int(12 * pow(w / 1920, 1.5)) * 1_000_000)
+    }
+
+    /// The limit for this start; nil: as without a group. Only when the video is converted anyway (`converts`) and
+    /// the user hasn't chosen a quality.
+    nonisolated static func groupConversionLimit(inGroup: Bool, converts: Bool, userQuality: Int, width: Int?) -> Int? {
+        inGroup && converts && userQuality <= 0 ? groupConversionBitrate(width: width) : nil
+    }
+
     /// Applies the caps when `shouldCap` says so: the user's bitrate, else `defaultConversionBitrate`.
-    static func capIfWanted(_ url: String, maxWidth: Int?, maxBitrate: Int?, forcedConversion: Bool) -> String {
+    /// `groupLimit`: see groupConversionLimit.
+    static func capIfWanted(_ url: String, maxWidth: Int?, maxBitrate: Int?, forcedConversion: Bool, groupLimit: Int? = nil) -> String {
         guard shouldCap(maxBitrate: maxBitrate, forcedConversion: forcedConversion) else { return url }
-        let b = (maxBitrate ?? 0) > 0 ? maxBitrate! : defaultConversionBitrate
+        let usual = (maxBitrate ?? 0) > 0 ? maxBitrate! : defaultConversionBitrate
+        let b = forcedConversion ? min(usual, groupLimit ?? usual) : usual
         return capConversion(url, maxWidth: maxWidth, maxBitrate: b)
     }
 
@@ -183,7 +200,7 @@ extension Emby {
     /// `convert`: the server has to convert the video anyway (HDR tone mapping, retry after an error), so the
     /// width/bitrate caps apply (see `shouldCap`). `safeAudio`: stereo AAC only (retry after AVPlayer failed).
     func resolveStream(_ req: PlayRequest, direct: Bool = true, reencode: Bool = false, hevc: Bool = false,
-                       maxWidth: Int? = nil, convert: Bool = false, safeAudio: Bool = false) async -> URL? {
+                       maxWidth: Int? = nil, convert: Bool = false, safeAudio: Bool = false, groupLimit: Int? = nil) async -> URL? {
         let id = req.item.id
         let canDirect = direct && !req.transcode
         // A burned-in subtitle (`sub`): Encode-only subtitle profiles and no direct play/stream, or Emby copies
@@ -253,7 +270,7 @@ extension Emby {
                 // video may pass through unchanged.
                 let forced = convert || reencode || req.sub != nil || req.burnIn
                 let capped = Self.capIfWanted(Self.subtitleURL(t, req), maxWidth: hevc ? nil : maxWidth,
-                                              maxBitrate: req.maxBitrate, forcedConversion: forced)
+                                              maxBitrate: req.maxBitrate, forcedConversion: forced, groupLimit: groupLimit)
                 // "Start MKV files as a stream" off: a full conversion for MKV/WebM/AVI (PlaybackOptions.swift)
                 let mkv = MKVStream.apply(Self.burnInIfNeeded(capped, req), containers: cont, asStream: MKVStream.asStream)
                 return absolute(mkv, noCopy: reencode)

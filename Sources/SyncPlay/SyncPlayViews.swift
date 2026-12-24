@@ -234,6 +234,17 @@ struct SyncPlayPlayerButton<B: View>: View {
     }
 }
 
+/// While the group waits long: start without whoever isn't ready.
+struct SyncPlayStartAnyway: View {
+    let group: SyncPlayGroup
+    let classic: Bool
+    var body: some View {
+        Button { group.startAnyway() } label: {
+            Text("Start anyway").spFont(classic, 13, weight: .semibold).modifier(SyncPlayPill(classic: classic, height: 28))
+        }.buttonStyle(HoverButton()).helpLabel("Start now for everyone who is ready")
+    }
+}
+
 /// "ldoctoru joined" at the top of the player for a few seconds.
 struct SyncPlayToast: View {
     @ObservedObject var group: SyncPlayGroup
@@ -244,6 +255,7 @@ struct SyncPlayToast: View {
                 HStack(spacing: Glass3DTokens.Space.s) {
                     ProgressView().controlSize(.small)
                     Text(w).spFont(classic, 14, weight: .semibold)
+                    if group.canStartAnyway { SyncPlayStartAnyway(group: group, classic: classic) }
                 }
                 .toastStyle(height: Glass3DTokens.Toast.compactHeight)
                 .transition(.toast(from: .top))
@@ -257,8 +269,9 @@ struct SyncPlayToast: View {
         }
         .padding(.top, 70)
         .frame(maxWidth: .infinity)
-        .allowsHitTesting(false)
+        .allowsHitTesting(group.canStartAnyway)   // only for its button
         .animation(Glass3DTokens.Toast.animation, value: group.toast)
+        .animation(Glass3DTokens.Toast.animation, value: group.canStartAnyway)
         .animation(Glass3DTokens.Toast.animation, value: Self.waiting(group))
     }
 

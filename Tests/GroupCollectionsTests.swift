@@ -6,7 +6,8 @@ final class GroupCollectionsTests: XCTestCase {
         let q = Emby.groupParams(true, types: "Movie", jellyfin: true)
         XCTAssertEqual(q["CollapseBoxSetItems"], "true")
         XCTAssertNil(q["GroupItemsIntoCollections"])
-        XCTAssertEqual(q["IncludeItemTypes"], "Movie,BoxSet")
+        XCTAssertNil(q["IncludeItemTypes"], "movies alone give the same collections, 4 times faster")
+        XCTAssertEqual(Emby.groupParams(true, types: "Movie,Video", jellyfin: true)["IncludeItemTypes"], "Movie,Video,BoxSet")
     }
     func testEmbyUsesGroupItemsIntoCollections() {
         let q = Emby.groupParams(true, types: "Movie", jellyfin: false)

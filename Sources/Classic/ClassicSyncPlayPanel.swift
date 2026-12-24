@@ -57,6 +57,16 @@ struct ClassicSyncPlayPanel: View {
                     Text(SyncPlayGroup.stateText(i.state)).spFont(classic, 13)
                         .foregroundColor(i.state == "Waiting" ? Theme.accent(accentName) : .white.opacity(0.8))
                 }.padding(.horizontal, Glass3DTokens.Space.xl).padding(.top, Glass3DTokens.Space.m).padding(.bottom, Glass3DTokens.Space.s)
+                if i.state == "Waiting", group.canStartAnyway || group.resumes != false {
+                    HStack(spacing: Glass3DTokens.Space.s) {
+                        if group.canStartAnyway { SyncPlayStartAnyway(group: group, classic: classic) }
+                        if group.resumes != false {
+                            Button { group.keepPaused() } label: {
+                                Text("Keep paused").spFont(classic, 13, weight: .semibold).modifier(SyncPlayPill(classic: classic, height: 28))
+                            }.buttonStyle(HoverButton()).helpLabel("The group stays paused when everyone is ready")
+                        }
+                    }.padding(.horizontal, Glass3DTokens.Space.xl).padding(.bottom, Glass3DTokens.Space.s)
+                }
                 SyncPlayIgnoreWaitRow(group: group, classic: classic)
                 Divider().padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.s)
                 Text(SyncPlayGroup.watchingText(i.participants.count).uppercased()).spFont(classic, 10, weight: .semibold)

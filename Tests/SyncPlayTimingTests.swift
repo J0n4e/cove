@@ -43,6 +43,8 @@ final class TimingFakePlayback: SyncPlayPlayback {
     var syncPlayLikelyToKeepUp: Bool { keepUp }
     var syncPlayHeavy: Bool { heavy }
     var syncPlayRanDry: Bool { ranDry }
+    var loaded: [ClosedRange<Double>] = [-Double.infinity ... Double.infinity]
+    var syncPlayLoaded: [ClosedRange<Double>] { loaded }
     var syncPlayStalled: Bool { ranDry }
     func syncPlayPlay() { playing = true; calls.append("play") }
     func syncPlayPause() { playing = false; calls.append("pause") }
@@ -493,6 +495,184 @@ final class SyncPlayTimingTests: XCTestCase {
         let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
         XCTAssertTrue(ok)
         XCTAssertTrue(rec.paths.contains("/SyncPlay/Buffering"))
+    }
+
+    // MARK: Play while the group waits
+
+    private func state(_ s: String, _ reason: String) -> SocketMessage {
+        msg(GroupFixtures.update("StateUpdate", "{\"State\":\"\(s)\",\"Reason\":\"\(reason)\"}"))
+    }
+    private func sent(_ rec: GroupRecorder, _ path: String) -> Int { rec.paths.filter { $0 == path }.count }
+
+    func testWhatAWaitingGroupDoesWhenEveryoneIsReady() {
+        func r(_ s: String, _ reason: String, from: String, was: Bool? = nil) -> Bool? {
+            SyncPlayGroup.resumes(after: s, reason: reason, from: from, was: was)
+        }
+        XCTAssertEqual(r("Waiting", "Seek", from: "Playing"), true)
+        XCTAssertEqual(r("Waiting", "Seek", from: "Paused"), false)
+        XCTAssertEqual(r("Waiting", "Buffer", from: "Idle"), true, "a new queue")
+        XCTAssertEqual(r("Waiting", "Buffer", from: "Waiting", was: false), false)
+        XCTAssertEqual(r("Waiting", "Pause", from: "Waiting", was: true), false)
+        XCTAssertEqual(r("Waiting", "Unpause", from: "Waiting", was: false), true)
+        XCTAssertNil(r("Playing", "Ready", from: "Waiting", was: true))
+    }
+
+    /// Owner's log: the M5's Unpause 9 s after the Seek started the group without the M2
+    func testPlayDoesNotForceTheStart() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        let g = group(rec, fake)
+        g.handle(state("Playing", "Unpause"))
+        _ = g.intercept(.seek(ticks: 5))
+        XCTAssertTrue(g.intercept(.play), "right after the Seek, before the server's answer")
+        g.handle(state("Waiting", "Seek"))
+        XCTAssertTrue(g.intercept(.play)); XCTAssertTrue(g.intercept(.play))
+        let seek = await waitUntil { sent(rec, "/SyncPlay/Seek") == 1 }
+        XCTAssertTrue(seek)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(sent(rec, "/SyncPlay/Unpause"), 0)
+        // Pause still works, and Play then says "go on after all", once
+        _ = g.intercept(.pause)
+        let paused = await waitUntil { sent(rec, "/SyncPlay/Pause") == 1 }
+        XCTAssertTrue(paused)
+        _ = g.intercept(.play); _ = g.intercept(.play)
+        let play = await waitUntil { sent(rec, "/SyncPlay/Unpause") == 1 }
+        XCTAssertTrue(play)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(sent(rec, "/SyncPlay/Unpause"), 1)
+    }
+
+    func testPlayAfterASeekInAPausedGroupIsSentOnce() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        let g = group(rec, fake)
+        g.handle(state("Paused", "Pause")); g.handle(state("Waiting", "Seek"))
+        _ = g.intercept(.play); _ = g.intercept(.play)
+        let play = await waitUntil { sent(rec, "/SyncPlay/Unpause") == 1 }
+        XCTAssertTrue(play)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(sent(rec, "/SyncPlay/Unpause"), 1, "a second one would force the start")
+    }
+
+    func testStartAnywayIsOfferedAfterAWhile() async {
+        XCTAssertFalse(SyncPlayGroup.offersStart(waited: 5, resumes: true, loading: false))
+        XCTAssertTrue(SyncPlayGroup.offersStart(waited: 11, resumes: true, loading: false))
+        XCTAssertFalse(SyncPlayGroup.offersStart(waited: 11, resumes: true, loading: true), "this Mac is the slow one")
+        XCTAssertTrue(SyncPlayGroup.offersStart(waited: 46, resumes: nil, loading: true))
+        XCTAssertFalse(SyncPlayGroup.offersStart(waited: 60, resumes: false, loading: false), "it stays paused: Play does it")
+        XCTAssertFalse(SyncPlayGroup.offersStart(waited: nil, resumes: true, loading: false))
+
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        let g = group(rec, fake)
+        g.handle(state("Playing", "Unpause")); g.handle(state("Waiting", "Seek"))
+        g.driverStep()
+        XCTAssertFalse(g.canStartAnyway)
+        g.now = { Date().addingTimeInterval(12) }
+        g.driverStep()
+        XCTAssertTrue(g.canStartAnyway)
+        g.startAnyway()
+        let forced = await waitUntil { sent(rec, "/SyncPlay/Unpause") == 1 }
+        XCTAssertTrue(forced)
+        g.handle(state("Playing", "Unpause"))
+        XCTAssertFalse(g.canStartAnyway)
+    }
+
+    // MARK: Behind the group
+
+    func testCatchUp() {
+        func step(here: Double = 100, start: Double? = nil, group: Double, loaded: [ClosedRange<Double>] = [100...120],
+                  ignore: Bool = false, may: Bool = true) -> SyncPlayGroup.CatchUp {
+            SyncPlayGroup.catchUp(here: here, start: start, group: group, loaded: loaded, ignoreWait: ignore, mayPull: may)
+        }
+        XCTAssertEqual(step(group: 110), .go)
+        XCTAssertEqual(step(group: 137), .pull)
+        XCTAssertEqual(step(start: 100, group: 137), .pull)
+        XCTAssertEqual(step(start: 2000, group: 2003), .jump, "this Mac stood somewhere else")
+        XCTAssertEqual(step(group: 137, ignore: true), .jump)
+        XCTAssertEqual(step(group: 137, may: false), .play, "no loading further ahead either")
+        XCTAssertEqual(step(group: 104, loaded: [100...103]), .play)
+        XCTAssertEqual(step(group: 50), .jump, "ahead of the group")
+    }
+
+    func testPullsAreLimited() {
+        let t = Date()
+        XCTAssertTrue(SyncPlayGroup.mayPull([], now: t))
+        XCTAssertFalse(SyncPlayGroup.mayPull([t.addingTimeInterval(-30)], now: t))
+        XCTAssertTrue(SyncPlayGroup.mayPull([t.addingTimeInterval(-90)], now: t))
+        XCTAssertFalse(SyncPlayGroup.mayPull([t.addingTimeInterval(-200), t.addingTimeInterval(-90)], now: t))
+        XCTAssertTrue(SyncPlayGroup.mayPull([t.addingTimeInterval(-400), t.addingTimeInterval(-90)], now: t))
+    }
+
+    /// Owner's log: an Unpause 36.9 s late made the M2 open its stream again further on
+    func testAVeryLateUnpauseBringsTheGroupHereOnce() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.canTimedStart = false; fake.ticks = 1_000_000_000; fake.loaded = [100...115]
+        let g = group(rec, fake)
+        g.handle(state("Playing", "Unpause"))
+        for _ in 0..<3 { g.handle(msg(GroupFixtures.command("Unpause", when: Date().addingTimeInterval(-36.9)))) }
+        let ok = await waitUntil { sent(rec, "/SyncPlay/Seek") == 1 }
+        XCTAssertTrue(ok)
+        XCTAssertEqual((rec.body("/SyncPlay/Seek")?["PositionTicks"] as? NSNumber)?.int64Value, 1_000_000_000)
+        XCTAssertEqual(fake.calls, [], "no new load, no start on its own")
+        // Everyone comes here: this Mac is there already
+        g.handle(msg(GroupFixtures.playQueue(reason: "Queue")))
+        g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01))))
+        let ready = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
+        XCTAssertTrue(ready)
+        XCTAssertFalse(fake.calls.contains("seek"))
+        XCTAssertEqual(sent(rec, "/SyncPlay/Seek"), 1)
+    }
+
+    func testStillLoadingWhenTheGroupStartsPullsItOnceLoaded() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.canTimedStart = false; fake.seeking = true; fake.reopening = true
+        fake.ticks = 1_000_000_000; fake.loaded = []
+        let g = group(rec, fake)
+        g.handle(state("Playing", "Unpause"))
+        g.handle(msg(GroupFixtures.command("Unpause", when: Date().addingTimeInterval(-20))))
+        for _ in 0..<3 { XCTAssertTrue(g.intercept(.play)) }   // pressed again and again meanwhile
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(rec.paths, [], "nothing sent, nothing loaded again")
+        fake.seeking = false; fake.reopening = false; fake.loaded = [100...110]
+        let ok = await waitUntil { sent(rec, "/SyncPlay/Seek") == 1 }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(fake.calls, [])
+    }
+
+    func testWithoutWaitingItJumpsAheadInstead() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.canTimedStart = false; fake.ticks = 1_000_000_000; fake.loaded = [100...115]
+        let g = group(rec, fake)
+        await g.setIgnoreWait(true)
+        g.handle(msg(GroupFixtures.command("Unpause", when: Date().addingTimeInterval(-36.9))))
+        XCTAssertTrue(fake.calls.contains("seek"))
+        XCTAssertFalse(rec.paths.contains("/SyncPlay/Seek"))
+    }
+
+    func testAFailedPullPlaysOnFromHere() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        fake.canTimedStart = false; fake.ticks = 1_000_000_000; fake.loaded = [100...115]
+        let g = group(rec, fake)
+        g.send = { _, _, _ in nil }
+        g.handle(msg(GroupFixtures.command("Unpause", when: Date().addingTimeInterval(-36.9))))
+        let ok = await waitUntil { fake.calls == ["play"] }
+        XCTAssertTrue(ok)
+    }
+
+    // MARK: Less data for converted video
+
+    func testConvertedVideoInAGroupTakesLess() {
+        XCTAssertEqual(Emby.groupConversionBitrate(width: 1920), 12_000_000)
+        XCTAssertEqual(Emby.groupConversionBitrate(width: 1280), 12_000_000)
+        XCTAssertEqual(Emby.groupConversionBitrate(width: nil), 12_000_000)
+        XCTAssertEqual(Emby.groupConversionBitrate(width: 2560), 18_000_000)
+        XCTAssertEqual(Emby.groupConversionBitrate(width: 3840), 33_000_000)
+        XCTAssertEqual(Emby.groupConversionBitrate(width: 7680), Emby.defaultConversionBitrate)
+        XCTAssertNil(Emby.groupConversionLimit(inGroup: false, converts: true, userQuality: 0, width: 1920), "alone: as before")
+        XCTAssertNil(Emby.groupConversionLimit(inGroup: true, converts: false, userQuality: 0, width: 1920), "copied video stays copied")
+        XCTAssertNil(Emby.groupConversionLimit(inGroup: true, converts: true, userQuality: 8_000_000, width: 1920), "the user's choice")
+        XCTAssertEqual(Emby.groupConversionLimit(inGroup: true, converts: true, userQuality: 0, width: 1920), 12_000_000)
+        let u = "https://h/videos/1/master.m3u8?VideoBitrate=100000000"
+        XCTAssertTrue(Emby.capIfWanted(u, maxWidth: nil, maxBitrate: nil, forcedConversion: true, groupLimit: 12_000_000).contains("VideoBitrate=12000000"))
+        XCTAssertEqual(Emby.capIfWanted(u, maxWidth: nil, maxBitrate: nil, forcedConversion: false, groupLimit: 12_000_000), u)
     }
 }
 
