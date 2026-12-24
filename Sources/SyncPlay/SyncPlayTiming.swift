@@ -74,18 +74,22 @@ extension PlayerModel {
         copied && !playing && !loaded.contains { $0.contains(t) }
     }
 
-    func syncPlaySeek(ticks: Int64) {
-        let t = max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond)
-        if let r = syncReopening {   // the same jump again (the server repeats positions): already on its way
-            if abs(r - t) > 0.5 { syncPlayReopen(to: t) }
-            return
-        }
-        let loaded = (player?.currentItem?.loadedTimeRanges ?? []).compactMap { v -> ClosedRange<Double>? in
+    /// What the player has loaded (seconds)
+    var syncLoadedRanges: [ClosedRange<Double>] {
+        (player?.currentItem?.loadedTimeRanges ?? []).compactMap { v -> ClosedRange<Double>? in
             let a = v.timeRangeValue.start.seconds, b = CMTimeRangeGetEnd(v.timeRangeValue).seconds
             return a.isFinite && b.isFinite && a <= b ? a...b : nil
         }
-        if syncGroupMode, Self.syncNeedsReopen(to: t, copied: syncPlayCopiedVideo, playing: syncPlayIsPlaying, loaded: loaded) {
-            syncPlayReopen(to: t)
+    }
+
+    func syncPlaySeek(ticks: Int64) {
+        let t = max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond)
+        if let r = syncReopening {   // the same jump again (the server repeats positions): already on its way
+            if abs(r - t) > 0.5 { reopenStream(at: t, solo: false) }
+            return
+        }
+        if syncGroupMode, Self.syncNeedsReopen(to: t, copied: syncPlayCopiedVideo, playing: syncPlayIsPlaying, loaded: syncLoadedRanges) {
+            reopenStream(at: t, solo: false)
         } else {
             syncPlayTimedSeek(to: t)
         }
@@ -94,7 +98,7 @@ extension PlayerModel {
     /// A group starts on what is already playing: earlier jumps may have shifted a copied stream, so open it afresh
     func syncPlayRestart(ticks: Int64) {
         guard syncReopening == nil, syncPlayCopiedVideo else { syncPlaySeek(ticks: ticks); return }
-        syncPlayReopen(to: max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond))
+        reopenStream(at: max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond), solo: false)
     }
     var syncPlayPrerolled: Bool { syncPrerolled || !syncGroupMode }
 

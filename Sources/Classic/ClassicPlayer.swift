@@ -278,10 +278,11 @@ struct ClassicPlayerView: View {
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let p = model.player {
-                    AVPlayerViewRep(player: p, onLayer: model.attach).ignoresSafeArea().padding(.top, titleBarHeight)
+                ForEach(model.pictures) { p in
+                    AVPlayerViewRep(player: p.player, onLayer: { if p.player !== model.heldPlayer { model.attach($0) } })
+                        .ignoresSafeArea().padding(.top, titleBarHeight)
                 }
-                else if model.error.isEmpty { Spinner(inPlayer: true).controlSize(.large) }
+                if model.player == nil, model.error.isEmpty { Spinner(inPlayer: true).controlSize(.large) }
                 videoStateOverlay
 
                 subtitleLayer(geo.size).animation(.easeOut(duration: 0.2), value: ui.showUI)
