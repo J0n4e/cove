@@ -26,6 +26,24 @@ enum CastTranscode {
     /// Forced transcodes: a good 1080p picture in segments of a few MB.
     nonisolated static let videoBitrate = 15_000_000
 
+    /// Copied video is cut at the file's keyframes (Jellyfin: up to 15 s), so a high bitrate makes huge segments. The
+    /// S90D stops for good on segments of ~17-20 MB, at the start or in the middle of a film (owner's logs).
+    nonisolated static let maxCopySegment = 8_000_000
+
+    /// Whether the largest copied segment (longest segment x video bitrate) is too big for the TV. Unknown: no.
+    nonisolated static func tooBigToCopy(longestSegment: Double, bitrate: Int?) -> Bool {
+        guard let bitrate, bitrate > 0, longestSegment > 0 else { return false }
+        return longestSegment * Double(bitrate) / 8 > Double(maxCopySegment)
+    }
+
+    /// Playing, then BUFFERING this long with the relay quiet for `stallQuiet` s: the TV won't come back by itself.
+    nonisolated static let midStallAfter: TimeInterval = 12
+
+    nonisolated static func stalledMidFilm(buffering: TimeInterval, relayIdle: TimeInterval?) -> Bool {
+        guard let relayIdle else { return false }
+        return buffering >= midStallAfter && relayIdle >= stallQuiet
+    }
+
     /// A LOAD that never starts without the TV reporting an error (owner: Samsung S90D + Jellyfin, copied segments
     /// of 18-20 MB; the TV took three, then asked for nothing more). Stalled: `stallAfter` s since the LOAD and the
     /// relay quiet for `stallQuiet` s, or `stallMax` s whatever the relay does. `relayIdle` nil: no relay to watch.

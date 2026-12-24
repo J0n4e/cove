@@ -17,6 +17,26 @@ final class CastStallTests: XCTestCase {
         XCTAssertTrue(CastTranscode.stalled(sinceLoad: 45, relayIdle: nil))
     }
 
+    func testBigCopiedSegmentsAreConverted() {
+        // 3 Idiots on Jellyfin: 11.3 Mbps, keyframe segments up to 15 s
+        let list = "#EXTM3U\n#EXTINF:10.417000, nodesc\na.ts\n#EXTINF:15.041000, nodesc\nb.ts\n#EXTINF:1.0,\nc.ts"
+        XCTAssertEqual(AirPlayHLS.longestSegment(list), 15.041, accuracy: 0.001)
+        XCTAssertEqual(AirPlayHLS.longestSegment("#EXTM3U"), 0)
+        XCTAssertTrue(CastTranscode.tooBigToCopy(longestSegment: 15.041, bitrate: 11_271_488))
+        XCTAssertFalse(CastTranscode.tooBigToCopy(longestSegment: 3, bitrate: 11_271_488))
+        XCTAssertFalse(CastTranscode.tooBigToCopy(longestSegment: 10, bitrate: 4_000_000))
+        XCTAssertFalse(CastTranscode.tooBigToCopy(longestSegment: 15, bitrate: nil))
+        // A converted 3 s segment stays under the limit
+        XCTAssertFalse(CastTranscode.tooBigToCopy(longestSegment: 3, bitrate: CastTranscode.videoBitrate))
+    }
+
+    func testFreezeInTheMiddleOfAFilm() {
+        XCTAssertFalse(CastTranscode.stalledMidFilm(buffering: 5, relayIdle: 8))
+        XCTAssertFalse(CastTranscode.stalledMidFilm(buffering: 20, relayIdle: 0), "still loading")
+        XCTAssertFalse(CastTranscode.stalledMidFilm(buffering: 20, relayIdle: nil))
+        XCTAssertTrue(CastTranscode.stalledMidFilm(buffering: 12, relayIdle: 12))
+    }
+
     func testForcedTranscodeAsksForAGoodPicture() {
         let q = CastTranscode.forceTranscode([URLQueryItem(name: "VideoBitRate", value: "1")])
         let vb = q.filter { $0.name.lowercased() == "videobitrate" }
