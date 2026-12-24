@@ -67,6 +67,8 @@ final class PlayerModel: ObservableObject {
     private var forceTranscode = false
     /// The running stream copies the video and started mid-file (its picture can be a GOP off the clock).
     private(set) var streamCopiedMidFile = false
+    /// The server was asked to convert the video (its segments are then exactly where the playlist says)
+    private var streamConverted = false
     private var failObs: NSObjectProtocol?
     private var retrying = false
     // Embedded text subtitles read from the HLS stream (Player/LegibleSubtitles.swift) ↓
@@ -319,14 +321,18 @@ final class PlayerModel: ObservableObject {
         // Resume keeps the video copied (Direct stream). The URL has no StartTimeTicks: the HLS playlist covers the
         // whole file and the player seeks in it, so the player's clock is the media time (see ResumeStrategy).
         let midFile = pendingSeek > 0
+        // Watch together: a copied video can be a whole segment off after a jump, and differently on each Mac
+        let forGroup = emby.isJellyfin && emby.syncPlay.group.isInGroup
         let resumeReencode = ResumeStrategy.reencode(resuming: midFile, forceTranscode: forceTranscode,
-                                                     coveDrawnSub: coveDrawn)
+                                                     coveDrawnSub: coveDrawn) || forGroup
+        streamConverted = resumeReencode
+        if forGroup { dlog("SyncPlay: video converted unless the file plays directly (exact position after a jump)") }
         streamCopiedMidFile = midFile && !resumeReencode
         if midFile {
-            dlog("resume: \(ResumeStrategy.logLine(reencode: resumeReencode, forceTranscode: forceTranscode, coveDrawnSub: coveDrawn)), seek in whole-file playlist to \(fmt(pendingSeek)), start offset 0 s (strategy: \(ResumeStrategy.name))")
+            dlog("resume: \(ResumeStrategy.logLine(reencode: resumeReencode, forceTranscode: forceTranscode, coveDrawnSub: coveDrawn, group: forGroup)), seek in whole-file playlist to \(fmt(pendingSeek)), start offset 0 s (strategy: \(ResumeStrategy.name))")
         }
         // A 4K HEVC video passes through unchanged when the screen can show it (HDR needs an HDR screen)
-        let passHEVC = sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR)
+        let passHEVC = sourceIsHEVC && !forceTranscode && !forGroup && (!sourceIsHDR || Self.screenIsHDR)
         if sourceIsHEVC { dlog("HEVC source (\(sourceIsHDR ? "HDR" : "SDR"), screen \(Self.screenIsHDR ? "HDR" : "SDR")): \(passHEVC ? "fMP4 pass-through" : "converted")") }
         // The server must convert the video when HEVC can't pass through (HDR on an SDR screen) or after a
         // failure; the retry also goes back to stereo AAC, the proven audio (risk control for the audio copy).
@@ -647,6 +653,15 @@ final class PlayerModel: ObservableObject {
             self.dlog("airplay: restart settled (external playback active=\(self.player?.isExternalPlaybackActive ?? false))")
             self.recheckAirPlayEnd()
         }
+    }
+
+    /// Starting a group from the player: a stream that copies the video is opened again, converted (see
+    /// `ResumeStrategy.reencode`). False: the running stream is exact, seeking is enough.
+    func syncPlayReopen(at t: Double) async -> Bool {
+        guard let emby, var r = req, emby.isJellyfin, !streamConverted, let m = session?.method, m != "DirectPlay" else { return false }
+        r.start = t; r.startPaused = true
+        await start(emby, r, seek: t)
+        return true
     }
 
     private func restart(_ emby: Emby, _ change: (inout PlayRequest) -> Void) async {

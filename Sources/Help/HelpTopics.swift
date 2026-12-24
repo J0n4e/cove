@@ -369,7 +369,8 @@ enum HelpTopics {
                                   "On a collection page, Watch together starts the group on the whole collection: everyone plays the films in order, from the film in progress.",
                                   "Everyone in the group plays, pauses and seeks together.",
                                   "In the player, the Watch together button shows the group and its members.",
-                                  "If someone is still loading, the group waits and Cove shows it."]),
+                                  "If someone is still loading, the group waits and Cove shows it.",
+                                  "In a group the server converts the video, unless the file can play directly, so that everyone is at the same spot after a jump. HDR films play in SDR then."]),
                         .place("A title's page → Watch together"),
                     ]),
                     HelpSection(heading: "Join a group that is already on", blocks: [

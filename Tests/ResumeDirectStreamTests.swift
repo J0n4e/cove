@@ -20,6 +20,15 @@ final class ResumeDirectStreamTests: XCTestCase {
                        "video copy (no Cove-drawn subtitle)")
     }
 
+    func testWatchTogetherConverts() throws {
+        XCTAssertEqual(ResumeStrategy.logLine(reencode: true, forceTranscode: false, coveDrawnSub: false, group: true),
+                       "re-encode (Watch together)")
+        let src = try String(contentsOfFile: #filePath.replacingOccurrences(of: "Tests/ResumeDirectStreamTests.swift",
+                                                                          with: "Sources/PlayerModel.swift"), encoding: .utf8)
+        XCTAssertTrue(src.contains("coveDrawnSub: coveDrawn) || forGroup"))
+        XCTAssertTrue(src.contains("!forceTranscode && !forGroup && ("))
+    }
+
     func testBurnInIsNotCoveDrawn() {
         // burn-in: start() passes coveDrawnSub false (the server converts for the burn-in anyway, as before)
         XCTAssertFalse(ResumeStrategy.reencode(resuming: true, forceTranscode: false, coveDrawnSub: false))

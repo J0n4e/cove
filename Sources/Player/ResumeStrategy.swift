@@ -13,6 +13,9 @@ import Foundation
 /// claims the requested time, so the picture runs up to a GOP off the clock the cues use. So a mid-file start
 /// re-encodes (exact timeline, as before) when a Cove-drawn text subtitle is on, and copies otherwise.
 /// In-stream (HLS WebVTT) subtitles are timed by the player with the segments and don't need it.
+/// Watch together always converts: Jellyfin 12.4 cuts a copied video differently depending on where its remux
+/// started, so the same segment number held the film 10 s further on for one of two viewers (measured on the
+/// owner's server). Converted segments were exact every time.
 enum ResumeStrategy {
     static let name = "whole-file playlist + seek"
 
@@ -30,8 +33,9 @@ enum ResumeStrategy {
         streamCopiedMidFile ? .restartReencode : .loadCues
     }
 
-    static func logLine(reencode: Bool, forceTranscode: Bool, coveDrawnSub: Bool) -> String {
+    static func logLine(reencode: Bool, forceTranscode: Bool, coveDrawnSub: Bool, group: Bool = false) -> String {
         if forceTranscode { return "re-encode (retry)" }
+        if group { return "re-encode (Watch together)" }
         return reencode ? "re-encode (Cove-drawn subtitle on)" : "video copy (no Cove-drawn subtitle)"
     }
 
