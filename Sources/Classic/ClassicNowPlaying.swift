@@ -85,7 +85,6 @@ struct ClassicNowPlayingView: View {
     @State private var fetchedAt = Date()
     @State private var loaded = false
     @State private var lastPush: Date?
-    @State private var syncGroups: [SyncPlayGroupInfo] = []   // v1.18.8: one card per SyncPlay group
     // The page is remembered only while the app runs: the first open after a launch is always Now Playing (owner);
     // the 📊 menu still remembers its last stats page across launches.
     @AppStorage("activityPage") private var tabRaw = ActivityPage.nowPlaying.rawValue   // by page id, not index
@@ -126,7 +125,7 @@ struct ClassicNowPlayingView: View {
                     ActivityTabRow(page: tab, lastStats: $lastStats, stats: hasStats, admin: isAdmin, unread: inbox.unread)
                 }
                 switch page {
-                case .nowPlaying: sessionsContent
+                case .nowPlaying: NowPlayingSessions(group: emby.syncPlay.group, sessions: sessions, fetchedAt: fetchedAt, loaded: loaded)
                 case .notifications: NotificationsTabView()
                 case .cleanup: CleanupView()
                 case .overview: StatsOverviewView(model: stats)
@@ -157,25 +156,7 @@ struct ClassicNowPlayingView: View {
             }
         }
         .modifier(NowPlayingSocketFeed(sessions: $sessions, fetchedAt: $fetchedAt, loaded: $loaded, lastPush: $lastPush))
-        .nowPlayingGroups($syncGroups)
         .modifier(ActivityShowNotifications(tab: tab))   // the toast's "Show all"
-    }
-
-    @ViewBuilder private var sessionsContent: some View {
-        if !loaded { SkeletonShimmer().padding(.vertical, Glass3DTokens.Space.xxl).skeletonCrossfade() }
-        else if sessions.isEmpty {
-            ClassicEmptyState(symbol: "play.slash", title: "Nothing playing right now",
-                              message: "Playback on any device signed in to this server shows here.")
-        } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 520, maximum: 600), spacing: Glass3DTokens.Space.xl)], alignment: .leading, spacing: Glass3DTokens.Space.xl) {
-                ForEach(entries) { Glass3DNowPlayingCard(entry: $0, fetchedAt: fetchedAt) }
-            }
-        }
-    }
-
-    private var entries: [NowPlayingEntry] {
-        let g = emby.syncPlay.group
-        return NowPlayingGroups.entries(sessions, groups: syncGroups, own: g.info.map { (groupId: $0.id, itemId: g.playingItemId) })
     }
 
     private var source: NowPlayingLive.Source {

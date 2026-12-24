@@ -68,6 +68,14 @@ final class SyncPlayGroup: ObservableObject {
     @Published private(set) var toast: String?
     @Published private(set) var groups: [SyncPlayGroupInfo] = []
     @Published private(set) var loadingList = false
+    // The group list's reads (pollList / refreshList): the newest one wins, failures in a row, when it was last read
+    private var listGen = 0
+    private(set) var listFailures = 0
+    private(set) var lastListAt: Date?
+    /// When this Mac last dropped out of a group (the list is read again shortly after)
+    private(set) var lastLeftAt: Date?
+    /// The group `leave()` was called for: its GroupLeft can arrive while the next one is being joined
+    private var leftId: String?
     /// Phase 3: "Don't wait for others" (POST /SyncPlay/SetIgnoreWait). Per session, like jellyfin-web's
     /// followingGroupPlayback (Manager.js), which isn't saved either.
     @Published private(set) var ignoreWait = false
@@ -147,13 +155,60 @@ final class SyncPlayGroup: ObservableObject {
         return await send(path, o.map { Self.body($0) }, true)
     }
 
+    /// The Watch together list on a title's page opened: read the groups now.
     func refreshList() async {
         guard available() else { groups = []; return }
         loadingList = true
         defer { loadingList = false }
-        guard let d = await send("/SyncPlay/List", nil, false),
-              let g = try? JSONDecoder().decode([SyncPlayGroupInfo].self, from: d) else { groups = []; return }
+        lastListAt = now()
+        listGen += 1
+        let gen = listGen
+        let d = await send("/SyncPlay/List", nil, false)
+        guard gen == listGen else { return }
+        guard let d, let g = Self.decodeList(d) else {
+            if !Task.isCancelled { groups = [] }   // cancelled: the list was closed, not a failed read
+            return
+        }
+        listFailures = 0
         groups = g
+    }
+
+    /// The shared background read (OpenGroupsFeed). A failed read keeps the known groups for one retry only.
+    func pollList() async {
+        let before = lastListAt
+        lastListAt = now()
+        guard available() else { if !groups.isEmpty { groups = [] }; return }
+        listGen += 1
+        let gen = listGen
+        let d = await send("/SyncPlay/List", nil, false)
+        guard gen == listGen else { return }   // a newer read or a server switch meanwhile
+        if let d, let g = Self.decodeList(d) {
+            listFailures = 0
+            if g != groups { groups = g }
+        } else if Task.isCancelled {
+            lastListAt = before
+        } else {
+            listFailures += 1
+            if listFailures >= GroupVisibility.maxFailures, !groups.isEmpty { groups = [] }
+        }
+    }
+
+    /// Seconds until the next background read is due.
+    func listWait(page: Bool) -> TimeInterval {
+        GroupVisibility.wait(now: now(), lastRead: lastListAt, left: lastLeftAt,
+                             interval: GroupVisibility.interval(page: page, failures: listFailures))
+    }
+
+    /// Sign-out, server or user switch: no groups, and an answer still on its way is ignored.
+    func clearList() {
+        listGen += 1
+        listFailures = 0
+        lastListAt = nil; lastLeftAt = nil
+        if !groups.isEmpty { groups = [] }
+    }
+
+    nonisolated static func decodeList(_ d: Data) -> [SyncPlayGroupInfo]? {
+        try? JSONDecoder().decode([SyncPlayGroupInfo].self, from: d)
     }
 
     /// New group, then (when `itemId` is given) its queue: the PlayQueue update that follows opens the player.
@@ -195,6 +250,7 @@ final class SyncPlayGroup: ObservableObject {
     func leave() async {
         guard isActive else { return }
         log("SyncPlay: leaving \(info?.name ?? "group")")
+        leftId = info?.id
         dropOut()
         await post("/SyncPlay/Leave")
     }
@@ -215,6 +271,7 @@ final class SyncPlayGroup: ObservableObject {
 
     private func dropOut() {
         selfStalled = false
+        lastLeftAt = now()
         reset()
         socketNeeded(false)
     }
@@ -308,6 +365,7 @@ final class SyncPlayGroup: ObservableObject {
             state = .inGroup(i)
             log("SyncPlay: \(name) left"); show("\(name) left")
         case "GroupLeft":
+            if u.GroupId == leftId, info?.id != leftId { leftId = nil; return }   // the group left on purpose
             guard isActive else { return }
             log("SyncPlay: \(u.type)"); dropOut()
         case "NotInGroup":
@@ -321,8 +379,8 @@ final class SyncPlayGroup: ObservableObject {
             }
         case "GroupDoesNotExist", "LibraryAccessDenied":
             log("SyncPlay: \(u.type)")
-            if u.type == "GroupDoesNotExist" { show(rejoining ? Self.endedText : "That group no longer exists") }
-            else { show("No access to what the group is playing") }
+            if u.type == "GroupDoesNotExist" { show(rejoining ? Self.endedText : Self.goneText) }
+            else { show(Self.deniedText) }
             dropOut()
         case "StateUpdate":
             guard var i = info, i.id == u.GroupId, let s = u.state else { return }
@@ -428,6 +486,8 @@ final class SyncPlayGroup: ObservableObject {
     // MARK: Phase 3: drift correction, mid-playback buffering, rejoin, don't wait
 
     nonisolated static let endedText = "The group has ended"
+    nonisolated static let goneText = "That group no longer exists"
+    nonisolated static let deniedText = "No access to what the group is playing"
 
     private func startDriver() {
         guard runsDriver, driverTask == nil else { return }
