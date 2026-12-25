@@ -18,7 +18,7 @@ typealias StatsPost = @Sendable (_ path: String, _ body: Data) async -> (data: D
 
 /// One raw PlaybackActivity row, as the custom query sent it (strings parsed where needed).
 struct PRRow: Codable, Hashable, Sendable {
-    var date: String          // DateCreated as stored ("2026-11-30 22:34:33.4432858", Jellyfin with a trailing Z)
+    var date: String          // DateCreated as stored: the SERVER's local time ("2026-11-30 22:34:33.4432858", copied rows with a Z)
     var userId: String        // normalised: no dashes, lower case
     var itemId: String
     var itemType: String
@@ -30,6 +30,8 @@ struct PRRow: Codable, Hashable, Sendable {
     var pause: Int?           // PauseDuration (Emby only)
     var remote: String?       // RemoteAddress (Emby only)
     var rowId: String?
+    /// When it really started (seconds since 1970), worked out by the server; nil: unknown, `date` is read as UTC
+    var start: Int? = nil
 
     /// The plugin's own identity of a play (it updates a row by DateCreated + UserId + ItemId).
     var key: String { date + "|" + userId + "|" + itemId.lowercased() }
@@ -62,6 +64,11 @@ enum PlaybackReportingQuery {
     /// Emby only: GetItems reports PlayDuration − PauseDuration and sends RemoteAddress.
     static let embyColumns = ["PauseDuration", "RemoteAddress"]
 
+    /// Both plugins store DateCreated in the server's local time (DateTime.Now). SQLite on the server turns it into
+    /// UTC with the server's own time zone, summer time included. (Owner: history showed every play 2 h late.)
+    static let startColumn = "StartUTC"
+    static let startSQL = "strftime('%s', replace(DateCreated, 'Z', ''), 'utc') AS " + startColumn
+
     static func columns(isJellyfin: Bool) -> [String] { ["rowid"] + baseColumns + (isJellyfin ? [] : embyColumns) }
 
     // MARK: Validation (the only values ever put into the SQL)
@@ -73,7 +80,7 @@ enum PlaybackReportingQuery {
         return n
     }
 
-    /// "yyyy-MM-dd HH:mm:ss" in UTC (how the plugins store DateCreated; compares as text).
+    /// "yyyy-MM-dd HH:mm:ss", the counterpart of `instant` (compared as text with DateCreated).
     static func sqlDate(_ d: Date) -> String { sqlFormat.string(from: d) }
     private static let sqlFormat: DateFormatter = {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
@@ -83,7 +90,7 @@ enum PlaybackReportingQuery {
     /// The SELECT: every play (or those since `since`, optionally one user's), oldest first.
     /// Throws `.invalidInput` for a user id that isn't 32 hex digits, so nothing else can reach the SQL.
     static func sql(isJellyfin: Bool, since: Date? = nil, userId: String? = nil) throws -> String {
-        var s = "SELECT " + columns(isJellyfin: isJellyfin).joined(separator: ", ") + " FROM PlaybackActivity"
+        var s = "SELECT " + columns(isJellyfin: isJellyfin).joined(separator: ", ") + ", " + startSQL + " FROM PlaybackActivity"
         var cond: [String] = []
         if let since { cond.append("DateCreated >= '\(sqlDate(since))'") }
         if let userId {
@@ -131,7 +138,7 @@ enum PlaybackReportingQuery {
         let iDate = idx("DateCreated")!, iUser = idx("UserId")!, iItem = idx("ItemId")!, iType = idx("ItemType")!,
             iName = idx("ItemName")!, iMethod = idx("PlaybackMethod")!, iClient = idx("ClientName")!,
             iDevice = idx("DeviceName")!, iPlay = idx("PlayDuration")!
-        let iPause = idx("PauseDuration"), iRemote = idx("RemoteAddress"), iRow = idx("rowid")
+        let iPause = idx("PauseDuration"), iRemote = idx("RemoteAddress"), iRow = idx("rowid"), iStart = idx(startColumn)
         var out: [PRRow] = []
         out.reserveCapacity(results.count)
         for case let r as [Any] in results {
@@ -141,13 +148,13 @@ enum PlaybackReportingQuery {
                              itemType: v(iType) ?? "", itemName: v(iName) ?? "", method: v(iMethod) ?? "",
                              client: v(iClient) ?? "", device: v(iDevice) ?? "", play: StatsDecode.int(v(iPlay)),
                              pause: iPause == nil ? nil : StatsDecode.int(v(iPause)), remote: v(iRemote),
-                             rowId: v(iRow).flatMap { $0.isEmpty ? nil : $0 }))
+                             rowId: v(iRow).flatMap { $0.isEmpty ? nil : $0 }, start: v(iStart).flatMap { Int($0) }))
         }
         if out.isEmpty && !results.isEmpty { return .failure(.decode) }
         return .success(out)
     }
 
-    /// DateCreated → the instant (UTC), "2026-11-30 22:34:33.4432858", with or without "Z", "T" or fraction.
+    /// DateCreated read as UTC (only right when the server's clock is; see `PRRow.start`), "2026-11-30 22:34:33.4432858", with or without "Z", "T" or fraction.
     static func instant(_ s: String) -> Date? {
         var t = s.trimmingCharacters(in: .whitespaces)
         if t.hasSuffix("Z") || t.hasSuffix("z") { t.removeLast() }
@@ -160,6 +167,7 @@ enum PlaybackReportingQuery {
 
     /// What GetItems would have sent for these rows: Emby buckets by DateCreated's own (UTC) date and shows the
     /// server's local time; Jellyfin shifts by the client's timezone offset (what Cove sends) for both.
+    /// A row with its real start (`start`) gets day and time on this Mac's clock instead, on both servers.
     /// Then the same rules as `dayPlays`: the plugin's type filter, Emby's "ignore shorter than", Cove's 60 s.
     static func plays(_ rows: [PRRow], isJellyfin: Bool, types: Set<String>, ignoreSmallerThan: Int = 0,
                       offsetSeconds: Int = TimeZone.current.secondsFromGMT(), calendar: Calendar = .current) -> [StatsPlay] {
@@ -172,7 +180,11 @@ enum PlaybackReportingQuery {
             let seconds = isJellyfin ? r.play : r.play - (r.pause ?? 0)
             if !isJellyfin && ignoreSmallerThan > 0 && seconds <= ignoreSmallerThan { continue }
             let day: String, hm: DateComponents
-            if isJellyfin {
+            if let s = r.start {
+                let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(s)))
+                day = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+                hm = c
+            } else if isJellyfin {
                 let shifted = at.addingTimeInterval(TimeInterval(offsetSeconds))
                 let c = utc.dateComponents([.year, .month, .day, .hour, .minute], from: shifted)
                 day = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
@@ -222,7 +234,8 @@ struct PRCache: Codable, Equatable, Sendable {
     /// COUNT(*) is compared with `rows.count + duplicates`, so such rows don't cause a full read on every load.
     var duplicates: Int?
 
-    static let currentVersion = 1
+    /// 2: rows carry their real start
+    static let currentVersion = 2
     /// A full re-read at least this often (rows the plugin's Max data age removed disappear again).
     static let fullAge: TimeInterval = 24 * 3600
     /// Incremental reads start this far before the newest row: a play still running when it was read gets its
@@ -558,6 +571,22 @@ final class PlaybackReportingPlays {
         guard let all = await byUser(src, userCount: userCount) else { return nil }
         let u = all[StatsDecode.norm(userId)] ?? [:]
         return days.flatMap { u[$0] ?? [] }.map { p in var p = p; p.userId = ""; p.userName = ""; return p }
+    }
+
+    /// user (normalised) → day → seconds for the `days` days ending `end`, from the same rows as `plays`: the server's
+    /// own PlayActivity counts days on its clock, so a play near midnight would be looked up on the wrong day.
+    func usage(_ src: Source, days: Int, end: Date = Date(), userCount: Int? = nil) async -> [String: [String: Int]]? {
+        guard let all = await byUser(src, userCount: userCount) else { return nil }
+        return Self.usage(all, days: days, end: end)
+    }
+
+    nonisolated static func usage(_ all: [String: [String: [StatsPlay]]], days: Int, end: Date,
+                                  calendar: Calendar = .current) -> [String: [String: Int]] {
+        let first = StatsDecode.dayFormat.string(from: calendar.date(byAdding: .day, value: -(max(1, days) - 1), to: end) ?? end)
+        let last = StatsDecode.dayFormat.string(from: end)
+        return all.mapValues { byDay in
+            byDay.filter { $0.key >= first && $0.key <= last }.mapValues { $0.reduce(0) { $0 + $1.seconds } }
+        }
     }
 
     /// Every play of one user (or all users), all dates (Watch history).
