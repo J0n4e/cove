@@ -375,6 +375,13 @@ final class WatchHistoryStore: ObservableObject {
         return a == .available
     }
 
+    /// Everyone's plays of a film or episode, for Watch activity; nil when they can't be read in one request.
+    func playsOfEveryone(_ emby: Emby, itemId: String) async -> [WatchHistoryEmbyPlay]? {
+        guard await reportingAvailable(emby),
+              let all = await PlaybackReportingPlays.shared.allPlays(PlaybackReportingPlays.source(emby), userId: nil) else { return nil }
+        return WatchHistory.plays(all, itemId: itemId, seriesName: nil)
+    }
+
     /// Jellyfin on a show: "s1e2" → runtime seconds of every episode (nil runtimes are left out).
     private func episodeRuntimes(_ emby: Emby, seriesId: String) async -> [String: TimeInterval] {
         let q = ["ParentId": seriesId, "Recursive": "true", "IncludeItemTypes": "Episode", "IsMissing": "false",

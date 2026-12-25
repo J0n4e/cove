@@ -869,6 +869,7 @@ enum HelpTopics {
                     HelpSection(heading: "Details", blocks: [
                         .bullets(["Click the pill to see each user: watched, how far they got, or Not started.",
                                   "It also shows the date added and when it was last played, and by whom.",
+                                  "On Jellyfin, \u{201C}Watched 2×\u{201D} counts real viewings of a film or episode, from Playback Reporting: starts less than 6 hours apart are one viewing, and it counts from 70% of the running time. Resumes and short tests don't add up. Without a real viewing, or for a whole show, there is no number.",
                                   "Last active (in Manage server → Users and Activity → Users) shows when each account last used the server."]),
                         .place("A title's page → 👁 pill"),
                     ]),
