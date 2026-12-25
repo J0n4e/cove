@@ -127,6 +127,8 @@ final class ServerSubtitleRepairWork: RepairWork {
     let files: ServerSubtitleFilesModel
     let file: ServerSubtitleFile
     private var createdBackup: String?
+    /// The choice when Repair was clicked
+    private let useAI = GeminiChoice.active
 
     init(files: ServerSubtitleFilesModel, file: ServerSubtitleFile) {
         self.files = files; self.file = file
@@ -155,8 +157,8 @@ final class ServerSubtitleRepairWork: RepairWork {
         files.loadServerBackups()
         let plan: RepairPlan
         if romanian {
-            progress(GeminiKey.isSet ? "Gemini is adding diacritics\u{2026}" : "Adding diacritics\u{2026}")
-            guard let p = await SubtitleRepairModel.plan(decoded.text, convertedFrom: decoded.legacyEncoding, progress: progress) else {
+            progress(useAI ? "Gemini is adding diacritics\u{2026}" : "Adding diacritics\u{2026}")
+            guard let p = await SubtitleRepairModel.plan(decoded.text, convertedFrom: decoded.legacyEncoding, useAI: useAI, progress: progress) else {
                 dropOwnBackup(); return .failed("This doesn't look like a text subtitle.")
             }
             plan = p
@@ -250,17 +252,21 @@ struct ServerRepairButton: View {
 struct ServerSubtitleRepairPanel: View {
     @ObservedObject var files: ServerSubtitleFilesModel
     @ObservedObject var queue = RepairQueue.shared
+    @AppStorage(GeminiChoice.name) private var useAI = true
     let file: ServerSubtitleFile
+
+    private var romanian: Bool { Romanian.isRomanian(code2: file.language ?? "", code3: ServerRepairAPI.language3(file.language)) }
 
     var body: some View {
         let job = files.repairJob(file)
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
             switch job?.state {
             case nil:
-                Text(GeminiKey.isSet ? RepairPipeline.methodAI : RepairPipeline.methodList)
+                Text(useAI && GeminiKey.isSet ? RepairPipeline.methodAI : RepairPipeline.methodList)
                     .cvFont(11, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
                 Text("Reads this file from the server, fixes broken characters (and Romanian diacritics), then shows the changes. Save uploads the repaired file to Jellyfin as .srt and removes this one; a backup stays on this Mac for Undo.")
                     .cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary).fixedSize(horizontal: false, vertical: true)
+                if romanian { RepairAIToggle() }
                 HStack {
                     Spacer()
                     Button("Cancel") { files.repairOpen = nil }.buttonStyle(GlassButtonStyle(.secondary))
@@ -286,6 +292,11 @@ struct ServerSubtitleRepairPanel: View {
             }
         }
         .focusEffectDisabled()
+        // (a window opened again has its own model: the work closes only the one it started from)
+        .onReceive(RepairQueue.shared.saved) { key in
+            if key == RepairJob.key(server: files.emby.server, itemId: files.item.id,
+                                    subtitleId: ServerSubtitleFilesModel.jobSubtitleId(file)) { files.repairOpen = nil }
+        }
     }
 
     static func line(_ s: RepairJob.State?) -> String {

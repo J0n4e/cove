@@ -150,6 +150,7 @@ final class SubtitleRepairModel: ObservableObject {
     @Published var busyBackup: String?
     @Published var error: [String: String] = [:]
     private var watch: AnyCancellable?
+    private var watchSaved: AnyCancellable?
 
     /// Detection results per title + file (a reopened window doesn't read the files again).
     static var detectCache: [String: RepairDetection] = [:]
@@ -159,6 +160,9 @@ final class SubtitleRepairModel: ObservableObject {
         // The repair runs in RepairQueue: follow it (also after the window was closed and opened again)
         watch = RepairQueue.shared.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.queueChanged() } }
+        }
+        watchSaved = RepairQueue.shared.saved.sink { [weak self] key in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.closeOptions(savedKey: key) } }
         }
     }
 
@@ -170,8 +174,14 @@ final class SubtitleRepairModel: ObservableObject {
         if keys != lastKeys { lastKeys = keys; loadBackups() }
     }
 
+    /// Repaired and saved: the options under that file close (they stay after a failure or a cancelled review).
+    private func closeOptions(savedKey key: String) {
+        guard let h = host, case .repair(let id)? = h.open,
+              RepairJob.key(server: server, itemId: h.item.id, subtitleId: id) == key else { return }
+        h.open = nil
+    }
+
     var busy: Bool { busyBackup != nil }
-    var methodLine: String { GeminiKey.isSet ? RepairPipeline.methodAI : RepairPipeline.methodList }
 
     private var server: String { host?.emby.server ?? "" }
 
@@ -275,18 +285,19 @@ final class SubtitleRepairModel: ObservableObject {
         let chosenMods = BazarrAPI.Mod.allCases.filter { mods.contains($0) && !(s.hi && $0 == .removeHI) }
         let fixDiacritics = diacritics && Self.isRomanian(s)
         guard !chosenMods.isEmpty || fixDiacritics else { return }
-        let w = SubtitleRepairWork(host: h, sub: s, target: t, mods: chosenMods, diacritics: fixDiacritics)
+        let w = SubtitleRepairWork(host: h, sub: s, target: t, mods: chosenMods, diacritics: fixDiacritics, useAI: GeminiChoice.active)
         RepairQueue.shared.enqueue(server: server, itemId: h.item.id, itemName: h.item.Name, subtitleId: s.id, work: w)
     }
 
     /// Levels 1–3 on a text (off the main thread where it counts). Gemini batches that fail are done by the
     /// word list; only when every batch fails does the method line say Gemini didn't work.
-    static func plan(_ text: String, convertedFrom: String? = nil,
+    /// `useAI` false: the word list only, nothing goes to Google.
+    static func plan(_ text: String, convertedFrom: String? = nil, useAI: Bool,
                      progress: @escaping @MainActor (String) -> Void = { _ in }) async -> RepairPlan? {
         guard let cues = RepairSRT.parse(text) else { return nil }
         let enc = RepairEncoding.repair(cues)
         var p: RepairPlan
-        if let key = GeminiKey.value {
+        if useAI, let key = GeminiKey.value {
             let ai = await GeminiClient.restore(enc.cues, key: key, progress: progress)
             if ai.error == nil {
                 var merged = ai.cues, words = ai.fixed, unclear = ai.unsure
@@ -390,11 +401,13 @@ final class SubtitleRepairWork: RepairWork {
     let target: BazarrAPI.Target
     let mods: [BazarrAPI.Mod]
     let diacritics: Bool
+    /// The choice when Repair was clicked (the repair may wait in the queue)
+    let useAI: Bool
     private var createdBackup: String?
     private var modsRan = false
 
-    init(host: BazarrWindowModel, sub: BazarrSubtitle, target: BazarrAPI.Target, mods: [BazarrAPI.Mod], diacritics: Bool) {
-        self.host = host; self.sub = sub; self.target = target; self.mods = mods; self.diacritics = diacritics
+    init(host: BazarrWindowModel, sub: BazarrSubtitle, target: BazarrAPI.Target, mods: [BazarrAPI.Mod], diacritics: Bool, useAI: Bool) {
+        self.host = host; self.sub = sub; self.target = target; self.mods = mods; self.diacritics = diacritics; self.useAI = useAI
         RepairAnnouncer.shared.emby = host.emby
     }
 
@@ -439,8 +452,8 @@ final class SubtitleRepairWork: RepairWork {
             if case .stop(let m) = RepairGuard.afterRead(fresh.text) { return .failed(m) }
             current = fresh
         }
-        progress(GeminiKey.isSet ? "Gemini is adding diacritics\u{2026}" : "Adding diacritics\u{2026}")
-        guard let plan = await SubtitleRepairModel.plan(current.text, convertedFrom: current.legacyEncoding, progress: progress) else {
+        progress(useAI && GeminiKey.isSet ? "Gemini is adding diacritics\u{2026}" : "Adding diacritics\u{2026}")
+        guard let plan = await SubtitleRepairModel.plan(current.text, convertedFrom: current.legacyEncoding, useAI: useAI, progress: progress) else {
             return .failed("This doesn't look like an SRT subtitle.")
         }
         if Task.isCancelled { return .finished(nil) }
@@ -682,8 +695,26 @@ struct SubtitleRepairPanel: View {
     }
 }
 
+/// "Use AI (Gemini)", only with a saved key. Off = the built-in word list.
+struct RepairAIToggle: View {
+    @AppStorage(GeminiChoice.name) private var useAI = true
+    var body: some View {
+        if GeminiKey.isSet {
+            Toggle(isOn: $useAI) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Use AI (Gemini)").cvFont(12)
+                    Text(useAI ? "Slower, but also fixes words with several spellings (fata, față)"
+                               : "Built-in word list: fast, nothing is sent to Google")
+                        .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
+                }
+            }.toggleStyle(.checkbox)
+        }
+    }
+}
+
 private struct SubtitleRepairChoices: View {
     @ObservedObject var repair: SubtitleRepairModel
+    @AppStorage(GeminiChoice.name) private var useAI = true
     let sub: BazarrSubtitle
     let close: () -> Void
 
@@ -696,10 +727,12 @@ private struct SubtitleRepairChoices: View {
                 Toggle(isOn: $repair.diacritics) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Fix Romanian diacritics").cvFont(12)
-                        Text("Broken characters, ş ţ \u{2192} ș ț, missing ă â î ș ț \u{00B7} " + repair.methodLine)
+                        Text("Broken characters, ş ţ \u{2192} ș ț, missing ă â î ș ț \u{00B7} "
+                             + (useAI && GeminiKey.isSet ? RepairPipeline.methodAI : RepairPipeline.methodList))
                             .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
                     }
                 }.toggleStyle(.checkbox)
+                RepairAIToggle().padding(.leading, Glass3DTokens.Space.l).disabled(!repair.diacritics)
             }
             Text("The original is kept on this Mac first, so Undo can put it back.")
                 .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary).fixedSize(horizontal: false, vertical: true)
