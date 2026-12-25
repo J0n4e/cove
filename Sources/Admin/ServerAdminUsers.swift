@@ -164,6 +164,23 @@ enum UserAdminRules {
         return nil
     }
 
+    static let adminDisabled = "An administrator can't be disabled. Untick Administrator too, or leave the account on."
+
+    /// Jellyfin answers 403 when an administrator would be disabled. nil = OK.
+    static func disableProblem(_ edit: UserPolicyEdit, jellyfin: Bool) -> String? {
+        jellyfin && edit.isAdministrator && edit.isDisabled ? adminDisabled : nil
+    }
+
+    /// The policies to save, in order. Jellyfin goes by the rights the user has BEFORE the save, so for an
+    /// administrator the rights go first and the account is disabled after that; everything else is one save.
+    static func policySteps(_ edit: UserPolicyEdit, current: [String: Any], jellyfin: Bool) -> [[String: Any]] {
+        let all = edit.apply(to: current)
+        guard jellyfin, edit.isDisabled, !edit.isAdministrator, AdminUser.bool(current["IsAdministrator"]) == true else { return [all] }
+        var first = edit
+        first.isDisabled = false
+        return [first.apply(to: current), all]
+    }
+
     /// Delete asks for the user's name typed exactly.
     static func deleteConfirmed(_ typed: String, user: AdminUser) -> Bool {
         let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
