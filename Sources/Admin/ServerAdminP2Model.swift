@@ -57,6 +57,7 @@ final class ServerUsersModel: ObservableObject {
               newPassword: String, currentPassword: String, resetPassword: Bool) async -> (done: [String], error: String?) {
         var done: [String] = []
         if let m = UserAdminRules.validate(edit, user: user, me: me, users: users) { return ([], m) }
+        if edit != original, let m = UserAdminRules.disableProblem(edit, jellyfin: kind == .jellyfin) { return ([], m) }
         guard let cur = await fresh(user.id) else { return ([], "Couldn't read the user from the server. Try again.") }
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !n.isEmpty, n != cur.name {
@@ -78,8 +79,13 @@ final class ServerUsersModel: ObservableObject {
         }
         let changes = edit.changes(from: original, ratingName: ratingName)
         if !changes.isEmpty {
-            let (_, st) = await api.request(UserAdminAPI.policy(userId: user.id, edit.apply(to: cur.policy)))
-            if let m = AdminMessage.text(status: st, action: "save the user's permissions") { return (done, m) }
+            for (i, p) in UserAdminRules.policySteps(edit, current: cur.policy, jellyfin: kind == .jellyfin).enumerated() {
+                let (_, st) = await api.request(UserAdminAPI.policy(userId: user.id, p))
+                if let m = AdminMessage.text(status: st, action: i == 0 ? "save the user's permissions" : "disable the user") {
+                    if i > 0 { done.append("Administrator: off") }
+                    return (done, m)
+                }
+            }
             done += changes
         }
         await load()
