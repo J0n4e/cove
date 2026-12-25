@@ -86,6 +86,8 @@ struct WatchActivityList: View {
     let item: Item
     let data: WatchActivityData
     let folder: Bool
+    @EnvironmentObject var emby: Emby
+    @ObservedObject private var store = WatchActivityStore.shared
     @AppStorage("accent") private var accentName = "red"
 
     var body: some View {
@@ -118,6 +120,7 @@ struct WatchActivityList: View {
         }
         .padding(Glass3DTokens.Space.l).frame(width: 400, alignment: .leading)
         .preferredColorScheme(.dark)
+        .task(id: item.id) { await store.loadWatches(emby, item: item) }
     }
 
     private func row(_ e: WatchActivityEntry) -> some View {
@@ -140,8 +143,10 @@ struct WatchActivityList: View {
                 } else {
                     Text("—").cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
                 }
-                if e.playCount > 0 {
-                    Text(e.playCount == 1 ? "1 play" : "\(e.playCount) plays").cvFont(10).foregroundColor(Glass3DTokens.Grey.tertiary)
+                if let c = WatchActivity.countText(playCount: e.playCount,
+                                                   watches: store.watches[store.key(emby, item.id)]?[StatsDecode.norm(e.user.id)],
+                                                   jellyfin: emby.isJellyfin) {
+                    Text(c).cvFont(10).foregroundColor(Glass3DTokens.Grey.tertiary)
                 }
             }
         }
