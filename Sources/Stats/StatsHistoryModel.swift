@@ -60,7 +60,7 @@ final class StatsHistoryModel: ObservableObject {
         defer { loading = false }
         if users.isEmpty, let u = try? await service.serverUsers() { users = u; stats.noteUserCount(u.count) }
         let range = filter.range, want = filter.user
-        let usage = (try? await service.activityAll(days: range.days)) ?? [:]
+        let usage = await stats.usageAll(days: range.days)
         var list = users.filter { want.isEmpty || StatsDecode.norm($0.id) == StatsDecode.norm(want) }
         if list.isEmpty, !want.isEmpty {   // not in the user list (yet): still that user's plays
             list = [StatsServerUser(id: want, name: want == emby.userId ? (emby.currentServer?.user ?? "") : "", lastActivity: nil, imageTag: nil)]
