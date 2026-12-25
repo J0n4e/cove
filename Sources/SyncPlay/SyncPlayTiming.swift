@@ -98,6 +98,26 @@ extension SyncPlayGroup {
         return w
     }
 
+    // MARK: Ready, the group still waits
+    // The others may share this Mac's line. A paused player went on loading (owner's log: 3.6 s loaded when ready, 52.7 s
+    // when the group started 50 s later) while the other Mac loaded a 4K original.
+
+    /// Kept loaded on top of what a start needs
+    nonisolated static let heldMargin: Double = 10
+    /// Not in the first moment: usually the group starts right away
+    nonisolated static let holdLookAheadAfter: TimeInterval = 1
+
+    /// How far ahead a ready Mac loads while the group waits for others (seconds)
+    nonisolated static func heldAhead(heavy: Bool) -> Double { (heavy ? heavyBuffer : readyBuffer) + heldMargin }
+
+    /// Whether a Mac keeps its look-ahead small: it told the group it is ready (`sinceReady` seconds ago), the group
+    /// waits, and enough is loaded. Once held (`held`) it stays so while there is enough for the start.
+    nonisolated static func holdsLookAhead(held: Bool, state: String?, sinceReady: TimeInterval?, ready: Bool, seeking: Bool,
+                                           playing: Bool, bufferedAhead: Double, heavy: Bool) -> Bool {
+        guard state == "Waiting", let sinceReady, sinceReady >= holdLookAheadAfter, ready, !seeking, !playing else { return false }
+        return bufferedAhead >= (held ? (heavy ? heavyBuffer : readyBuffer) : heldAhead(heavy: heavy))
+    }
+
     // MARK: Play while the group waits
     // Jellyfin (WaitingGroupState.cs): the group plays by itself once everyone is ready if it was playing before
     // (ResumePlaying). An Unpause then means "start now without whoever isn't ready", and the group ignores their
@@ -191,6 +211,7 @@ extension PlayerModel {
         syncGroupMode = on
         guard let p = player else { return }
         p.automaticallyWaitsToMinimizeStalling = !on
+        if !on { syncReleaseLookAhead() }
         if on { syncPreroll() } else { syncPrerolled = false }
     }
 
@@ -248,6 +269,119 @@ extension PlayerModel {
         }
     }
 
+    // MARK: The group's limit for a stream that started before the group
+
+    /// A converted stream without the group's limit: what it asks the server for, and what the limit depends on
+    struct Unlimited: Equatable {
+        var bitrate: Int
+        var userQuality: Int
+        var width: Int?
+    }
+
+    /// Set for each stream as it starts. nil: copied, started with the limit, a quality the user chose, or no bitrate
+    /// in the URL (then opening it again wouldn't lower it).
+    nonisolated static func unlimited(converts: Bool, groupLimit: Int?, userQuality: Int, bitrate: Int?, width: Int?) -> Unlimited? {
+        guard converts, groupLimit == nil, userQuality <= 0, let bitrate else { return nil }
+        return Unlimited(bitrate: bitrate, userQuality: userQuality, width: width)
+    }
+
+    /// Closer than this is the group's position corrected, not a jump
+    nonisolated static let limitJump: Double = 5
+
+    /// The group jumps from `here` to `t`: the limit to open the stream again with (it has to load there anyway).
+    /// nil: seek in the running stream.
+    nonisolated static func limitOnJump(_ u: Unlimited?, inGroup: Bool, from here: Double, to t: Double, playing: Bool,
+                                        loaded: [ClosedRange<Double>]) -> Int? {
+        guard let u, !playing, abs(t - here) > limitJump, !loaded.contains(where: { $0.contains(t) }),
+              let l = Emby.groupConversionLimit(inGroup: inGroup, converts: true, userQuality: u.userQuality, width: u.width),
+              l < u.bitrate else { return nil }
+        return l
+    }
+
+    /// (Jellyfin only, as groups are. A picture in picture window would close, so not then.)
+    private func syncLimit(onJumpTo t: Double) -> Int? {
+        guard isReady, embyRef?.isJellyfin == true, !airPlayActive, !pipActive, !CastSession.shared.isCasting else { return nil }
+        return Self.limitOnJump(syncUnlimited, inGroup: syncGroupMode, from: now, to: t, playing: syncPlayIsPlaying, loaded: syncLoadedRanges)
+    }
+
+    // MARK: Look-ahead while the group waits
+
+    /// preferredForwardBufferDuration is a wish: AVPlayer finishes what it has asked for and may load more.
+    func syncPlayHoldLookAhead(_ on: Bool) {
+        guard on, let it = player?.currentItem, isReady, !syncPlaySeeking, !syncPlayIsPlaying, !airPlayActive else {
+            syncReleaseLookAhead()
+            return
+        }
+        guard syncHeldItem !== it else { return }
+        syncReleaseLookAhead()
+        let s = SyncPlayGroup.heldAhead(heavy: syncPlayHeavy)
+        it.preferredForwardBufferDuration = s
+        syncHeldItem = it
+        dlog("SyncPlay: ready and the group waits, look-ahead held at \(Int(s)) s, \(String(format: "%.1f", syncPlayBufferedAhead)) s loaded")
+    }
+
+    /// Back to automatic. Called wherever the player starts, jumps, stops or leaves the group.
+    func syncReleaseLookAhead() {
+        guard let it = syncHeldItem else { return }
+        syncHeldItem = nil
+        it.preferredForwardBufferDuration = 0
+        dlog("SyncPlay: look-ahead released, \(String(format: "%.1f", syncPlayBufferedAhead)) s loaded")
+    }
+
+    // MARK: How the stream loads (debug log)
+
+    /// From the player's access log. AVPlayer gives negative numbers for what it doesn't know. Never the address.
+    struct LoadStats: Equatable {
+        var requests = 0
+        var bytes: Int64 = 0
+        /// Seconds of transfer
+        var transfer: Double = 0
+        /// Bits a second: measured, and what the playlist says the stream needs
+        var observed: Double = 0
+        var indicated: Double = 0
+        var startup: Double = 0
+    }
+
+    nonisolated static func loadLine(loaded: Double, keepUp: Bool, full: Bool, stats s: LoadStats?) -> String {
+        func n(_ v: Double) -> String { String(format: "%.1f", v) }
+        var out = "loaded \(n(loaded)) s, keep up \(keepUp ? "yes" : "no")" + (full ? ", buffer full" : "")
+        guard let s else { return out + ", no access log" }
+        out += ", net \(n(Double(s.bytes) / 1_000_000)) MB in \(s.requests) requests"
+        if s.transfer > 0 { out += " over \(n(s.transfer)) s" }
+        if s.observed > 0 { out += ", measured \(n(s.observed / 1_000_000)) Mbps" }
+        if s.indicated > 0 { out += ", stream \(n(s.indicated / 1_000_000)) Mbps" }
+        if s.startup > 0 { out += ", startup \(n(s.startup)) s" }
+        return out
+    }
+
+    var loadInfo: String {
+        guard let it = player?.currentItem else { return "no item" }
+        var stats: LoadStats?
+        if let events = it.accessLog()?.events, let last = events.last {
+            var s = LoadStats(observed: last.observedBitrate, indicated: last.indicatedBitrate, startup: last.startupTime)
+            for e in events {
+                s.requests += max(0, e.numberOfMediaRequests)
+                s.bytes += max(0, e.numberOfBytesTransferred)
+                s.transfer += max(0, e.transferDuration)
+            }
+            stats = s
+        }
+        // (all of it: before the item is ready its clock may not be at the start position yet)
+        let loaded = syncLoadedRanges.reduce(0.0) { $0 + $1.upperBound - $1.lowerBound }
+        return Self.loadLine(loaded: loaded, keepUp: it.isPlaybackLikelyToKeepUp, full: it.isPlaybackBufferFull, stats: stats)
+    }
+
+    /// Every 5 s until the stream is ready: a 4K stream was ready only with 38 s loaded (owner's log, 62 s after a jump)
+    func logOpening(gen: Int) {
+        Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, gen == self.startGen, !self.isReady, self.error.isEmpty, self.player != nil else { return }
+                self.dlog("start: not ready yet, \(Int(Date().timeIntervalSince(self.playT0))) s after play, \(self.loadInfo)")
+            }
+        }
+    }
+
     func syncPlaySeek(ticks: Int64) {
         let t = max(0, Double(ticks) / SyncPlayGroup.ticksPerSecond)
         if syncStreamOpening, let a = syncOpenAt {
@@ -258,6 +392,9 @@ extension PlayerModel {
             return
         }
         if syncGroupMode, Self.syncNeedsReopen(to: t, copied: syncPlayCopiedVideo, playing: syncPlayIsPlaying, loaded: syncLoadedRanges) {
+            reopenStream(at: t, solo: false)
+        } else if let l = syncLimit(onJumpTo: t) {
+            dlog("SyncPlay: the converted stream started before the group (\((syncUnlimited?.bitrate ?? 0) / 1_000_000) Mbps), opening it again at \(String(format: "%.2f", t)) s with at most \(l / 1_000_000) Mbps")
             reopenStream(at: t, solo: false)
         } else {
             syncPlayTimedSeek(to: t)
@@ -289,6 +426,7 @@ extension PlayerModel {
     /// asked 2577.78 s, got 2580.66 s), and the server answers a Ready more than 0.5 s off with the same Seek again.
     func syncPlayTimedSeek(to t: Double) {
         guard let p = player else { return }
+        syncReleaseLookAhead()
         let c = max(0, duration > 0 ? min(t, duration - 1) : t)
         time = c
         syncPrerolled = false
@@ -344,6 +482,7 @@ extension PlayerModel {
         // Starting from the current position needs the preroll; a jump (late command) accepts the seek's latency
         if item == nil, !syncPrerolled { return false }
         if let item, abs(item - p.currentTime().seconds) > SyncPlayGroup.timedJump { return false }
+        syncReleaseLookAhead()
         let host = Self.hostTime(after: hostDelay)
         let itemTime = item.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
         let startItem = item ?? p.currentTime().seconds

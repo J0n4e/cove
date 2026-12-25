@@ -41,6 +41,11 @@ extension Emby {
         inGroup && converts && userQuality <= 0 ? groupConversionBitrate(width: width) : nil
     }
 
+    /// The video bitrate a stream URL asks the server for (nil: none named)
+    nonisolated static func videoBitrate(_ url: String) -> Int? {
+        URLComponents(string: url)?.queryItems?.first { $0.name.lowercased() == "videobitrate" }.flatMap { Int($0.value ?? "") }
+    }
+
     /// Applies the caps when `shouldCap` says so: the user's bitrate, else `defaultConversionBitrate`.
     /// `groupLimit`: see groupConversionLimit.
     static func capIfWanted(_ url: String, maxWidth: Int?, maxBitrate: Int?, forcedConversion: Bool, groupLimit: Int? = nil) -> String {

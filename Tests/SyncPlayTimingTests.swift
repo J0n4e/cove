@@ -50,6 +50,8 @@ final class TimingFakePlayback: SyncPlayPlayback {
     func syncPlayPause() { playing = false; calls.append("pause") }
     func syncPlaySeek(ticks: Int64) { self.ticks = ticks; calls.append("seek") }
     func syncPlaySetGroupMode(_ on: Bool) { groupMode.append(on) }
+    var holds: [Bool] = []
+    func syncPlayHoldLookAhead(_ on: Bool) { if holds.last != on { holds.append(on) } }
     func syncPlayPlay(atItemSeconds: Double?, hostDelay: TimeInterval) -> Bool {
         guard canTimedStart else { return false }
         timed.append((atItemSeconds, hostDelay)); playing = true; calls.append("timed")
@@ -673,6 +675,130 @@ final class SyncPlayTimingTests: XCTestCase {
         let u = "https://h/videos/1/master.m3u8?VideoBitrate=100000000"
         XCTAssertTrue(Emby.capIfWanted(u, maxWidth: nil, maxBitrate: nil, forcedConversion: true, groupLimit: 12_000_000).contains("VideoBitrate=12000000"))
         XCTAssertEqual(Emby.capIfWanted(u, maxWidth: nil, maxBitrate: nil, forcedConversion: false, groupLimit: 12_000_000), u)
+        XCTAssertEqual(Emby.videoBitrate(u), 100_000_000)
+        XCTAssertNil(Emby.videoBitrate("https://h/videos/1/master.m3u8?VideoCodec=h264"))
+    }
+
+    // MARK: The limit for a stream that started before the group
+
+    /// Owner's log: the M5 started the film alone (40 Mbps), made the group, and jumped from 41 s to 3950 s
+    func testAJumpBringsTheLimitToAStreamStartedBeforeTheGroup() {
+        let alone = PlayerModel.unlimited(converts: true, groupLimit: nil, userQuality: 0, bitrate: 40_000_000, width: 1920)
+        func limit(_ u: PlayerModel.Unlimited?, group: Bool = true, to t: Double = 3950.25, playing: Bool = false,
+                   loaded: [ClosedRange<Double>] = [14...92]) -> Int? {
+            PlayerModel.limitOnJump(u, inGroup: group, from: 40.98, to: t, playing: playing, loaded: loaded)
+        }
+        XCTAssertEqual(limit(alone), 12_000_000)
+        XCTAssertNil(limit(alone, group: false), "alone")
+        XCTAssertNil(limit(alone, to: 80), "loaded")
+        XCTAssertNil(limit(alone, playing: true), "drift correction")
+        XCTAssertNil(limit(alone, to: 42, loaded: []), "the group's position corrected, no jump")
+        XCTAssertNil(limit(nil), "copied, or limited already")
+    }
+
+    func testOnlyAConvertedStreamWithoutTheLimitIsRemembered() {
+        func u(converts: Bool = true, limit: Int? = nil, quality: Int = 0, bitrate: Int? = 40_000_000) -> PlayerModel.Unlimited? {
+            PlayerModel.unlimited(converts: converts, groupLimit: limit, userQuality: quality, bitrate: bitrate, width: 1920)
+        }
+        XCTAssertNotNil(u())
+        XCTAssertNil(u(converts: false), "copied video")
+        XCTAssertNil(u(limit: 12_000_000), "once per stream: opened again it has the limit")
+        XCTAssertNil(u(quality: 8_000_000), "the user's choice")
+        XCTAssertNil(u(bitrate: nil))
+        // Nothing to gain: it already takes no more than the limit
+        XCTAssertNil(PlayerModel.limitOnJump(u(bitrate: 9_000_000), inGroup: true, from: 0, to: 900, playing: false, loaded: []))
+    }
+
+    // MARK: Look-ahead while the group waits
+
+    func testWhenTheLookAheadIsHeld() {
+        func holds(_ ahead: Double, held: Bool = false, state: String? = "Waiting", since: TimeInterval? = 5, ready: Bool = true,
+                   seeking: Bool = false, playing: Bool = false, heavy: Bool = false) -> Bool {
+            SyncPlayGroup.holdsLookAhead(held: held, state: state, sinceReady: since, ready: ready, seeking: seeking,
+                                         playing: playing, bufferedAhead: ahead, heavy: heavy)
+        }
+        XCTAssertTrue(holds(12)); XCTAssertFalse(holds(11.9), "first enough for a clean start")
+        XCTAssertTrue(holds(18, heavy: true)); XCTAssertFalse(holds(17.9, heavy: true))
+        XCTAssertTrue(holds(5, held: true)); XCTAssertFalse(holds(1.9, held: true)); XCTAssertFalse(holds(7.9, held: true, heavy: true))
+        for held in [false, true] {
+            XCTAssertFalse(holds(50, held: held, state: "Playing")); XCTAssertFalse(holds(50, held: held, state: "Paused"))
+            XCTAssertFalse(holds(50, held: held, state: nil), "not in a group")
+            XCTAssertFalse(holds(50, held: held, since: nil), "not reported ready")
+            XCTAssertFalse(holds(50, held: held, since: 0.5), "the group usually starts at once")
+            XCTAssertFalse(holds(50, held: held, ready: false)); XCTAssertFalse(holds(50, held: held, seeking: true))
+            XCTAssertFalse(holds(50, held: held, playing: true))
+        }
+        // Never below what Ready and the end of a stall need
+        XCTAssertGreaterThan(SyncPlayGroup.heldAhead(heavy: false), SyncPlayGroup.readyBuffer)
+        XCTAssertGreaterThan(SyncPlayGroup.heldAhead(heavy: true), SyncPlayGroup.heavyBuffer)
+    }
+
+    /// A Mac that is ready in a waiting group, with its look-ahead held
+    private func held(_ rec: GroupRecorder, _ fake: TimingFakePlayback) async -> SyncPlayGroup {
+        fake.ticks = 1_000_000_000; fake.buffered = 20
+        let g = group(rec, fake)
+        g.handle(msg(GroupFixtures.playQueue(reason: "Queue")))
+        g.handle(state("Waiting", "Seek"))
+        g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01))))
+        let ready = await waitUntil { sent(rec, "/SyncPlay/Ready") == 1 && !g.busy }
+        XCTAssertTrue(ready)
+        g.driverStep()
+        XCTAssertEqual(fake.holds, [], "not in the first second")
+        g.now = { Date().addingTimeInterval(3) }
+        g.driverStep()
+        XCTAssertEqual(fake.holds, [true])
+        XCTAssertTrue(g.holdsAhead)
+        return g
+    }
+
+    func testTheHoldEndsWhenTheGroupPlaysPausesMovesOrIsLeft() async {
+        let ends: [(String, @MainActor (SyncPlayGroup, TimingFakePlayback) -> Void)] = [
+            ("Unpause", { g, _ in g.handle(self.msg(GroupFixtures.command("Unpause", when: g.now().addingTimeInterval(0.4)))) }),
+            ("Stop", { g, _ in g.handle(self.msg(GroupFixtures.command("Stop", when: g.now()))) }),
+            ("Playing", { g, _ in g.handle(self.state("Playing", "Ready")) }),
+            ("Paused", { g, _ in g.handle(self.state("Paused", "Ready")) }),
+            ("Seek", { g, _ in g.handle(self.msg(GroupFixtures.command("Seek", when: g.now().addingTimeInterval(-0.01), ticks: 9_000_000_000))) }),
+            ("new item", { g, _ in g.handle(self.msg(GroupFixtures.playQueue(start: 0))) }),
+            ("reload", { g, _ in g.playerReloading() }),
+            ("left", { g, _ in g.reset() }),
+            ("plays by itself", { g, f in f.playing = true; g.driverStep() }),
+        ]
+        for (name, end) in ends {
+            let rec = GroupRecorder(), fake = TimingFakePlayback()
+            let g = await held(rec, fake)
+            end(g, fake)
+            XCTAssertEqual(fake.holds, [true, false], name)
+            XCTAssertFalse(g.holdsAhead, name)
+            g.reset()
+        }
+    }
+
+    /// The server pauses whoever is ready, and a slow Mac asks for the same position again: neither ends the wait
+    func testTheHoldStaysWhileTheOthersLoad() async {
+        let rec = GroupRecorder(), fake = TimingFakePlayback()
+        let g = await held(rec, fake)
+        g.handle(msg(GroupFixtures.command("Pause", when: g.now().addingTimeInterval(-0.01))))
+        g.driverStep()
+        g.handle(msg(GroupFixtures.command("Seek", when: g.now().addingTimeInterval(-0.01))))
+        g.driverStep()
+        let again = await waitUntil { sent(rec, "/SyncPlay/Ready") == 2 && !g.busy }
+        XCTAssertTrue(again)
+        g.driverStep()
+        XCTAssertEqual(fake.holds, [true])
+        XCTAssertFalse(fake.calls.contains("seek"), "nothing is loaded again")
+        XCTAssertEqual(sent(rec, "/SyncPlay/Buffering"), 2, "one per Seek")
+        g.reset()
+        XCTAssertEqual(fake.holds.last, false)
+    }
+
+    // MARK: Log
+
+    func testTheLoadLine() {
+        let s = PlayerModel.LoadStats(requests: 5, bytes: 304_000_000, transfer: 60.5, observed: 40_200_000, indicated: 64_000_000, startup: -1)
+        XCTAssertEqual(PlayerModel.loadLine(loaded: 38, keepUp: true, full: false, stats: s),
+                       "loaded 38.0 s, keep up yes, net 304.0 MB in 5 requests over 60.5 s, measured 40.2 Mbps, stream 64.0 Mbps")
+        XCTAssertEqual(PlayerModel.loadLine(loaded: 0, keepUp: false, full: true, stats: nil),
+                       "loaded 0.0 s, keep up no, buffer full, no access log")
     }
 }
 

@@ -51,6 +51,10 @@ protocol SyncPlayPlayback: AnyObject {
     var syncPlayRanDry: Bool { get }
     /// What is loaded (seconds)
     var syncPlayLoaded: [ClosedRange<Double>] { get }
+    /// Ready while the group still waits (true): don't load far ahead meanwhile. False: as usual again
+    func syncPlayHoldLookAhead(_ on: Bool)
+    /// What was loaded and how fast, for the log
+    var syncPlayLoadInfo: String { get }
     // ↑ timing
 }
 
@@ -72,6 +76,8 @@ extension SyncPlayPlayback {
     var syncPlayRemaining: Double { .infinity }
     var syncPlayRanDry: Bool { false }
     var syncPlayLoaded: [ClosedRange<Double>] { [-Double.infinity ... Double.infinity] }
+    func syncPlayHoldLookAhead(_ on: Bool) {}
+    var syncPlayLoadInfo: String { "" }
     // ↑ timing
 }
 
@@ -108,6 +114,7 @@ extension PlayerModel: SyncPlayPlayback {
     }
     var syncPlayRanDry: Bool { syncRanDry }
     var syncPlayLoaded: [ClosedRange<Double>] { syncLoadedRanges }
+    var syncPlayLoadInfo: String { loadInfo }
     var syncPlayHeavy: Bool { sourceIsHEVC && syncPlayCopiedVideo }
     var syncPlayRemaining: Double { duration > 0 && now.isFinite ? max(0, duration - now) : .infinity }
     func syncPlaySetRate(_ rate: Double) {

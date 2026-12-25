@@ -78,6 +78,10 @@ final class PlayerModel: ObservableObject {
     var syncRanDry = false
     var syncSeeks = 0
     var syncSeekGen = 0
+    /// The running stream is converted without the group's limit (it started before the group). nil: anything else
+    var syncUnlimited: Unlimited?
+    /// The item whose look-ahead is kept small while the group waits (syncPlayHoldLookAhead)
+    weak var syncHeldItem: AVPlayerItem?
     // ↑ SyncPlay timing
     private weak var emby: Emby?
     private var lastReport: Double = 0
@@ -373,9 +377,10 @@ final class PlayerModel: ObservableObject {
         }
         // In a group every Mac loads at once: a video the server converts anyway takes less data (never a copied one)
         let sourceWidth = (streams.first { $0.`Type` == "Video" })?.Width
+        let converts = (sourceIsHEVC && !passHEVC) || resumeReencode || req.sub != nil
+        let pictureWidth = [sourceWidth, Self.screenWidth].compactMap { $0 }.min()
         let groupLimit = Emby.groupConversionLimit(
-            inGroup: emby.syncPlay.group.isActive, converts: (sourceIsHEVC && !passHEVC) || resumeReencode || req.sub != nil,
-            userQuality: userQuality, width: [sourceWidth, Self.screenWidth].compactMap { $0 }.min())
+            inGroup: emby.syncPlay.group.isActive, converts: converts, userQuality: userQuality, width: pictureWidth)
         if let g = groupLimit { dlog("SyncPlay: the server converts the video, at most \(g / 1_000_000) Mbps in a group") }
         var resolved = await emby.resolveStream(req, direct: direct && !forceTranscode, reencode: resumeReencode,
                                                 hevc: passHEVC, maxWidth: Self.screenWidth,
@@ -460,6 +465,8 @@ final class PlayerModel: ObservableObject {
             return
         }
         session = ps
+        syncUnlimited = Self.unlimited(converts: converts && method != PlayMethod.directPlay, groupLimit: groupLimit, userQuality: userQuality,
+                                       bitrate: Emby.videoBitrate(u.absoluteString), width: pictureWidth)
         if carried != nil { carried = nil; reportedStart = true; adopted = true }   // a jump: same playback
         let it = original.map { AVPlayerItem(asset: $0) } ?? AVPlayerItem(url: playURL)
         if let s = wantInStream {
@@ -494,7 +501,7 @@ final class PlayerModel: ObservableObject {
                     // A stale event from a stream that was restarted meanwhile must not mark the new one ready
                     guard let self, gen == self.startGen, self.player?.currentItem === i else { return }
                     self.isReady = true
-                    self.dlog("start: stream ready \(String(format: "%.1f", Date().timeIntervalSince(self.playT0)))s after play")
+                    self.dlog("start: stream ready \(String(format: "%.1f", Date().timeIntervalSince(self.playT0)))s after play, \(self.loadInfo)")
                     self.selectInStream(i, gen: gen); self.selectAirPlayLocal(i, gen: gen)
                     if self.resumeTarget <= 0 { self.syncPreroll() }   // SyncPlay timing
                     if self.resumeTarget > 0 {
@@ -555,6 +562,7 @@ final class PlayerModel: ObservableObject {
         else if AirPlayDetailStart.shared.holdsStart { dlog("start wait: paused until an AirPlay device is picked") }
         if syncGroupMode { dlog("start wait: SyncPlay group decides when playback starts") }
         if !req.startPaused, !AirPlayDetailStart.shared.holdsStart { p.play() }   // detail AirPlay: paused until a route   // a SyncPlay group starts it once everyone is ready
+        logOpening(gen: gen)
         // A conversion that never starts would otherwise leave a black screen with a spinner forever
         let limit = Self.openLimit(group: syncGroupMode)
         Task { @MainActor [weak self] in
@@ -807,7 +815,9 @@ final class PlayerModel: ObservableObject {
         while run == syncReopenCount, startGen == mine, error.isEmpty, let t = syncReopening, let a = syncOpenAt {
             switch Self.settleStep(openedAt: a, target: t, copied: syncPlayCopiedVideo, loaded: syncLoadedRanges,
                                    waited: Date().timeIntervalSince(from)) {
-            case .there: return true
+            case .there:
+                player?.currentItem?.preferredForwardBufferDuration = 0   // (it may have been further ahead before)
+                return true
             case .seek:
                 player?.currentItem?.preferredForwardBufferDuration = 0
                 syncPlayTimedSeek(to: t)
@@ -818,7 +828,10 @@ final class PlayerModel: ObservableObject {
             case .reopen:
                 dlog("jump: \(String(format: "%.2f", t)) s didn't load in time")
                 // The group comes here instead of this Mac loading again further on
-                if t > a, emby?.syncPlay.group.bringGroup(to: a, behind: t - a) == true { syncReopening = a; return true }
+                if t > a, emby?.syncPlay.group.bringGroup(to: a, behind: t - a) == true {
+                    player?.currentItem?.preferredForwardBufferDuration = 0
+                    syncReopening = a; return true
+                }
                 reopenStream(at: t, solo: false)
                 return false
             }
@@ -1240,6 +1253,7 @@ final class PlayerModel: ObservableObject {
             pausedKeepAlive(true)
             startDebugPolling()
         } else {
+            syncReleaseLookAhead()
             let away = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
             pausedAt = nil
             pausedKeepAlive(false)
@@ -1289,10 +1303,10 @@ final class PlayerModel: ObservableObject {
     }
     private func logServer() {
         guard DebugLog.enabled, let e = emby else { return }
-        let t = now, ev = player?.currentItem?.accessLog()?.events.last
+        let t = now, ev = player?.currentItem?.accessLog()?.events.last, load = loadInfo
         Task { @MainActor in
             let s = await e.mySessionJSON()
-            self.dlog("player \(self.fmt(t)) segs=\(ev?.numberOfMediaRequests ?? 0) stalls=\(ev?.numberOfStalls ?? 0) | server \(s)")
+            self.dlog("player \(self.fmt(t)) segs=\(ev?.numberOfMediaRequests ?? 0) stalls=\(ev?.numberOfStalls ?? 0) | \(load) | server \(s)")
         }
     }
     func dlog(_ m: String) { DebugLog.write(m) }
@@ -1375,6 +1389,7 @@ final class PlayerModel: ObservableObject {
 
     func stop() {
         startGen += 1
+        syncReleaseLookAhead(); syncUnlimited = nil
         let swap = swapping
         swapping = false; adopted = false
         if let f = failObs { NotificationCenter.default.removeObserver(f); failObs = nil }
