@@ -17,6 +17,14 @@ enum GeminiKey {
     }
 }
 
+/// "Use AI (Gemini)" in the repair options: off = the built-in word list, with the key kept. The last choice stays.
+enum GeminiChoice {
+    nonisolated static let name = "repairUseGemini"
+    nonisolated static func isOn(_ d: UserDefaults = .standard) -> Bool { d.object(forKey: name) as? Bool ?? true }
+    /// A repair started now asks Gemini
+    static var active: Bool { GeminiKey.isSet && isOn() }
+}
+
 enum GeminiAPI {
     nonisolated static let base = "https://generativelanguage.googleapis.com/v1beta"
     /// Used until the models list says otherwise (a retired model answers 404 → the newest flash is picked).
