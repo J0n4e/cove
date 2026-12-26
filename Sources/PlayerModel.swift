@@ -91,7 +91,9 @@ final class PlayerModel: ObservableObject {
     /// player closed while it was still loading) sees the change after its next await and gives up.
     var startGen = 0
     /// After a playback failure on this item: have the server convert the video (TS + H.264, no copy).
-    private var forceTranscode = false
+    var forceTranscode = false
+    /// It was set only because the AirPlay device refused the original: the Mac plays the original again afterwards
+    var forcedForAirPlay = false
     /// The running stream copies the video and started mid-file (its picture can be a GOP off the clock).
     private(set) var streamCopiedMidFile = false
     /// The server was asked to convert the video: its segments are exactly where the playlist says
@@ -152,6 +154,23 @@ final class PlayerModel: ObservableObject {
     var airPlayLocalAt = Date.distantPast
     /// The stream goes to the TV through Cove's relay (Player/AirPlayRelay.swift), never with the token in its links
     var airPlayRelayed = false
+    /// The running stream is the playlist with only the original video, which no AirPlay device can open
+    private(set) var playsOriginalOnly = false
+    /// The start whose stream is about to be replaced by one for AirPlay: its failure doesn't matter any more
+    var airPlayMoveGen: Int?
+    /// When the film last went the normal AirPlay way (AirPlayFailure.triedSincePick)
+    var airPlayTriedAt: Date?
+    /// The server converted the film for the device since then: not again without a new pick
+    var airPlayConvertedAt: Date?
+    /// A failure showed that a device was picked before AVPlayer reported the route: waiting for it since then
+    var airPlayAdoptedAt: Date?
+    /// The error on screen says the AirPlay device refused the film
+    var airPlayRefused = false
+    /// What is playing, for the log
+    var streamKind: String {
+        AirPlayFailure.streamKind(originalOnly: playsOriginalOnly, relayed: airPlayRelayed, directPlay: directPlaySession,
+                                  converted: videoConverted)
+    }
     // ↑ AirPlay
     /// The file's video is HEVC (typically 4K / HDR): ask for fMP4 segments so it can be passed through.
     var sourceIsHEVC: Bool {
@@ -236,7 +255,7 @@ final class PlayerModel: ObservableObject {
         startGen += 1
         let gen = startGen
         func current() -> Bool { gen == startGen && !Task.isCancelled }
-        error = ""; cues = []; cuesUpTo = 0; isReady = false
+        error = ""; airPlayRefused = false; cues = []; cuesUpTo = 0; isReady = false
         // The next episode takes over an AirPlaying player: decide its subtitle for the TV from the start
         if !airPlayActive, Self.airPlayHandoffFresh { airPlayActive = true }
         airPlayBurned = airPlayBurnPending && req.burnIn; airPlayBurnPending = false
@@ -257,7 +276,7 @@ final class PlayerModel: ObservableObject {
             emby.noteSubtitleStreams(req.item.id, src?.Id ?? req.sourceId, src?.MediaStreams ?? [])
             if metaFor != req.item.id {
                 metaFor = req.item.id
-                forceTranscode = false
+                forceTranscode = false; forcedForAirPlay = false; airPlayTriedAt = nil; airPlayConvertedAt = nil
                 // A server that left the subtitle out of its stream once (Emby) won't have it next time either:
                 // go straight to the download path, so a resume re-encodes and the cues stay in sync (owner)
                 inStreamUnsupported = Self.hlsSubsMissing.contains(emby.server)
@@ -439,12 +458,15 @@ final class PlayerModel: ObservableObject {
                 Task { @MainActor [weak self] in await self?.restartKeepingPosition { $0.sub = s; $0.burnIn = true } }
             }
         }
-        if playURL != u { airPlayRelayed = true }
+        if playURL != u, current() { airPlayRelayed = true }
         // AirPlay: the TV gets the stream through this Mac (a local link without the token), never the server link
         if airPlayActive, playURL == u, current() {
-            if let ru = await airPlayRelayURL(emby, server: u) {
+            let relay = await airPlayRelayURL(emby, server: u)
+            if !current() {
+                dlog("airplay: this start was overtaken, its relay isn't used")
+            } else if let ru = relay {
                 playURL = ru; airPlayRelayed = true
-                dlog("airplay: stream relayed through this Mac (\(method)) at \(ru.host ?? "?"):\(ru.port ?? 0)")
+                dlog("airplay: stream relayed through this Mac (\(method), video \(videoConverted ? "converted" : "copied")) at \(ru.host ?? "?"):\(ru.port ?? 0)")
             } else {
                 dlog("airplay: relay couldn't start (no LAN address?): the TV gets the server's link")
             }
@@ -465,6 +487,7 @@ final class PlayerModel: ObservableObject {
             return
         }
         session = ps
+        playsOriginalOnly = original != nil
         syncUnlimited = Self.unlimited(converts: converts && method != PlayMethod.directPlay, groupLimit: groupLimit, userQuality: userQuality,
                                        bitrate: Emby.videoBitrate(u.absoluteString), width: pictureWidth)
         if carried != nil { carried = nil; reportedStart = true; adopted = true }   // a jump: same playback
@@ -493,8 +516,8 @@ final class PlayerModel: ObservableObject {
         }
         obs = it.observe(\.status, options: [.new]) { [weak self] i, _ in
             if i.status == .failed {
-                let code = (i.error as NSError?).map { "\($0.domain) \($0.code)" } ?? "unknown error"
-                Task { @MainActor [weak self] in self?.playbackFailed(code, gen: gen) }
+                let why = PlaybackFailure.from(i.error as NSError?)
+                Task { @MainActor [weak self] in self?.playbackFailed(why, gen: gen) }
             }
             if i.status == .readyToPlay {
                 Task { @MainActor [weak self] in
@@ -535,12 +558,15 @@ final class PlayerModel: ObservableObject {
         // A stream can also fail part-way (a segment AVPlayer can't decode)
         failObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: it,
                                                          queue: .main) { [weak self] n in
-            let code = (n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
-                .map { "\($0.domain) \($0.code)" } ?? "unknown error"
-            MainActor.assumeIsolated { self?.playbackFailed(code, gen: gen) }
+            let why = PlaybackFailure.from(n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
+            MainActor.assumeIsolated { self?.playbackFailed(why, gen: gen) }
         }
         // An AirPlaying player is reused (the route belongs to it): the next episode stays on the TV
-        let handed = Self.takeAirPlayHandoff()
+        var handed = Self.takeAirPlayHandoff()
+        if let h = handed, h.status == .failed {   // (a failed AVPlayer never plays again)
+            Self.releaseAirPlayPlayer(h, why: "it had failed")
+            handed = nil
+        }
         if handed != nil { dlog("airplay: reusing the AirPlay player for this item") }
         let p = handed ?? AVPlayer()
         p.replaceCurrentItem(with: it)
@@ -624,17 +650,22 @@ final class PlayerModel: ObservableObject {
     /// AVPlayer couldn't play the stream (CoreMedia -12927 and similar: a format macOS can't decode or doesn't
     /// accept in that container). The first time, have the server convert the video and carry on from the same
     /// position with the same audio and subtitles; only if that fails too is the error shown.
-    private func playbackFailed(_ code: String, gen: Int) {
+    private func playbackFailed(_ why: PlaybackFailure, gen: Int) {
         // Both the item status and the "failed to play to end" notice can report the same failure: act once
         guard gen == startGen, player != nil, let emby, error.isEmpty, !retrying, failedGen != gen else { return }
-        if airPlayLocalFailed(gen: gen) { return }   // local AirPlay HLS: server burn-in once instead
-        var info = code
+        if airPlayMoveGen == gen {
+            dlog("airplay: the stream being replaced failed (\(why.detail)): ignored, the one for AirPlay is on its way")
+            return
+        }
+        var info = why.detail
         if let ev = player?.currentItem?.errorLog()?.events.last {   // (its URI holds the token: not logged)
-            info += "; log: \(ev.errorDomain) \(ev.errorStatusCode) \(ev.errorComment ?? "")"
+            info += "; log: \(ev.errorDomain) \(ev.errorStatusCode) \(AirPlayFailure.safeComment(ev.errorComment))"
         }
         let how = "\(session?.method ?? "?")\(sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR) ? ", HEVC fMP4" : "")"
         dlog("playback failed (\(how)): \(info)")
         coveLog.error("Playback failed (\(how, privacy: .public)): \(info, privacy: .public)")
+        if airPlayLocalFailed(gen: gen) { failedGen = gen; return }   // local AirPlay HLS: server burn-in once instead
+        if airPlayFailed(why, gen: gen) { failedGen = gen; return }
         if Self.failureAction(.player, alreadyConverted: forceTranscode) == .retryConverted {
             dlog("retrying with the video converted by the server")
             forceTranscode = true          // at most one automatic retry per item
@@ -654,8 +685,32 @@ final class PlayerModel: ObservableObject {
             }
             return
         }
-        error = "Cove couldn't play this video, even converted by the server.\n(\(code))"
-            + (sourceIsHDR ? "\nFor HDR videos, turn on tone mapping in the server's transcoding settings." : "")
+        error = AirPlayFailure.message(code: why.text, refused: false, hdr: sourceIsHDR, film: true)
+    }
+
+    /// A failure on the way to an AirPlay device: the normal AirPlay path in the original quality, then converted, each
+    /// once, then the error. False: it has nothing to do with AirPlay.
+    private func airPlayFailed(_ why: PlaybackFailure, gen: Int) -> Bool {
+        let refused = why.refusedByAirPlay
+        // (a subtitle burned in for AirPlay means the server converts the video already)
+        let converted = forceTranscode || (refused && airPlayBurned)
+            || AirPlayFailure.triedSincePick(at: airPlayConvertedAt, lastPick: AirPlayMenu.lastOpened)
+        let tried = AirPlayFailure.triedSincePick(at: airPlayTriedAt, lastPick: AirPlayMenu.lastOpened)
+        let step = AirPlayFailure.step(refused: refused, airPlayActive: airPlayActive, relayed: airPlayRelayed,
+                                       triedNormal: tried, converted: converted)
+        guard step != .notAirPlay else { return false }
+        dlog("airplay: failed on \(streamKind) (route active=\(airPlayActive), refused by the device=\(refused), normal path tried=\(tried), conversion tried=\(converted)) → \(step)")
+        switch step {
+        case .notAirPlay: return false
+        case .normalPath: moveToAirPlay(gen: gen, why: "original quality, normal AirPlay path")
+        case .convert:
+            forceTranscode = true; forcedForAirPlay = true; airPlayConvertedAt = Date()
+            moveToAirPlay(gen: gen, why: "converted by the server")
+        case .showError:
+            airPlayRefused = refused
+            error = AirPlayFailure.message(code: why.text, refused: refused, hdr: sourceIsHDR, film: req?.item.`Type` == "Movie")
+        }
+        return true
     }
 
     /// What went wrong: AVPlayer couldn't play the stream (item failed, or failed part-way), or the server
@@ -672,9 +727,21 @@ final class PlayerModel: ObservableObject {
     /// Plays the video again converted by the server, from the same position with the same audio and subtitles.
     func retryTranscoded(_ emby: Emby) async {
         guard let r = req else { return }
+        if airPlayRefused { await tryAgainAfterAirPlay(r); return }
         forceTranscode = true
         let pos = StartWaits.currentPosition(playerNow: player != nil ? now : nil, lastGood: lastGoodTime, pending: pendingSeek)
         await start(emby, r, seek: pos > 1 ? pos : 0)
+    }
+
+    /// "Try again" after the AirPlay device refused the film: from the top, original quality first. On the TV when the
+    /// route is still up, else on this Mac.
+    private func tryAgainAfterAirPlay(_ r: PlayRequest) async {
+        dlog("airplay: trying again in the original quality (route active=\(airPlayActive))")
+        airPlayTriedAt = nil; airPlayConvertedAt = nil
+        if forcedForAirPlay { forceTranscode = false; forcedForAirPlay = false }
+        Self.airPlayLocalFailedItems.remove(r.item.id)
+        let burned = airPlayBurned
+        await restartKeepingPosition { if burned { $0.burnIn = false } }
     }
 
     /// Restart the stream with new settings, keeping the playback position.
@@ -1423,7 +1490,7 @@ final class PlayerModel: ObservableObject {
         debugTimer?.invalidate(); debugTimer = nil; pausedAt = nil
         keepAlive?.invalidate(); keepAlive = nil
         if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
-        airPlayObs = nil
+        airPlayObs = nil; playsOriginalOnly = false
         let stashed = airPlayActive && player != nil
         if airPlayActive, let p = player { Self.stashAirPlay(p) }   // next episode / restart keeps the TV
         else if !Self.airPlayHandoffFresh { AirPlaySleep.set(false) }

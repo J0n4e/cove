@@ -1,0 +1,92 @@
+import Foundation
+
+// AirPlay and playback failures: what a failure means and what to do about it. Pure, tested in
+// Tests/AirPlayFailureTests.swift; PlayerModel.playbackFailed and moveToAirPlay (AirPlay.swift) act on it.
+//
+// AVFoundation -11870 (externalPlaybackNotSupportedForAsset) says the AirPlay device can't open what the Mac plays,
+// not that the video can't be decoded. The stream with only the original video (OriginalVariant.swift) is such a case:
+// its playlist exists only inside Cove. So the film first goes the normal AirPlay way (the relay, an ordinary http link)
+// in its original quality, then converted by the server, each once, and only then is the error shown.
+
+/// An AVPlayer error as it is logged and judged: domains and codes only (error texts can contain links).
+struct PlaybackFailure: Equatable, Sendable {
+    var domain: String
+    var code: Int
+    /// The errors underneath, outermost first, as "domain code"
+    var underlying: [String] = []
+
+    static let unknown = PlaybackFailure(domain: "", code: 0)
+
+    /// "AVFoundationErrorDomain -11870"
+    var text: String { domain.isEmpty ? "unknown error" : "\(domain) \(code)" }
+    /// The same with the errors underneath, for the log
+    var detail: String { underlying.isEmpty ? text : "\(text); underlying: \(underlying.joined(separator: " < "))" }
+
+    /// AirPlay refused the stream (AVError.externalPlaybackNotSupportedForAsset)
+    var refusedByAirPlay: Bool {
+        let refused = "AVFoundationErrorDomain -11870"
+        return text == refused || underlying.contains(refused)
+    }
+
+    static func from(_ error: NSError?) -> PlaybackFailure {
+        guard let e = error else { return .unknown }
+        var out = PlaybackFailure(domain: e.domain, code: e.code)
+        var next = e.userInfo[NSUnderlyingErrorKey] as? NSError
+        while let n = next, out.underlying.count < 4 {
+            out.underlying.append("\(n.domain) \(n.code)")
+            next = n.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return out
+    }
+}
+
+enum AirPlayFailure {
+    enum Step: Equatable {
+        case notAirPlay    // nothing to do with AirPlay: the usual handling
+        case normalPath    // open the film again on the normal AirPlay path, quality unchanged
+        case convert       // the same path once more, converted by the server
+        case showError
+    }
+
+    /// What a failure leads to. `relayed`: the stream already was on the normal AirPlay path. `triedNormal`: that path
+    /// was used since a device was last picked. `converted`: the server converts the video, or did since that pick.
+    nonisolated static func step(refused: Bool, airPlayActive: Bool, relayed: Bool, triedNormal: Bool, converted: Bool) -> Step {
+        guard refused || airPlayActive else { return .notAirPlay }
+        if !relayed, !triedNormal { return .normalPath }
+        return converted ? .showError : .convert
+    }
+
+    /// A try counts only since the AirPlay menu was last opened: a new pick starts afresh.
+    nonisolated static func triedSincePick(at: Date?, lastPick: Date?) -> Bool {
+        guard let at else { return false }
+        return lastPick.map { $0 <= at } ?? true
+    }
+
+    /// Seconds a stream opened for AirPlay after a failure may load before its route counts as not coming.
+    nonisolated static let routeWait: TimeInterval = 20
+
+    /// The route isn't up yet, and the stream opened for it is still loading: don't give AirPlay up.
+    nonisolated static func waitForRoute(waited: TimeInterval, ready: Bool) -> Bool { !ready && waited < routeWait }
+
+    /// AVPlayer's own remark for the log, left out when it holds a link (which could carry the sign-in).
+    nonisolated static func safeComment(_ s: String?) -> String {
+        guard let s, !s.contains("://"), !AirPlayRelay.carriesKey(s) else { return "" }
+        return s
+    }
+
+    /// What was playing, for the log.
+    nonisolated static func streamKind(originalOnly: Bool, relayed: Bool, directPlay: Bool, converted: Bool) -> String {
+        let how = directPlay ? "the file itself" : converted ? "converted video" : "copied video"
+        if originalOnly { return "original-only playlist (opens on this Mac only), \(how)" }
+        return "\(relayed ? "stream relayed through this Mac" : "server stream"), \(how)"
+    }
+
+    /// The error card's text.
+    nonisolated static func message(code: String, refused: Bool, hdr: Bool, film: Bool) -> String {
+        if refused {
+            return "Cove couldn't send this \(film ? "film" : "video") to the AirPlay device.\n(\(code))"
+        }
+        return "Cove couldn't play this video, even converted by the server.\n(\(code))"
+            + (hdr ? "\nFor HDR videos, turn on tone mapping in the server's transcoding settings." : "")
+    }
+}
