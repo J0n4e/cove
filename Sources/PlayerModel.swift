@@ -170,7 +170,7 @@ final class PlayerModel: ObservableObject {
     /// The server converted the film for the device since then: not again without a new pick
     var airPlayConvertedAt: Date?
     /// The original is offered with a bare master playlist (AirPlayFailure.tryBareMaster); when that was first tried
-    var airPlayBare = false
+    var airPlayBare = 0
     var airPlayBareAt: Date?
     /// A failure showed that a device was picked before AVPlayer reported the route: waiting for it since then
     var airPlayAdoptedAt: Date?
@@ -286,7 +286,7 @@ final class PlayerModel: ObservableObject {
             emby.noteSubtitleStreams(req.item.id, src?.Id ?? req.sourceId, src?.MediaStreams ?? [])
             if metaFor != req.item.id {
                 metaFor = req.item.id
-                forceTranscode = false; forcedForAirPlay = false; airPlayTriedAt = nil; airPlayConvertedAt = nil; airPlayBare = false; airPlayBareAt = nil
+                forceTranscode = false; forcedForAirPlay = false; airPlayTriedAt = nil; airPlayConvertedAt = nil; airPlayBare = 0; airPlayBareAt = nil
                 // A server that left the subtitle out of its stream once (Emby) won't have it next time either:
                 // go straight to the download path, so a resume re-encodes and the cues stay in sync (owner)
                 inStreamUnsupported = Self.hlsSubsMissing.contains(emby.server)
@@ -692,10 +692,12 @@ final class PlayerModel: ObservableObject {
         dlog("playback failed (\(how)): \(info)")
         coveLog.error("Playback failed (\(how, privacy: .public)): \(info, privacy: .public)")
         // Before a subtitle is burned in or anything converted: the same original with a bare master
+        let bareTried = AirPlayFailure.triedSincePick(at: airPlayBareAt, lastPick: AirPlayMenu.lastOpened) ? airPlayBare : 0
+        let bareNext = AirPlayFailure.nextBare(tried: bareTried, hdr: sourceIsHDR)
         if airPlayActive, AirPlayFailure.tryBareMaster(refused: why.refusedByAirPlay, relayed: airPlayRelayed, converted: videoConverted || directPlaySession,
-                                        triedBare: AirPlayFailure.triedSincePick(at: airPlayBareAt, lastPick: AirPlayMenu.lastOpened)) {
-            failedGen = gen; airPlayBare = true; airPlayBareAt = Date()
-            moveToAirPlay(gen: gen, why: "original quality, bare master playlist")
+                                        triedBare: bareNext == 0) {
+            failedGen = gen; airPlayBare = bareNext; airPlayBareAt = Date()
+            moveToAirPlay(gen: gen, why: "original quality, bare master playlist\(bareNext == 2 ? " without HDR named" : "")")
             return
         }
         if airPlayLocalFailed(gen: gen) { failedGen = gen; return }   // local AirPlay HLS: server burn-in once instead
@@ -779,7 +781,7 @@ final class PlayerModel: ObservableObject {
     /// route is still up, else on this Mac.
     private func tryAgainAfterAirPlay(_ r: PlayRequest) async {
         dlog("airplay: trying again in the original quality (route active=\(airPlayActive))")
-        airPlayTriedAt = nil; airPlayConvertedAt = nil; airPlayBare = false; airPlayBareAt = nil
+        airPlayTriedAt = nil; airPlayConvertedAt = nil; airPlayBare = 0; airPlayBareAt = nil
         if forcedForAirPlay { forceTranscode = false; forcedForAirPlay = false }
         Self.airPlayLocalFailedItems.remove(r.item.id)
         let burned = airPlayBurned

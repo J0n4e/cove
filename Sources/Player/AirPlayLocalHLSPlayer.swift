@@ -40,7 +40,7 @@ extension PlayerModel {
         guard gen == startGen else { return nil }
         // HDR: only the original, not the conversion Jellyfin offers next to it with a label no 4K video can have
         let only = (OriginalVariant.usable ? OriginalVariant.filter(served, base: u) : nil) ?? served
-        let text = airPlayBare ? AirPlayFailure.bareMaster(only) : only
+        let text = airPlayBare > 0 ? AirPlayFailure.bareMaster(only, keepRange: airPlayBare == 1) : only
         dlog("airplay: offered to the TV: \(AirPlayFailure.offered(text))")
         var dur = Double(req.item.RunTimeTicks ?? 0) / 10_000_000
         if dur <= 0, let v = AirPlayHLS.firstVariant(text), let vu = URL(string: AirPlayHLS.absolute(v, base: u)),

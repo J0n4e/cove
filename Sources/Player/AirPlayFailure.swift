@@ -90,12 +90,18 @@ enum AirPlayFailure {
         refused && relayed && !converted && !triedBare
     }
 
+    /// How bare the next try is: 1 still names HDR, 2 doesn't (the TV took a bare SDR 4K film and refused a bare HDR one,
+    /// owner's logs). 0: nothing left to try. `tried`: the step already tried since a device was picked.
+    nonisolated static func nextBare(tried: Int, hdr: Bool) -> Int {
+        tried == 0 ? 1 : (tried == 1 && hdr ? 2 : 0)
+    }
+
     /// `master` with every stream line cut down to its bandwidth, its links to audio and subtitles, and HDR.
-    nonisolated static func bareMaster(_ master: String) -> String {
+    nonisolated static func bareMaster(_ master: String, keepRange: Bool = true) -> String {
         master.components(separatedBy: "\n").map { l in
             guard l.hasPrefix("#EXT-X-STREAM-INF:") else { return l }
             let kept = AirPlayHLS.splitAttrs(String(l.dropFirst("#EXT-X-STREAM-INF:".count))).filter { a in
-                a.hasPrefix("AUDIO=") || a.hasPrefix("SUBTITLES=") || a.hasPrefix("VIDEO-RANGE=PQ") || a.hasPrefix("VIDEO-RANGE=HLG")
+                a.hasPrefix("AUDIO=") || a.hasPrefix("SUBTITLES=") || (keepRange && (a.hasPrefix("VIDEO-RANGE=PQ") || a.hasPrefix("VIDEO-RANGE=HLG")))
             }
             return "#EXT-X-STREAM-INF:" + (["BANDWIDTH=\(bareBandwidth)"] + kept).joined(separator: ",")
         }.joined(separator: "\n")

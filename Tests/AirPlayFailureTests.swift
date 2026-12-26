@@ -157,4 +157,14 @@ final class AirPlayFailureTests: XCTestCase {
         let hdr = "#EXT-X-STREAM-INF:BANDWIDTH=1,VIDEO-RANGE=PQ,CODECS=\"hvc1,ac-3\""
         XCTAssertEqual(F.bareMaster(hdr), "#EXT-X-STREAM-INF:BANDWIDTH=15000000,VIDEO-RANGE=PQ")
     }
+
+    func testHDRGetsASecondBareTryWithoutNamingHDR() {
+        XCTAssertEqual(F.nextBare(tried: 0, hdr: true), 1)
+        XCTAssertEqual(F.nextBare(tried: 1, hdr: true), 2)
+        XCTAssertEqual(F.nextBare(tried: 2, hdr: true), 0)
+        XCTAssertEqual(F.nextBare(tried: 0, hdr: false), 1)
+        XCTAssertEqual(F.nextBare(tried: 1, hdr: false), 0)
+        XCTAssertEqual(F.bareMaster("#EXT-X-STREAM-INF:BANDWIDTH=1,VIDEO-RANGE=PQ,SUBTITLES=\"s\"", keepRange: false),
+                       "#EXT-X-STREAM-INF:BANDWIDTH=15000000,SUBTITLES=\"s\"")
+    }
 }
