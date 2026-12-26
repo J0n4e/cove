@@ -560,51 +560,63 @@ final class CastSubtitleServer: @unchecked Sendable {
         return true
     }
 
+    /// One answer from the read-ahead, for the log.
+    // @unchecked: touched only on `queue`
+    private final class AheadAnswer: @unchecked Sendable {
+        let key: ObjectIdentifier, kind: String, from: String, n: Int, prefix: String, t0 = Date()
+        var first: Double?, bytes = 0, status = 200
+        init(key: ObjectIdentifier, kind: String, from: String, n: Int, prefix: String) {
+            self.key = key; self.kind = kind; self.from = from; self.n = n; self.prefix = prefix
+        }
+    }
+
+    /// The answer ended, one way or another (only the first call counts).
+    private func aheadOver(_ a: AheadAnswer, _ error: String?) {
+        guard relayAheadConns[a.key] != nil else { return }
+        relayAheadConns[a.key] = nil
+        relayLastDone = Date()
+        readAhead?.drop(a.key)
+        guard AirPlayRelay.shouldLog(kind: a.kind, count: a.n, failed: error != nil) else { return }
+        DebugLog.write(AirPlayRelay.logLine(kind: "\(a.kind) #\(a.n)", from: a.from, status: a.status, bytes: a.bytes,
+                                            seconds: Date().timeIntervalSince(a.t0), error: error,
+                                            note: a.first.map { "first byte after \(String(format: "%.2f", $0)) s" }, prefix: a.prefix))
+    }
+
     /// A segment from the read-ahead: what is there goes out at once, the rest as it arrives from the server.
     private func serveAhead(_ id: String, _ c: NWConnection, _ req: CastHTTP.Request, head: Data, upstream: URL,
                             kind: String, from: String, n: Int) {
-        let key = ObjectIdentifier(c), code = relay?.code, pfx = relayLog, t0 = Date()
-        var first: Double?, bytes = 0, status = 200
-        func over(_ error: String?) {
-            guard relayAheadConns[key] != nil else { return }
-            relayAheadConns[key] = nil
-            relayLastDone = Date()
-            readAhead?.drop(key)
-            guard AirPlayRelay.shouldLog(kind: kind, count: n, failed: error != nil) else { return }
-            DebugLog.write(AirPlayRelay.logLine(kind: "\(kind) #\(n)", from: from, status: status, bytes: bytes,
-                                                seconds: Date().timeIntervalSince(t0), error: error,
-                                                note: first.map { "first byte after \(String(format: "%.2f", $0)) s" }, prefix: pfx))
-        }
+        let key = ObjectIdentifier(c), code = relay?.code
+        let a = AheadAnswer(key: key, kind: kind, from: from, n: n, prefix: relayLog)
         relayAheadConns[key] = c
-        c.stateUpdateHandler = { st in   // (runs on `queue`, as the connection does)
+        c.stateUpdateHandler = { [weak self] st in   // (runs on `queue`, as the connection does)
             switch st {
-            case .failed(let e): over(AirPlayRelay.errorCode(e)); c.cancel()
-            case .cancelled: over("cancelled")
+            case .failed(let e): self?.aheadOver(a, AirPlayRelay.errorCode(e)); c.cancel()
+            case .cancelled: self?.aheadOver(a, "cancelled")
             default: break
             }
         }
         readAhead?.get(id, key: key) { [weak self] e in
             guard let self, self.relay?.code == code, self.relayAheadConns[key] != nil else { c.cancel(); return }
             func send(_ d: Data) {
-                c.send(content: d, completion: .contentProcessed { err in
-                    if let err { over(AirPlayRelay.errorCode(err)); c.cancel() }
+                c.send(content: d, completion: .contentProcessed { [weak self] err in
+                    if let err { self?.aheadOver(a, AirPlayRelay.errorCode(err)); c.cancel() }
                 })
             }
             switch e {
             case .head(let st, let h, let length):
-                status = st
-                first = Date().timeIntervalSince(t0)
+                a.status = st
+                a.first = Date().timeIntervalSince(a.t0)
                 send(AirPlayRelay.streamHead(status: st, upstream: h, length: length))
             case .data(let d):
-                bytes += d.count
+                a.bytes += d.count
                 send(d)
             case .end:
-                c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { err in
-                    over(AirPlayRelay.errorCode(err))
+                c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] err in
+                    self?.aheadOver(a, AirPlayRelay.errorCode(err))
                     c.cancel()
                 })
             case .failed(let started):
-                if started { over("the server's answer broke off"); c.cancel(); return }
+                if started { self.aheadOver(a, "the server's answer broke off"); c.cancel(); return }
                 // Couldn't be loaded ahead: streamed as before
                 self.relayAheadConns[key] = nil
                 self.relayStream(c, req, head: head, upstream: upstream, kind: kind, from: from, n: n)
