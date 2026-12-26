@@ -291,6 +291,8 @@ final class CastSubtitleServer: @unchecked Sendable {
     private var relayLastDone = Date()
     /// Who runs the relay session: "airplay" or "cast" (CastRelay.swift). Each side only stops its own.
     private var relayOwner = ""
+    /// AirPlay: the next video segments, loaded before the TV asks (Player/AirPlayReadAhead.swift)
+    private var readAhead: AirPlayReadAhead?
     private var relayLog: String { relayOwner == "cast" ? "cast: relay" : "airplay relay" }
 
     /// Starts (or reuses) the relay session: listener on the Mac's LAN address, a new code, an empty table.
@@ -306,6 +308,7 @@ final class CastSubtitleServer: @unchecked Sendable {
         let base = "http://\(host):\(port)"
         let code = AirPlayRelay.newCode()
         queue.sync {
+            stopReadAhead()
             for s in relayStreams.values { s.cancel() }
             relayStreams = [:]
             relay = AirPlayRelay.Table(code: code); relayBase = base; relayServer = server; relayAuth = auth
@@ -489,6 +492,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             self.hlsToken = ""; self.hlsMaster = ""; self.hlsSubs = ""; self.hlsCues = []; self.relayOwner = ""
             self.relay = nil; self.relayBase = ""; self.relayServer = nil; self.relayAuth = [:]
             self.relayCache = [:]; self.relayCounts = [:]
+            self.stopReadAhead()
             for s in self.relayStreams.values { s.cancel() }
             self.relayStreams = [:]
             DebugLog.write("airplay: relay stopped")
@@ -548,6 +552,63 @@ final class CastSubtitleServer: @unchecked Sendable {
             c.send(content: r.data, completion: .contentProcessed { _ in c.cancel() })
             return true
         }
+        if kind == "segment", req.method == "GET", relayOwner != "cast", AirPlayRelay.range(head) == nil, relayAhead(id, code: table.code) {
+            let t0 = Date()
+            relayAheadConns[ObjectIdentifier(c)] = c
+            readAhead?.get(id) { [weak self] piece in
+                guard let self else { c.cancel(); return }
+                guard self.relay?.code == table.code, self.relayAheadConns[ObjectIdentifier(c)] != nil else { c.cancel(); return }
+                guard let piece else {   // couldn't be loaded ahead: streamed as before
+                    self.relayAheadConns[ObjectIdentifier(c)] = nil
+                    self.relayStream(c, req, head: head, upstream: upstream, kind: kind, from: from, n: n); return
+                }
+                var out = AirPlayRelay.streamHead(status: piece.status, upstream: piece.headers, length: piece.body.count)
+                out.append(piece.body)
+                let ready = Date().timeIntervalSince(t0)
+                c.send(content: out, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] err in
+                    c.cancel()
+                    self?.relayAheadConns[ObjectIdentifier(c)] = nil
+                    guard AirPlayRelay.shouldLog(kind: kind, count: n, failed: err != nil) else { return }
+                    DebugLog.write(AirPlayRelay.logLine(kind: "\(kind) #\(n)", from: from, status: piece.status, bytes: piece.body.count,
+                                                        seconds: Date().timeIntervalSince(t0),
+                                                        error: AirPlayRelay.errorCode(err),
+                                                        note: "waited \(String(format: "%.2f", ready)) s for the server", prefix: pfx))
+                })
+            }
+            return true
+        }
+        relayStream(c, req, head: head, upstream: upstream, kind: kind, from: from, n: n)
+        return true
+    }
+
+    /// Connections answered from the read-ahead, until their segment is sent
+    private var relayAheadConns: [ObjectIdentifier: NWConnection] = [:]
+
+    private func stopReadAhead() {
+        for c in relayAheadConns.values { c.cancel() }
+        relayAheadConns = [:]
+        readAhead?.stop(); readAhead = nil
+    }
+
+    /// Whether `id` is a video segment of a playlist kept in memory; sets the read-ahead up on the first one.
+    private func relayAhead(_ id: String, code: String) -> Bool {
+        if readAhead == nil {
+            var plan = AirPlayReadAheadPlan()
+            for d in relayCache.values {
+                guard let t = String(data: d, encoding: .utf8), AirPlayRelay.kind(of: t) == .media else { continue }
+                plan.add(AirPlayRelay.relayIds(in: t, base: relayBase, code: code))
+            }
+            readAhead = AirPlayReadAhead(queue: queue, plan: plan) { [weak self] id in
+                guard let self, let u = self.relay?.url(for: id) else { return nil }
+                return AirPlayRelay.upstreamRequest(u, server: self.relayServer, authHeaders: self.relayAuth, range: nil)
+            }
+        }
+        return readAhead?.covers(id) ?? false
+    }
+
+    /// One request proxied from the server, streamed as it arrives.
+    private func relayStream(_ c: NWConnection, _ req: CastHTTP.Request, head: Data, upstream: URL, kind: String, from: String, n: Int) {
+        let pfx = relayLog
         let r = AirPlayRelay.upstreamRequest(upstream, server: relayServer, authHeaders: relayAuth,
                                              range: AirPlayRelay.upstreamRange(AirPlayRelay.range(head), url: upstream))
         let cid = ObjectIdentifier(c)
@@ -573,7 +634,6 @@ final class CastSubtitleServer: @unchecked Sendable {
                                    })
         relayStreams[cid] = s
         s.start(r)
-        return true
     }
 
     // MARK: Cast relay (Cast/CastRelay.swift)
@@ -619,6 +679,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             hlsToken = ""; hlsMaster = ""; hlsSubs = ""; hlsCues = []
             relay = nil; relayBase = ""; relayServer = nil; relayAuth = [:]
             relayCache = [:]; relayCounts = [:]
+            stopReadAhead()
             for s in relayStreams.values { s.cancel() }
             relayStreams = [:]
             DebugLog.write("cast: relay stopped")
@@ -645,7 +706,8 @@ final class CastSubtitleServer: @unchecked Sendable {
         read(c, Data())
         // Never keep a stuck client (a relayed stream runs as long as the TV reads it)
         queue.asyncAfter(deadline: .now() + 15) { [weak self] in
-            if self?.relayStreams[ObjectIdentifier(c)] == nil { c.cancel() }
+            guard let self else { c.cancel(); return }
+            if self.relayStreams[ObjectIdentifier(c)] == nil, self.relayAheadConns[ObjectIdentifier(c)] == nil { c.cancel() }
         }
     }
 
