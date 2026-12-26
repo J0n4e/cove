@@ -666,7 +666,7 @@ enum HelpTopics {
                   sections: [
                     HelpSection(heading: "Pages", blocks: [
                         .bullets(["Overview: totals and what is popular.",
-                                  "History: every play, newest first.",
+                                  "History: every play, newest first. The small icon at a poster's top left shows the device and, as a coloured dot, how it was played (point at it for details).",
                                   "Users: each user's watch time, or sorted by Last active.",
                                   "Graphs: plays by day, hour, device and more.",
                                   "Libraries: how much each library is watched.",
