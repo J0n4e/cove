@@ -322,7 +322,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Relays one server link (a whole stream without Cove's subtitle: HLS master or a Direct Play file) and
     /// returns its local link. nil: couldn't start.
     func serveRelay(_ upstream: URL, server: URL?, auth: [String: String], host: String? = nil,
-                    owner: String = "airplay", originalOnly: Bool = false, bare: Bool = false) async -> URL? {
+                    owner: String = "airplay", originalOnly: Bool = false, bare: Int = 0) async -> URL? {
         guard let base = await startRelay(server: server, auth: auth, host: host, owner: owner) else { return nil }
         let (link, code): (String?, String) = queue.sync { (relay?.link(upstream, base: base), relay?.code ?? "") }
         guard let link, let u = URL(string: link) else { return nil }
@@ -337,7 +337,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// them and keeps the ones that don't change (masters, VOD media playlists) in memory. Failures only cost the
     /// head start: the TV's request is then relayed live as before. Each fetch is logged (kind, status, size, time).
     /// `originalOnly`: an HDR master is handed on without the conversions offered next to the original.
-    private func prefetchRelayPlaylists(_ ids: [String], code: String, originalOnly: Bool = false, bare: Bool = false) async {
+    private func prefetchRelayPlaylists(_ ids: [String], code: String, originalOnly: Bool = false, bare: Int = 0) async {
         var todo = ids, depth = 0
         while !todo.isEmpty, depth < 2 {
             var next: [String] = []
@@ -357,7 +357,7 @@ final class CastSubtitleServer: @unchecked Sendable {
                     if status == 200, let served = String(data: d, encoding: .utf8), let kind = AirPlayRelay.kind(of: served) {
                         let final = resp.url ?? url
                         let only = (originalOnly && kind == .master ? OriginalVariant.filter(served, base: final) : nil) ?? served
-                        let text = bare && kind == .master ? AirPlayFailure.bareMaster(only) : only
+                        let text = bare > 0 && kind == .master ? AirPlayFailure.bareMaster(only, keepRange: bare == 1) : only
                         if originalOnly, kind == .master { DebugLog.write("airplay: offered to the TV: \(AirPlayFailure.offered(text))") }
                         let body: String? = queue.sync {
                             guard var t = relay, t.code == code else { return nil }

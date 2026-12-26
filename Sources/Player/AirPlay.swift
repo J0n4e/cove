@@ -211,7 +211,7 @@ extension PlayerModel {
 
     private func setAirPlayRoute(_ on: Bool) {
         airPlayActive = on
-        if !on { airPlayAdoptedAt = nil; airPlayBare = false; airPlayBareAt = nil }
+        if !on { airPlayAdoptedAt = nil; airPlayBare = 0; airPlayBareAt = nil }
         if on { airPlayDevice = AirPlayRoute.deviceName() ?? "AirPlay device" }
         dlog("airplay: \(on ? "route picked, external playback active=\(player?.isExternalPlaybackActive ?? false) on '\(airPlayDevice)'" : "ended, back on the Mac (external playback active=false)")")
         if on { AirPlayMenu.closed("menu closed (route active)") }
