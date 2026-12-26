@@ -90,3 +90,13 @@ enum AirPlayFailure {
             + (hdr ? "\nFor HDR videos, turn on tone mapping in the server's transcoding settings." : "")
     }
 }
+
+/// What the player shows over the video area. An error stands alone: a card behind it made both unreadable (owner).
+enum PlayerStateOverlay: Equatable {
+    case none, pictureInPicture, airPlay
+
+    nonisolated static func pick(error: String, pip: Bool, airPlay: Bool) -> PlayerStateOverlay {
+        guard error.isEmpty else { return .none }
+        return pip ? .pictureInPicture : airPlay ? .airPlay : .none
+    }
+}

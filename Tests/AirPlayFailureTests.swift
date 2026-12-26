@@ -100,4 +100,13 @@ final class AirPlayFailureTests: XCTestCase {
                        "stream relayed through this Mac, converted video")
         XCTAssertEqual(F.streamKind(originalOnly: false, relayed: false, directPlay: true, converted: false), "server stream, the file itself")
     }
+
+    /// Nothing is drawn under the error card
+    func testErrorStandsAlone() {
+        XCTAssertEqual(PlayerStateOverlay.pick(error: "x", pip: false, airPlay: true), .none)
+        XCTAssertEqual(PlayerStateOverlay.pick(error: "x", pip: true, airPlay: false), .none)
+        XCTAssertEqual(PlayerStateOverlay.pick(error: "", pip: true, airPlay: true), .pictureInPicture)
+        XCTAssertEqual(PlayerStateOverlay.pick(error: "", pip: false, airPlay: true), .airPlay)
+        XCTAssertEqual(PlayerStateOverlay.pick(error: "", pip: false, airPlay: false), .none)
+    }
 }
