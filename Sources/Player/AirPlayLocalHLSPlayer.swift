@@ -39,7 +39,8 @@ extension PlayerModel {
         }
         guard gen == startGen else { return nil }
         // HDR: only the original, not the conversion Jellyfin offers next to it with a label no 4K video can have
-        let text = (OriginalVariant.usable ? OriginalVariant.filter(served, base: u) : nil) ?? served
+        let only = (OriginalVariant.usable ? OriginalVariant.filter(served, base: u) : nil) ?? served
+        let text = airPlayBare ? AirPlayFailure.bareMaster(only) : only
         dlog("airplay: offered to the TV: \(AirPlayFailure.offered(text))")
         var dur = Double(req.item.RunTimeTicks ?? 0) / 10_000_000
         if dur <= 0, let v = AirPlayHLS.firstVariant(text), let vu = URL(string: AirPlayHLS.absolute(v, base: u)),
@@ -133,7 +134,7 @@ extension PlayerModel {
     /// The server stream `u` relayed through this Mac (nil: the relay couldn't start).
     func airPlayRelayURL(_ emby: Emby, server u: URL) async -> URL? {
         await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby),
-                                                   originalOnly: OriginalVariant.usable)
+                                                   originalOnly: OriginalVariant.usable, bare: airPlayBare)
     }
 
     /// AirPlay started or ended on a stream that isn't on the matching path yet: restart at the position, so the TV

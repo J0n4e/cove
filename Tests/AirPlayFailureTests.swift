@@ -142,4 +142,19 @@ final class AirPlayFailureTests: XCTestCase {
         let m = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"hvc1\"\nhttps://s/main.m3u8?ApiKey=secret\n"
         XCTAssertEqual(F.offered(m), "BANDWIDTH=1,CODECS=\"hvc1\"")
     }
+
+    func testTheOriginalIsOfferedOnceMoreWithABareMaster() {
+        XCTAssertTrue(F.tryBareMaster(refused: true, relayed: true, converted: false, triedBare: false))
+        XCTAssertFalse(F.tryBareMaster(refused: true, relayed: true, converted: false, triedBare: true))
+        XCTAssertFalse(F.tryBareMaster(refused: true, relayed: true, converted: true, triedBare: false))
+        XCTAssertFalse(F.tryBareMaster(refused: true, relayed: false, converted: false, triedBare: false))
+        XCTAssertFalse(F.tryBareMaster(refused: false, relayed: true, converted: false, triedBare: false))
+    }
+
+    func testBareMasterKeepsLinksSubtitlesAndHDR() {
+        let sdr = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=43922152,AVERAGE-BANDWIDTH=43922152,VIDEO-RANGE=SDR,CODECS=\"hvc1.2.4.L150.B0,ac-3\",RESOLUTION=3840x2160,FRAME-RATE=23.976,SUBTITLES=\"subs\"\nmain.m3u8?a=1\n"
+        XCTAssertEqual(F.bareMaster(sdr), "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=15000000,SUBTITLES=\"subs\"\nmain.m3u8?a=1\n")
+        let hdr = "#EXT-X-STREAM-INF:BANDWIDTH=1,VIDEO-RANGE=PQ,CODECS=\"hvc1,ac-3\""
+        XCTAssertEqual(F.bareMaster(hdr), "#EXT-X-STREAM-INF:BANDWIDTH=15000000,VIDEO-RANGE=PQ")
+    }
 }

@@ -83,6 +83,27 @@ enum AirPlayFailure {
     /// The bitrate limit that goes with it: plenty for 1080p.
     nonisolated static let conversionBitrate = 20_000_000
 
+    /// The TV refused the original after reading only its master playlist, also a correctly labelled 4K one without HDR
+    /// (owner's log). So the same original is offered once more before anything is converted, in a master that names no
+    /// size, codec or frame rate and a modest bandwidth: the device then has to look at the video itself.
+    nonisolated static func tryBareMaster(refused: Bool, relayed: Bool, converted: Bool, triedBare: Bool) -> Bool {
+        refused && relayed && !converted && !triedBare
+    }
+
+    /// `master` with every stream line cut down to its bandwidth, its links to audio and subtitles, and HDR.
+    nonisolated static func bareMaster(_ master: String) -> String {
+        master.components(separatedBy: "\n").map { l in
+            guard l.hasPrefix("#EXT-X-STREAM-INF:") else { return l }
+            let kept = AirPlayHLS.splitAttrs(String(l.dropFirst("#EXT-X-STREAM-INF:".count))).filter { a in
+                a.hasPrefix("AUDIO=") || a.hasPrefix("SUBTITLES=") || a.hasPrefix("VIDEO-RANGE=PQ") || a.hasPrefix("VIDEO-RANGE=HLG")
+            }
+            return "#EXT-X-STREAM-INF:" + (["BANDWIDTH=\(bareBandwidth)"] + kept).joined(separator: ",")
+        }.joined(separator: "\n")
+    }
+
+    /// What the 1080p films the TV plays are listed with, roughly.
+    nonisolated static let bareBandwidth = 15_000_000
+
     /// The streams a master playlist offers, for the log (its tag lines hold no links).
     nonisolated static func offered(_ master: String) -> String {
         master.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("#EXT-X-STREAM-INF:") }
