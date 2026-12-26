@@ -97,7 +97,7 @@ final class PlayerModel: ObservableObject {
     /// The running stream copies the video and started mid-file (its picture can be a GOP off the clock).
     private(set) var streamCopiedMidFile = false
     /// The server was asked to convert the video: its segments are exactly where the playlist says
-    private var videoConverted = false
+    private(set) var videoConverted = false
     private var failObs: NSObjectProtocol?
     private var retrying = false
     /// The start whose failure is already being handled (`playbackFailed`)
@@ -551,6 +551,7 @@ final class PlayerModel: ObservableObject {
                     guard let self, gen == self.startGen, self.player?.currentItem === i else { return }
                     self.isReady = true
                     self.dlog("start: stream ready \(String(format: "%.1f", Date().timeIntervalSince(self.playT0)))s after play, \(self.loadInfo)")
+                    self.noteAirPlayAccepted()
                     self.selectInStream(i, gen: gen); self.selectAirPlayLocal(i, gen: gen)
                     if self.resumeTarget <= 0 { self.syncPreroll() }   // SyncPlay timing
                     if self.resumeTarget > 0 {
@@ -692,7 +693,8 @@ final class PlayerModel: ObservableObject {
         dlog("playback failed (\(how)): \(info)")
         coveLog.error("Playback failed (\(how, privacy: .public)): \(info, privacy: .public)")
         // Before a subtitle is burned in or anything converted: the same original with a bare master
-        let bareTried = AirPlayFailure.triedSincePick(at: airPlayBareAt, lastPick: AirPlayMenu.lastOpened) ? airPlayBare : 0
+        let bareTried = AirPlayFailure.triedSincePick(at: airPlayBareAt, lastPick: AirPlayMenu.lastOpened) ? airPlayBare : airPlayBareNow
+        if why.refusedByAirPlay, airPlayActive { Self.airPlayBareWorked[airPlayBareKey] = nil }
         let bareNext = AirPlayFailure.nextBare(tried: bareTried, hdr: sourceIsHDR)
         if airPlayActive, AirPlayFailure.tryBareMaster(refused: why.refusedByAirPlay, relayed: airPlayRelayed, converted: videoConverted || directPlaySession,
                                         triedBare: bareNext == 0) {
