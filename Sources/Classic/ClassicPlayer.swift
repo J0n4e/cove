@@ -688,7 +688,8 @@ struct ClassicPlayerView: View {
     @ViewBuilder var retryButton: some View {
         if classic {
             Button { Task { await model.retryTranscoded(emby) } } label: {
-                Label("Retry with transcoding", systemImage: "arrow.clockwise").classicGlassPill(size: 40, iconOnly: false)
+                // (after AirPlay refused the film it tries the original quality again, not a conversion)
+                Label(model.airPlayRefused ? "Try again" : "Retry with transcoding", systemImage: "arrow.clockwise").classicGlassPill(size: 40, iconOnly: false)
             }.buttonStyle(HoverButton())
         } else {
             Button("Retry with transcoding") { Task { await model.retryTranscoded(emby) } }.buttonStyle(GlassButtonStyle(.secondary))
@@ -1009,9 +1010,13 @@ extension ClassicPlayerView {
     }
 
     /// Over the video: picture in picture, or AirPlay ("Playing on <device>": the picture is on the TV).
+    /// Nothing while an error is shown: its card would be drawn over this one.
     @ViewBuilder var videoStateOverlay: some View {
-        if model.pipActive { classicPipPlaceholder }
-        else if model.airPlayActive { AirPlayPlayingCard(item: item, device: model.airPlayDevice) }
+        switch PlayerStateOverlay.pick(error: model.error, pip: model.pipActive, airPlay: model.airPlayActive) {
+        case .none: EmptyView()
+        case .pictureInPicture: classicPipPlaceholder
+        case .airPlay: AirPlayPlayingCard(item: item, device: model.airPlayDevice)
+        }
     }
 
     var classicPipPlaceholder: some View {

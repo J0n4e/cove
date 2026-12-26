@@ -133,9 +133,9 @@ extension PlayerModel {
     }
 
     /// AirPlay started or ended on a stream that isn't on the matching path yet: restart at the position, so the TV
-    /// plays through the relay (or the Mac straight from the server again).
-    func applyAirPlayRelay() async {
-        guard airPlayActive != airPlayRelayed, currentRequest != nil, player != nil else { return }
+    /// plays through the relay (or the Mac straight from the server again). `force`: even without a relay to leave.
+    func applyAirPlayRelay(force: Bool = false) async {
+        guard force || airPlayActive != airPlayRelayed, currentRequest != nil, player != nil else { return }
         if !airPlayActive, airPlayRestartInProgress { return }
         dlog(airPlayActive ? "airplay: stream moves to the relay through this Mac" : "airplay: ended: stream straight from the server again")
         await restartKeepingPosition { _ in }

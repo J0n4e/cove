@@ -218,6 +218,8 @@ enum AirPlayPicker {
 @MainActor
 enum AirPlayMenu {
     private static var openedAt: Date?
+    /// When the menu was last opened (AirPlayFailure.triedSincePick)
+    private(set) static var lastOpened: Date?
     private static var observers: [NSObjectProtocol] = []
     nonisolated static let maxOpen: TimeInterval = 60
 
@@ -227,7 +229,7 @@ enum AirPlayMenu {
     static var open: Bool { isOpen(openedAt: openedAt, now: Date()) }
 
     static func opened(picker: AVRoutePickerView, expected: AVPlayer?) {
-        openedAt = Date()
+        openedAt = Date(); lastOpened = openedAt
         let p = picker.player
         DebugLog.write("airplay: menu opened (picker player \(p == nil ? "none" : "set"), matches=\(p != nil && p === expected), allowsExternalPlayback=\(p?.allowsExternalPlayback ?? false), picker player \(AirPlayPicker.shortId(p)), playing \(AirPlayPicker.shortId(expected)))")
         if observers.isEmpty {

@@ -72,8 +72,8 @@ private struct StatsDayCard: View {
     }
 }
 
-/// One title played that day: a 2:3 poster (episodes show their series' poster) with the device + method in a
-/// corner, the title, and one grey line "S2:E4 · 20:15 · 45 min". Click opens the played item.
+/// One title played that day: a 2:3 poster (episodes show their series' poster) with the device + method at the top
+/// left (the bottom can hold a ratings strip that is part of the picture), ×N at the top right, the title, and one grey line "S2:E4 · 20:15 · 45 min". Click opens the played item.
 private struct StatsHistoryTile: View {
     @EnvironmentObject var emby: Emby
     let card: StatsHistoryCard
@@ -99,7 +99,7 @@ private struct StatsHistoryTile: View {
                                 .padding(.horizontal, Glass3DTokens.Space.s).frame(height: 20).background(Capsule().fill(.black.opacity(0.6))).padding(Glass3DTokens.Space.s)
                         }
                     }
-                    .overlay(alignment: .bottomTrailing) { StatsTileBadge(play: play).padding(Glass3DTokens.Space.s) }
+                    .overlay(alignment: .topLeading) { StatsTileBadge(play: play).padding(Glass3DTokens.Space.s) }
                     .g3Shadow(Glass3DTokens.shadowMedium)
                     .modifier(HoverLift(hover: hover))
                 Text(play.displayTitle).cvFont(Glass3DTokens.Text.meta + 1).lineLimit(2)
