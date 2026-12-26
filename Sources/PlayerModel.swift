@@ -169,6 +169,9 @@ final class PlayerModel: ObservableObject {
     var airPlayTriedAt: Date?
     /// The server converted the film for the device since then: not again without a new pick
     var airPlayConvertedAt: Date?
+    /// The original is offered with a bare master playlist (AirPlayFailure.tryBareMaster); when that was first tried
+    var airPlayBare = false
+    var airPlayBareAt: Date?
     /// A failure showed that a device was picked before AVPlayer reported the route: waiting for it since then
     var airPlayAdoptedAt: Date?
     /// The error on screen says the AirPlay device refused the film
@@ -283,7 +286,7 @@ final class PlayerModel: ObservableObject {
             emby.noteSubtitleStreams(req.item.id, src?.Id ?? req.sourceId, src?.MediaStreams ?? [])
             if metaFor != req.item.id {
                 metaFor = req.item.id
-                forceTranscode = false; forcedForAirPlay = false; airPlayTriedAt = nil; airPlayConvertedAt = nil
+                forceTranscode = false; forcedForAirPlay = false; airPlayTriedAt = nil; airPlayConvertedAt = nil; airPlayBare = false; airPlayBareAt = nil
                 // A server that left the subtitle out of its stream once (Emby) won't have it next time either:
                 // go straight to the download path, so a resume re-encodes and the cues stay in sync (owner)
                 inStreamUnsupported = Self.hlsSubsMissing.contains(emby.server)
@@ -387,7 +390,15 @@ final class PlayerModel: ObservableObject {
             dlog("resume: \(ResumeStrategy.logLine(reencode: resumeReencode, forceTranscode: forceTranscode, coveDrawnSub: coveDrawn && !emby.isJellyfin)), seek in whole-file playlist to \(fmt(pendingSeek)), start offset 0 s (strategy: \(ResumeStrategy.name))")
         }
         // A 4K HEVC video passes through unchanged when the screen can show it (HDR needs an HDR screen)
-        let passHEVC = sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR)
+        let canPassHEVC = sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR)
+        // A conversion for an AirPlay device: 1080p H.264, never 4K (AirPlayFailure.conversionWidth)
+        let sourceWidth = (streams.first { $0.`Type` == "Video" })?.Width
+        let tvWidth = AirPlayFailure.conversionWidth(
+            airPlay: airPlayActive, converts: forceTranscode || (sourceIsHEVC && !canPassHEVC) || resumeReencode || req.sub != nil
+                || req.burnIn || (req.maxBitrate ?? 0) > 0, sourceWidth: sourceWidth)
+        let passHEVC = canPassHEVC && tvWidth == nil
+        if let w = tvWidth { dlog("airplay: converted for the device at \(w) wide, H.264") }
+        let convertWidth = [Self.screenWidth, tvWidth].compactMap { $0 }.min()
         if sourceIsHEVC { dlog("HEVC source (\(sourceIsHDR ? "HDR" : "SDR"), screen \(Self.screenIsHDR ? "HDR" : "SDR")): \(passHEVC ? "fMP4 pass-through" : "converted")") }
         // The server must convert the video when HEVC can't pass through (HDR on an SDR screen) or after a
         // failure; the retry also goes back to stereo AAC, the proven audio (risk control for the audio copy).
@@ -402,15 +413,15 @@ final class PlayerModel: ObservableObject {
             req.maxBitrate = c
         }
         // In a group every Mac loads at once: a video the server converts anyway takes less data (never a copied one)
-        let sourceWidth = (streams.first { $0.`Type` == "Video" })?.Width
         let converts = (sourceIsHEVC && !passHEVC) || resumeReencode || req.sub != nil
         let pictureWidth = [sourceWidth, Self.screenWidth].compactMap { $0 }.min()
         let groupLimit = Emby.groupConversionLimit(
             inGroup: emby.syncPlay.group.isActive, converts: converts, userQuality: userQuality, width: pictureWidth)
         if let g = groupLimit { dlog("SyncPlay: the server converts the video, at most \(g / 1_000_000) Mbps in a group") }
         var resolved = await emby.resolveStream(req, direct: direct && !forceTranscode, reencode: resumeReencode,
-                                                hevc: passHEVC, maxWidth: Self.screenWidth,
-                                                convert: mustConvert, safeAudio: forceTranscode, groupLimit: groupLimit)
+                                                hevc: passHEVC, maxWidth: convertWidth,
+                                                convert: mustConvert, safeAudio: forceTranscode,
+                                                groupLimit: [groupLimit, tvWidth.map { _ in AirPlayFailure.conversionBitrate }].compactMap { $0 }.min())
         // Busy server (Insight), quality on Auto and the video still needs converting: start lower
         let busyAudio = (audioStreams.first { $0.Index == req.audio } ?? audioStreams.first { $0.IsDefault == true }
                          ?? audioStreams.first)?.Codec
@@ -680,6 +691,13 @@ final class PlayerModel: ObservableObject {
         let how = "\(session?.method ?? "?")\(sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR) ? ", HEVC fMP4" : "")"
         dlog("playback failed (\(how)): \(info)")
         coveLog.error("Playback failed (\(how, privacy: .public)): \(info, privacy: .public)")
+        // Before a subtitle is burned in or anything converted: the same original with a bare master
+        if airPlayActive, AirPlayFailure.tryBareMaster(refused: why.refusedByAirPlay, relayed: airPlayRelayed, converted: videoConverted || directPlaySession,
+                                        triedBare: AirPlayFailure.triedSincePick(at: airPlayBareAt, lastPick: AirPlayMenu.lastOpened)) {
+            failedGen = gen; airPlayBare = true; airPlayBareAt = Date()
+            moveToAirPlay(gen: gen, why: "original quality, bare master playlist")
+            return
+        }
         if airPlayLocalFailed(gen: gen) { failedGen = gen; return }   // local AirPlay HLS: server burn-in once instead
         if airPlayStandIn, !airPlayActive, !why.refusedByAirPlay { failedGen = gen; endStandIn("the ordinary stream failed"); return }
         if airPlayFailed(why, gen: gen) { failedGen = gen; return }
@@ -761,7 +779,7 @@ final class PlayerModel: ObservableObject {
     /// route is still up, else on this Mac.
     private func tryAgainAfterAirPlay(_ r: PlayRequest) async {
         dlog("airplay: trying again in the original quality (route active=\(airPlayActive))")
-        airPlayTriedAt = nil; airPlayConvertedAt = nil
+        airPlayTriedAt = nil; airPlayConvertedAt = nil; airPlayBare = false; airPlayBareAt = nil
         if forcedForAirPlay { forceTranscode = false; forcedForAirPlay = false }
         Self.airPlayLocalFailedItems.remove(r.item.id)
         let burned = airPlayBurned

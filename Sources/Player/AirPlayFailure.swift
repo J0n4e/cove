@@ -74,6 +74,42 @@ enum AirPlayFailure {
         return s
     }
 
+    /// The width a video is converted to for an AirPlay device; nil: no change. Jellyfin labels a 4K conversion H.264 level
+    /// 4.1 (avc1.424029), which ends at about 1080p, and the TV refused it after reading only that label (owner's log).
+    nonisolated static func conversionWidth(airPlay: Bool, converts: Bool, sourceWidth: Int?) -> Int? {
+        airPlay && converts && (sourceWidth ?? 0) > 1920 ? 1920 : nil
+    }
+
+    /// The bitrate limit that goes with it: plenty for 1080p.
+    nonisolated static let conversionBitrate = 20_000_000
+
+    /// The TV refused the original after reading only its master playlist, also a correctly labelled 4K one without HDR
+    /// (owner's log). So the same original is offered once more before anything is converted, in a master that names no
+    /// size, codec or frame rate and a modest bandwidth: the device then has to look at the video itself.
+    nonisolated static func tryBareMaster(refused: Bool, relayed: Bool, converted: Bool, triedBare: Bool) -> Bool {
+        refused && relayed && !converted && !triedBare
+    }
+
+    /// `master` with every stream line cut down to its bandwidth, its links to audio and subtitles, and HDR.
+    nonisolated static func bareMaster(_ master: String) -> String {
+        master.components(separatedBy: "\n").map { l in
+            guard l.hasPrefix("#EXT-X-STREAM-INF:") else { return l }
+            let kept = AirPlayHLS.splitAttrs(String(l.dropFirst("#EXT-X-STREAM-INF:".count))).filter { a in
+                a.hasPrefix("AUDIO=") || a.hasPrefix("SUBTITLES=") || a.hasPrefix("VIDEO-RANGE=PQ") || a.hasPrefix("VIDEO-RANGE=HLG")
+            }
+            return "#EXT-X-STREAM-INF:" + (["BANDWIDTH=\(bareBandwidth)"] + kept).joined(separator: ",")
+        }.joined(separator: "\n")
+    }
+
+    /// What the 1080p films the TV plays are listed with, roughly.
+    nonisolated static let bareBandwidth = 15_000_000
+
+    /// The streams a master playlist offers, for the log (its tag lines hold no links).
+    nonisolated static func offered(_ master: String) -> String {
+        master.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("#EXT-X-STREAM-INF:") }
+            .map { String($0.dropFirst("#EXT-X-STREAM-INF:".count)) }.joined(separator: " | ")
+    }
+
     /// The stream only this Mac can open must be gone BEFORE a device is picked: picked while it played, the route came up
     /// broken and refused every later stream too (owner's logs; a film with an ordinary stream worked). So opening the
     /// AirPlay menu puts the server's ordinary stream in its place. Not in a group, which drives the player itself.

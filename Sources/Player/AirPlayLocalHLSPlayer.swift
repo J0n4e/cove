@@ -34,10 +34,14 @@ extension PlayerModel {
         var r = URLRequest(url: u)
         r.timeoutInterval = 30
         guard let (d, resp) = try? await Net.session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
-              let text = String(data: d, encoding: .utf8) else {
+              let served = String(data: d, encoding: .utf8) else {
             dlog("airplay: local HLS: the server's master playlist didn't load"); return nil
         }
         guard gen == startGen else { return nil }
+        // HDR: only the original, not the conversion Jellyfin offers next to it with a label no 4K video can have
+        let only = (OriginalVariant.usable ? OriginalVariant.filter(served, base: u) : nil) ?? served
+        let text = airPlayBare ? AirPlayFailure.bareMaster(only) : only
+        dlog("airplay: offered to the TV: \(AirPlayFailure.offered(text))")
         var dur = Double(req.item.RunTimeTicks ?? 0) / 10_000_000
         if dur <= 0, let v = AirPlayHLS.firstVariant(text), let vu = URL(string: AirPlayHLS.absolute(v, base: u)),
            let (vd, _) = try? await Net.session.data(from: vu), let vt = String(data: vd, encoding: .utf8) {
@@ -129,7 +133,8 @@ extension PlayerModel {
 
     /// The server stream `u` relayed through this Mac (nil: the relay couldn't start).
     func airPlayRelayURL(_ emby: Emby, server u: URL) async -> URL? {
-        await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby))
+        await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby),
+                                                   originalOnly: OriginalVariant.usable, bare: airPlayBare)
     }
 
     /// AirPlay started or ended on a stream that isn't on the matching path yet: restart at the position, so the TV
