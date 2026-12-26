@@ -319,13 +319,13 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Relays one server link (a whole stream without Cove's subtitle: HLS master or a Direct Play file) and
     /// returns its local link. nil: couldn't start.
     func serveRelay(_ upstream: URL, server: URL?, auth: [String: String], host: String? = nil,
-                    owner: String = "airplay") async -> URL? {
+                    owner: String = "airplay", originalOnly: Bool = false) async -> URL? {
         guard let base = await startRelay(server: server, auth: auth, host: host, owner: owner) else { return nil }
         let (link, code): (String?, String) = queue.sync { (relay?.link(upstream, base: base), relay?.code ?? "") }
         guard let link, let u = URL(string: link) else { return nil }
         // An HLS stream: its master and variants are fetched now, before the TV gets the link
         if upstream.pathExtension.lowercased() == "m3u8" {
-            await prefetchRelayPlaylists(AirPlayRelay.relayIds(in: link, base: base, code: code), code: code)
+            await prefetchRelayPlaylists(AirPlayRelay.relayIds(in: link, base: base, code: code), code: code, originalOnly: originalOnly)
         }
         return u
     }
@@ -333,7 +333,8 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Fetches the playlists the TV asks for first (`ids`, then the variants of any master among them), rewrites
     /// them and keeps the ones that don't change (masters, VOD media playlists) in memory. Failures only cost the
     /// head start: the TV's request is then relayed live as before. Each fetch is logged (kind, status, size, time).
-    private func prefetchRelayPlaylists(_ ids: [String], code: String) async {
+    /// `originalOnly`: an HDR master is handed on without the conversions offered next to the original.
+    private func prefetchRelayPlaylists(_ ids: [String], code: String, originalOnly: Bool = false) async {
         var todo = ids, depth = 0
         while !todo.isEmpty, depth < 2 {
             var next: [String] = []
@@ -350,8 +351,10 @@ final class CastSubtitleServer: @unchecked Sendable {
                 do {
                     let (d, resp) = try await Net.session.data(for: r)
                     status = (resp as? HTTPURLResponse)?.statusCode; bytes = d.count
-                    if status == 200, let text = String(data: d, encoding: .utf8), let kind = AirPlayRelay.kind(of: text) {
+                    if status == 200, let served = String(data: d, encoding: .utf8), let kind = AirPlayRelay.kind(of: served) {
                         let final = resp.url ?? url
+                        let text = (originalOnly && kind == .master ? OriginalVariant.filter(served, base: final) : nil) ?? served
+                        if originalOnly, kind == .master { DebugLog.write("airplay: offered to the TV: \(AirPlayFailure.offered(text))") }
                         let body: String? = queue.sync {
                             guard var t = relay, t.code == code else { return nil }
                             let b = relayBase

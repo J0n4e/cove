@@ -129,4 +129,17 @@ final class AirPlayFailureTests: XCTestCase {
         XCTAssertTrue(F.timeoutMessage(airPlay: true).contains("AirPlay device"))
         XCTAssertTrue(F.timeoutMessage(airPlay: false).contains("server"))
     }
+
+    func testConversionForTheDeviceIsAtMost1080p() {
+        XCTAssertEqual(F.conversionWidth(airPlay: true, converts: true, sourceWidth: 3840), 1920)
+        XCTAssertNil(F.conversionWidth(airPlay: true, converts: false, sourceWidth: 3840))   // the original stays 4K
+        XCTAssertNil(F.conversionWidth(airPlay: false, converts: true, sourceWidth: 3840))
+        XCTAssertNil(F.conversionWidth(airPlay: true, converts: true, sourceWidth: 1920))
+        XCTAssertNil(F.conversionWidth(airPlay: true, converts: true, sourceWidth: nil))
+    }
+
+    func testOfferedStreamsAreLoggedWithoutLinks() {
+        let m = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"hvc1\"\nhttps://s/main.m3u8?ApiKey=secret\n"
+        XCTAssertEqual(F.offered(m), "BANDWIDTH=1,CODECS=\"hvc1\"")
+    }
 }

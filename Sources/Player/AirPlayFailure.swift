@@ -74,6 +74,21 @@ enum AirPlayFailure {
         return s
     }
 
+    /// The width a video is converted to for an AirPlay device; nil: no change. Jellyfin labels a 4K conversion H.264 level
+    /// 4.1 (avc1.424029), which ends at about 1080p, and the TV refused it after reading only that label (owner's log).
+    nonisolated static func conversionWidth(airPlay: Bool, converts: Bool, sourceWidth: Int?) -> Int? {
+        airPlay && converts && (sourceWidth ?? 0) > 1920 ? 1920 : nil
+    }
+
+    /// The bitrate limit that goes with it: plenty for 1080p.
+    nonisolated static let conversionBitrate = 20_000_000
+
+    /// The streams a master playlist offers, for the log (its tag lines hold no links).
+    nonisolated static func offered(_ master: String) -> String {
+        master.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("#EXT-X-STREAM-INF:") }
+            .map { String($0.dropFirst("#EXT-X-STREAM-INF:".count)) }.joined(separator: " | ")
+    }
+
     /// The stream only this Mac can open must be gone BEFORE a device is picked: picked while it played, the route came up
     /// broken and refused every later stream too (owner's logs; a film with an ordinary stream worked). So opening the
     /// AirPlay menu puts the server's ordinary stream in its place. Not in a group, which drives the player itself.
