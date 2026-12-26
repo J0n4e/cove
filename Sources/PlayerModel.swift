@@ -113,6 +113,8 @@ final class PlayerModel: ObservableObject {
     /// This film's stream brought no subtitle rendition once: later tracks are downloaded instead
     var inStreamUnsupported = false
     var embyRef: Emby? { emby }
+    /// The server's link of the running stream (never logged: it holds the token)
+    var streamURL: URL? { session?.url }
     /// Open players (weak), so Look for new subtitles can reload the cues of one playing the scanned item
     static let live = NSHashTable<PlayerModel>.weakObjects()
     /// The track Cove draws itself is one of `itemIds`: note the fresh track identities and download its cues
@@ -156,6 +158,11 @@ final class PlayerModel: ObservableObject {
     var airPlayRelayed = false
     /// The running stream is the playlist with only the original video, which no AirPlay device can open
     private(set) var playsOriginalOnly = false
+    /// The ordinary stream plays instead of it because the AirPlay menu is open (AirPlayFailure.needsStandIn)
+    var airPlayStandIn = false
+    var airPlayStandInRun = 0
+    /// The player the AirPlay menu belongs to
+    static weak var airPlayMenuModel: PlayerModel?
     /// The start whose stream is about to be replaced by one for AirPlay: its failure doesn't matter any more
     var airPlayMoveGen: Int?
     /// When the film last went the normal AirPlay way (AirPlayFailure.triedSincePick)
@@ -473,7 +480,13 @@ final class PlayerModel: ObservableObject {
         }
         // HDR passed through by Jellyfin: hide the converted stream it offers next to the original (OriginalVariant.swift)
         var original: AVURLAsset?
-        if OriginalVariant.usable, passHEVC, sourceIsHDR, emby.isJellyfin, playURL == u, !airPlayActive, u.path.lowercased().hasSuffix("master.m3u8"), current(),
+        let wantsOriginal = OriginalVariant.usable && passHEVC && sourceIsHDR && emby.isJellyfin && playURL == u && !airPlayActive
+            && u.path.lowercased().hasSuffix("master.m3u8")
+        // An AirPlay device is being picked right now: the ordinary stream until that is decided
+        let standIn = AirPlayFailure.needsStandIn(originalOnly: wantsOriginal, airPlayActive: airPlayActive,
+                                                  inGroup: emby.syncPlay.group.isInGroup) && AirPlayPicker.picking
+        if standIn { dlog("airplay: a device is being picked: starting with the server's ordinary stream") }
+        if wantsOriginal, !standIn, current(),
            let (d, _) = try? await Net.session.data(from: u),
            let m = OriginalVariant.filter(String(decoding: d, as: UTF8.self), base: u) {
             original = OriginalVariant.asset(m)
@@ -488,6 +501,8 @@ final class PlayerModel: ObservableObject {
         }
         session = ps
         playsOriginalOnly = original != nil
+        airPlayStandIn = standIn
+        if standIn { watchStandIn() }
         syncUnlimited = Self.unlimited(converts: converts && method != PlayMethod.directPlay, groupLimit: groupLimit, userQuality: userQuality,
                                        bitrate: Emby.videoBitrate(u.absoluteString), width: pictureWidth)
         if carried != nil { carried = nil; reportedStart = true; adopted = true }   // a jump: same playback
@@ -593,8 +608,9 @@ final class PlayerModel: ObservableObject {
         let limit = Self.openLimit(group: syncGroupMode)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(limit))
-            guard let self, gen == self.startGen, !self.isReady, self.error.isEmpty else { return }
-            self.error = "The server didn't start the video. Try again, or choose a lower quality."
+            guard let self, gen == self.startGen, !self.isReady, self.error.isEmpty, !self.airPlayStandIn else { return }
+            if self.airPlayActive { self.airPlayRefused = true; self.dlog("airplay: the device didn't open the stream in \(Int(limit)) s (\(self.streamKind))") }
+            self.error = AirPlayFailure.timeoutMessage(airPlay: self.airPlayActive)
         }
     }
 
@@ -665,6 +681,7 @@ final class PlayerModel: ObservableObject {
         dlog("playback failed (\(how)): \(info)")
         coveLog.error("Playback failed (\(how, privacy: .public)): \(info, privacy: .public)")
         if airPlayLocalFailed(gen: gen) { failedGen = gen; return }   // local AirPlay HLS: server burn-in once instead
+        if airPlayStandIn, !airPlayActive, !why.refusedByAirPlay { failedGen = gen; endStandIn("the ordinary stream failed"); return }
         if airPlayFailed(why, gen: gen) { failedGen = gen; return }
         if Self.failureAction(.player, alreadyConverted: forceTranscode) == .retryConverted {
             dlog("retrying with the video converted by the server")
@@ -711,6 +728,13 @@ final class PlayerModel: ObservableObject {
             error = AirPlayFailure.message(code: why.text, refused: refused, hdr: sourceIsHDR, film: req?.item.`Type` == "Movie")
         }
         return true
+    }
+
+    /// The original-only item is about to be replaced: its failures no longer count.
+    func beginStandIn() {
+        obs = nil
+        if let f = failObs { NotificationCenter.default.removeObserver(f); failObs = nil }
+        playsOriginalOnly = false; airPlayStandIn = true
     }
 
     /// What went wrong: AVPlayer couldn't play the stream (item failed, or failed part-way), or the server
@@ -1111,6 +1135,7 @@ final class PlayerModel: ObservableObject {
 
     private func tick(_ t: Double) {
         if syncReopening != nil { return }   // a jump is loading: the clock shows where it goes
+        if airPlayStandIn, t < 0.5, lastGoodTime > 2 { return }   // the replaced item hasn't loaded yet
         // Published only when the shown second changes (the clock, the progress bar, Up next count in seconds):
         // setting it on every 0.2 s tick redrew the whole player 5 times a second. Seeks set it directly.
         if t.isFinite, Int(t) != Int(time) || abs(t - time) >= 1 { time = t }
@@ -1490,7 +1515,7 @@ final class PlayerModel: ObservableObject {
         debugTimer?.invalidate(); debugTimer = nil; pausedAt = nil
         keepAlive?.invalidate(); keepAlive = nil
         if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
-        airPlayObs = nil; playsOriginalOnly = false
+        airPlayObs = nil; playsOriginalOnly = false; airPlayStandIn = false
         let stashed = airPlayActive && player != nil
         if airPlayActive, let p = player { Self.stashAirPlay(p) }   // next episode / restart keeps the TV
         else if !Self.airPlayHandoffFresh { AirPlaySleep.set(false) }

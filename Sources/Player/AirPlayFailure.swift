@@ -74,6 +74,27 @@ enum AirPlayFailure {
         return s
     }
 
+    /// The stream only this Mac can open must be gone BEFORE a device is picked: picked while it played, the route came up
+    /// broken and refused every later stream too (owner's logs; a film with an ordinary stream worked). So opening the
+    /// AirPlay menu puts the server's ordinary stream in its place. Not in a group, which drives the player itself.
+    nonisolated static func needsStandIn(originalOnly: Bool, airPlayActive: Bool, inGroup: Bool) -> Bool {
+        originalOnly && !airPlayActive && !inGroup
+    }
+
+    /// Seconds after the menu closed in which the picked device may still come up.
+    nonisolated static let pickGrace: TimeInterval = 5
+
+    /// The menu closed and no device came: back to the original-only stream.
+    nonisolated static func standInOver(menuClosedFor: TimeInterval?, airPlayActive: Bool) -> Bool {
+        !airPlayActive && (menuClosedFor ?? 0) >= pickGrace
+    }
+
+    /// The stream didn't open in time.
+    nonisolated static func timeoutMessage(airPlay: Bool) -> String {
+        airPlay ? "The AirPlay device didn't start the video. Try again, or stop AirPlay and pick the device once more."
+            : "The server didn't start the video. Try again, or choose a lower quality."
+    }
+
     /// What was playing, for the log.
     nonisolated static func streamKind(originalOnly: Bool, relayed: Bool, directPlay: Bool, converted: Bool) -> String {
         let how = directPlay ? "the file itself" : converted ? "converted video" : "copied video"

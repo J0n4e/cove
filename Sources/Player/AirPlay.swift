@@ -64,12 +64,60 @@ extension PlayerModel {
 
     /// Watches the player's external playback (AirPlay video).
     func observeAirPlay(_ p: AVPlayer, gen: Int) {
+        Self.airPlayMenuModel = self
         p.allowsExternalPlayback = true
         // (usesExternalPlaybackWhileExternalScreenIsActive is iOS/tvOS only)
         airPlayObs = p.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { [weak self] p, _ in
             let on = p.isExternalPlaybackActive
             Task { @MainActor in self?.airPlayChanged(on, gen: gen) }
         }
+    }
+
+    /// The AirPlay menu opens for `p` (AirPlayMenu.opened): the ordinary stream replaces the original-only one in the same
+    /// AVPlayer, which the picker routes, at the same position (AirPlayFailure.needsStandIn).
+    static func airPlayMenuOpened(for p: AVPlayer?) {
+        guard let m = airPlayMenuModel, let p, m.player === p else { return }
+        if m.airPlayStandIn { m.watchStandIn(); return }
+        m.standInForAirPlay(p)
+    }
+
+    private func standInForAirPlay(_ p: AVPlayer) {
+        guard AirPlayFailure.needsStandIn(originalOnly: playsOriginalOnly, airPlayActive: airPlayActive,
+                                          inGroup: embyRef?.syncPlay.group.isInGroup ?? false),
+              let u = streamURL else { return }
+        let at = StartWaits.currentPosition(playerNow: now, lastGood: lastGoodTime)
+        dlog("airplay: menu opened on the original-only playlist: the server's ordinary stream takes its place at \(String(format: "%.2f", at)) s")
+        let it = AVPlayerItem(url: u)
+        if at > 0 { it.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in } }
+        beginStandIn()
+        p.replaceCurrentItem(with: it)
+        watchStandIn()
+    }
+
+    /// Waits for a device to come up; when the menu closes without one the original-only stream returns.
+    func watchStandIn() {
+        airPlayStandInRun += 1
+        let run = airPlayStandInRun, gen = startGen
+        Task { @MainActor [weak self] in
+            var closedAt: Date?
+            while true {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, run == self.airPlayStandInRun, gen == self.startGen, self.airPlayStandIn, !self.airPlayActive else { return }
+                if AirPlayPicker.picking { closedAt = nil; continue }
+                if closedAt == nil { closedAt = Date() }
+                if AirPlayFailure.standInOver(menuClosedFor: closedAt.map { Date().timeIntervalSince($0) }, airPlayActive: self.airPlayActive) {
+                    self.endStandIn("no device picked")
+                    return
+                }
+            }
+        }
+    }
+
+    func endStandIn(_ why: String) {
+        guard airPlayStandIn else { return }
+        dlog("airplay: \(why): back to the original-only stream")
+        airPlayStandIn = false; airPlayStandInRun += 1
+        reopenStream(at: StartWaits.currentPosition(playerNow: now, lastGood: lastGoodTime), solo: true)
     }
 
     private func airPlayChanged(_ on: Bool, gen: Int) {

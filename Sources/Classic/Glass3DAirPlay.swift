@@ -144,15 +144,19 @@ enum AirPlayPicker {
     private static var picker: AVRoutePickerView?
     private static var generation = 0
     private static let delegate = PickerDelegate()
+    /// The system menu is on screen
+    fileprivate(set) static var presenting = false
+    /// A device is being picked, or the film's page is about to open the menu
+    static var picking: Bool { presenting || AirPlayDetailStart.shared.holdsStart }
     /// Set when an AirPlay session ended: the next current() builds a new picker.
     private(set) static var needsRebuild = false
 
     final class PickerDelegate: NSObject, AVRoutePickerViewDelegate {
         func routePickerViewWillBeginPresentingRoutes(_ v: AVRoutePickerView) {
-            MainActor.assumeIsolated { DebugLog.write("airplay: picker will present routes (picker #\(AirPlayPicker.generation), player \(AirPlayPicker.shortId(v.player)))") }
+            MainActor.assumeIsolated { AirPlayPicker.presenting = true; DebugLog.write("airplay: picker will present routes (picker #\(AirPlayPicker.generation), player \(AirPlayPicker.shortId(v.player)))") }
         }
         func routePickerViewDidEndPresentingRoutes(_ v: AVRoutePickerView) {
-            MainActor.assumeIsolated { DebugLog.write("airplay: picker did end presenting routes (player \(AirPlayPicker.shortId(v.player)), external active=\(v.player?.isExternalPlaybackActive ?? false), audio route=\(AirPlayRoute.deviceName() ?? "this Mac"))") }
+            MainActor.assumeIsolated { AirPlayPicker.presenting = false; DebugLog.write("airplay: picker did end presenting routes (player \(AirPlayPicker.shortId(v.player)), external active=\(v.player?.isExternalPlaybackActive ?? false), audio route=\(AirPlayRoute.deviceName() ?? "this Mac"))") }
         }
     }
 
@@ -174,7 +178,7 @@ enum AirPlayPicker {
         v.isRoutePickerButtonBordered = false
         v.delegate = delegate
         generation += 1
-        needsRebuild = false
+        needsRebuild = false; presenting = false
         lastLogged = nil
         picker = v
         DebugLog.write("airplay: picker view created (#\(generation))")
@@ -237,6 +241,7 @@ enum AirPlayMenu {
                 MainActor.assumeIsolated { closed("menu closed") }
             })
         }
+        PlayerModel.airPlayMenuOpened(for: expected)
         // What the pick did, once the route had time to come up (audio-only AirPlay: sound moves, the picture stays;
         // macOS has no AVPlayer.externalPlaybackType, so the audio route tells it)
         for delay in [3.0, 8.0] {
