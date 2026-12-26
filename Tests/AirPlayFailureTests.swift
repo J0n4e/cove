@@ -109,4 +109,24 @@ final class AirPlayFailureTests: XCTestCase {
         XCTAssertEqual(PlayerStateOverlay.pick(error: "", pip: false, airPlay: true), .airPlay)
         XCTAssertEqual(PlayerStateOverlay.pick(error: "", pip: false, airPlay: false), .none)
     }
+
+    /// The original-only playlist goes before a device is picked, not after
+    func testStandInOnlyForTheOriginalOnlyStreamOutsideAGroup() {
+        XCTAssertTrue(F.needsStandIn(originalOnly: true, airPlayActive: false, inGroup: false))
+        XCTAssertFalse(F.needsStandIn(originalOnly: false, airPlayActive: false, inGroup: false))
+        XCTAssertFalse(F.needsStandIn(originalOnly: true, airPlayActive: true, inGroup: false))
+        XCTAssertFalse(F.needsStandIn(originalOnly: true, airPlayActive: false, inGroup: true))
+    }
+
+    func testStandInEndsOnlyAfterTheMenuClosedWithoutADevice() {
+        XCTAssertFalse(F.standInOver(menuClosedFor: nil, airPlayActive: false))
+        XCTAssertFalse(F.standInOver(menuClosedFor: 2, airPlayActive: false))
+        XCTAssertTrue(F.standInOver(menuClosedFor: 5, airPlayActive: false))
+        XCTAssertFalse(F.standInOver(menuClosedFor: 60, airPlayActive: true))
+    }
+
+    func testTimeoutBlamesTheRightSide() {
+        XCTAssertTrue(F.timeoutMessage(airPlay: true).contains("AirPlay device"))
+        XCTAssertTrue(F.timeoutMessage(airPlay: false).contains("server"))
+    }
 }
