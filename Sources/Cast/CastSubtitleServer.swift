@@ -553,40 +553,72 @@ final class CastSubtitleServer: @unchecked Sendable {
             return true
         }
         if kind == "segment", req.method == "GET", relayOwner != "cast", AirPlayRelay.range(head) == nil, relayAhead(id, code: table.code) {
-            let t0 = Date()
-            relayAheadConns[ObjectIdentifier(c)] = c
-            readAhead?.get(id) { [weak self] piece in
-                guard let self else { c.cancel(); return }
-                guard self.relay?.code == table.code, self.relayAheadConns[ObjectIdentifier(c)] != nil else { c.cancel(); return }
-                guard let piece else {   // couldn't be loaded ahead: streamed as before
-                    self.relayAheadConns[ObjectIdentifier(c)] = nil
-                    self.relayStream(c, req, head: head, upstream: upstream, kind: kind, from: from, n: n); return
-                }
-                var out = AirPlayRelay.streamHead(status: piece.status, upstream: piece.headers, length: piece.body.count)
-                out.append(piece.body)
-                let ready = Date().timeIntervalSince(t0)
-                c.send(content: out, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] err in
-                    c.cancel()
-                    self?.relayAheadConns[ObjectIdentifier(c)] = nil
-                    guard AirPlayRelay.shouldLog(kind: kind, count: n, failed: err != nil) else { return }
-                    DebugLog.write(AirPlayRelay.logLine(kind: "\(kind) #\(n)", from: from, status: piece.status, bytes: piece.body.count,
-                                                        seconds: Date().timeIntervalSince(t0),
-                                                        error: AirPlayRelay.errorCode(err),
-                                                        note: "waited \(String(format: "%.2f", ready)) s for the server", prefix: pfx))
-                })
-            }
+            serveAhead(id, c, req, head: head, upstream: upstream, kind: kind, from: from, n: n)
             return true
         }
         relayStream(c, req, head: head, upstream: upstream, kind: kind, from: from, n: n)
         return true
     }
 
+    /// A segment from the read-ahead: what is there goes out at once, the rest as it arrives from the server.
+    private func serveAhead(_ id: String, _ c: NWConnection, _ req: CastHTTP.Request, head: Data, upstream: URL,
+                            kind: String, from: String, n: Int) {
+        let key = ObjectIdentifier(c), code = relay?.code, pfx = relayLog, t0 = Date()
+        var first: Double?, bytes = 0, status = 200
+        func over(_ error: String?) {
+            guard relayAheadConns[key] != nil else { return }
+            relayAheadConns[key] = nil
+            relayLastDone = Date()
+            readAhead?.drop(key)
+            guard AirPlayRelay.shouldLog(kind: kind, count: n, failed: error != nil) else { return }
+            DebugLog.write(AirPlayRelay.logLine(kind: "\(kind) #\(n)", from: from, status: status, bytes: bytes,
+                                                seconds: Date().timeIntervalSince(t0), error: error,
+                                                note: first.map { "first byte after \(String(format: "%.2f", $0)) s" }, prefix: pfx))
+        }
+        relayAheadConns[key] = c
+        c.stateUpdateHandler = { st in   // (runs on `queue`, as the connection does)
+            switch st {
+            case .failed(let e): over(AirPlayRelay.errorCode(e)); c.cancel()
+            case .cancelled: over("cancelled")
+            default: break
+            }
+        }
+        readAhead?.get(id, key: key) { [weak self] e in
+            guard let self, self.relay?.code == code, self.relayAheadConns[key] != nil else { c.cancel(); return }
+            func send(_ d: Data) {
+                c.send(content: d, completion: .contentProcessed { err in
+                    if let err { over(AirPlayRelay.errorCode(err)); c.cancel() }
+                })
+            }
+            switch e {
+            case .head(let st, let h, let length):
+                status = st
+                first = Date().timeIntervalSince(t0)
+                send(AirPlayRelay.streamHead(status: st, upstream: h, length: length))
+            case .data(let d):
+                bytes += d.count
+                send(d)
+            case .end:
+                c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { err in
+                    over(AirPlayRelay.errorCode(err))
+                    c.cancel()
+                })
+            case .failed(let started):
+                if started { over("the server's answer broke off"); c.cancel(); return }
+                // Couldn't be loaded ahead: streamed as before
+                self.relayAheadConns[key] = nil
+                self.relayStream(c, req, head: head, upstream: upstream, kind: kind, from: from, n: n)
+            }
+        }
+    }
+
     /// Connections answered from the read-ahead, until their segment is sent
     private var relayAheadConns: [ObjectIdentifier: NWConnection] = [:]
 
     private func stopReadAhead() {
-        for c in relayAheadConns.values { c.cancel() }
+        let conns = relayAheadConns.values
         relayAheadConns = [:]
+        for c in conns { c.cancel() }
         readAhead?.stop(); readAhead = nil
     }
 
@@ -598,7 +630,8 @@ final class CastSubtitleServer: @unchecked Sendable {
                 guard let t = String(data: d, encoding: .utf8), AirPlayRelay.kind(of: t) == .media else { continue }
                 plan.add(AirPlayRelay.relayIds(in: t, base: relayBase, code: code))
             }
-            readAhead = AirPlayReadAhead(queue: queue, plan: plan) { [weak self] id in
+            let pfx = relayLog
+            readAhead = AirPlayReadAhead(queue: queue, plan: plan, log: { DebugLog.write("\(pfx): \($0)") }) { [weak self] id in
                 guard let self, let u = self.relay?.url(for: id) else { return nil }
                 return AirPlayRelay.upstreamRequest(u, server: self.relayServer, authHeaders: self.relayAuth, range: nil)
             }
