@@ -114,6 +114,7 @@ enum HelpTopics {
                         .text("A small badge on the circle's lower right shows the server you are on: the Jellyfin logo (purple-blue triangles) or the Emby logo (green with a white play mark). It turns grey when the server can't be reached. Point at the circle to see the server type, its name and your user name."),
                         .text("After you switch to another server, a short message \u{201C}Now on\u{201D} with the server's name appears at the bottom of the window."),
                         .bullets(["Your servers are listed with a dot: green is online. A ✓ marks the one you use now. Click another one to switch.",
+                                  "Drag the ≡ handle of a server up or down to change the order (with two or more servers). The sign-in screen and Settings → Servers follow it.",
                                   "Switch user… signs in a different user on the same server. Cove keeps both sign-ins, so the next switch is one click.",
                                   "Change picture… sets your user picture on the server."]),
                         .place("Profile circle → Servers / Switch user…"),

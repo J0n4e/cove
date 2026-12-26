@@ -78,8 +78,8 @@ struct FetcherListView: View {
     }
 }
 
-/// The ≡ handle with the open-hand cursor.
-private struct FetcherDragHandle: View {
+/// The ≡ handle with the open-hand cursor (also the servers in the profile menu).
+struct FetcherDragHandle: View {
     let size: CGFloat
     let active: Bool
     @State private var inside = false

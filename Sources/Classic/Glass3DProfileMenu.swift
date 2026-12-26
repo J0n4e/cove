@@ -93,11 +93,25 @@ enum ProfileActions {
 /// The glass profile menu (Glass3D): You · Servers · Users · Shortcuts · App · Sign out.
 struct Glass3DProfileMenu: View {
     static let width: CGFloat = 300
+    static let rowHeight: CGFloat = 28
+    static let rowSpacing: CGFloat = 2
+    static let handleSize: CGFloat = 20
     @EnvironmentObject var emby: Emby
     @ObservedObject private var profile = ProfileModel.shared
     @ObservedObject private var inbox = NotificationCenterStore.shared
     @AppStorage("accent") private var accentName = "red"
     @State private var others: [ProfileMenuInput.OtherUser] = []
+    /// A server being dragged: the order when the drag began (every new order is worked out from it) and where it is now.
+    private struct ServerDrag {
+        let id: String
+        let order: [String]
+        let from: Int
+        var to: Int
+    }
+    @State private var drag: ServerDrag?
+    /// Falls back to false however the drag ends, also when macOS cancels it (then onEnded isn't called).
+    @GestureState private var pressing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var input: ProfileMenuInput {
         ProfileMenuInput(name: profile.name, jellyfin: emby.isJellyfin, admin: profile.admin, hasPicture: profile.imageTag != nil,
@@ -120,18 +134,73 @@ struct Glass3DProfileMenu: View {
                 .map { .init(key: $0.key, name: $0.entry.user) }
             await profile.checkOnline(emby.servers)
         }
+        .onChange(of: pressing) { _, on in if !on { endDrag() } }
+        .onDisappear { endDrag() }
     }
 
     @ViewBuilder func section(_ s: ProfileSection, _ rows: [ProfileRow]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Self.rowSpacing) {
             switch s {
             case .you: youHeader
             case .servers: heading("SERVERS")
             case .users: heading("USERS")
             case .shortcuts, .app, .signOut: EmptyView()
             }
-            ForEach(rows) { r in row(r) }
+            ForEach(rows) { r in
+                row(r).overlay { serverHandle(r) }.zIndex(serverId(r) != nil && drag?.id == serverId(r) ? 1 : 0)
+            }
         }
+    }
+
+    // MARK: Server order
+
+    /// The server of a row that can be dragged (nil: another row, or the only server).
+    private func serverId(_ r: ProfileRow) -> String? {
+        guard ServerOrder.showsHandles(count: emby.servers.count), case .server(let id, _, _, _) = r else { return nil }
+        return id
+    }
+
+    /// The ≡ handle, left of the online dot. It lies over the row's button, not in it, so neither a click on it nor a
+    /// drag can switch the server; the invisible copy of the dot and the ✓ keeps it in the gap `row` leaves for it.
+    @ViewBuilder private func serverHandle(_ r: ProfileRow) -> some View {
+        if let id = serverId(r) {
+            HStack(spacing: Glass3DTokens.Space.m) {
+                Spacer(minLength: 0)
+                FetcherDragHandle(size: Self.handleSize, active: drag?.id == id)
+                    .onTapGesture {}   // a plain click on the handle does nothing
+                    .highPriorityGesture(serverDrag(id))
+                    .help("Drag to reorder")
+                HStack(spacing: Glass3DTokens.Space.m) { trailing(r) }.hidden()
+            }
+            .padding(.horizontal, Glass3DTokens.Space.l + Glass3DTokens.Space.xs)
+        }
+    }
+
+    private func serverDrag(_ id: String) -> some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .updating($pressing) { _, on, _ in on = true }
+            .onChanged { v in
+                if drag == nil {
+                    let order = emby.servers.map(\.id)
+                    if let from = order.firstIndex(of: id) { drag = ServerDrag(id: id, order: order, from: from, to: from) }
+                }
+                guard let d = drag, d.id == id else { return }
+                let to = LibraryOptionsEdit.dragTarget(from: d.from, translation: v.translation.height,
+                                                       step: Self.rowHeight + Self.rowSpacing, count: d.order.count)
+                guard to != d.to else { return }
+                drag?.to = to
+                withAnimation(Glass3DTokens.Motion.resolved(Glass3DTokens.Motion.fast, reduceMotion: reduceMotion)) {
+                    emby.servers = ServerOrder.arranged(emby.servers, by: ServerOrder.moved(d.order, from: d.from, to: to))
+                }
+            }
+            .onEnded { _ in endDrag() }
+    }
+
+    /// The new order is saved once, when the drag is over.
+    private func endDrag() {
+        guard let d = drag else { return }
+        drag = nil
+        if d.to != d.from { emby.saveServers() }
     }
 
     var youHeader: some View {
@@ -190,10 +259,11 @@ struct Glass3DProfileMenu: View {
                         .foregroundColor(r == .signOut ? Glass3DTokens.Status.danger : .white)
                 }
                 Spacer(minLength: 0)
+                if serverId(r) != nil { Color.clear.frame(width: Self.handleSize, height: 1) }   // serverHandle
                 trailing(r)
             }
             .foregroundColor(.white)
-            .padding(.horizontal, Glass3DTokens.Space.l).frame(height: 28)
+            .padding(.horizontal, Glass3DTokens.Space.l).frame(height: Self.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(PanelRowStyle(glass: true))
