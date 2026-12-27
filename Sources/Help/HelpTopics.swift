@@ -782,6 +782,10 @@ enum HelpTopics {
                         .text("A file that isn't UTF-8 (Windows-1250, ISO-8859-2) is read with its real encoding, so no letters are lost, and Save writes it back as UTF-8 through Bazarr; the summary then starts with \"The file was Windows-1250; it will be saved as UTF-8\". Bazarr's own fixes don't change a file's encoding (they write it back in the encoding it had), so they aren't needed for this."),
                         .text("Cove never saves damaged text: if the text it read already has lost letters (shown as �), Repair stops with \"The server can't read this file's characters — Cove won't save it\", and Save is refused when the result has fewer letters than the original."),
                     ]),
+                    HelpSection(heading: "No language in the file name", blocks: [
+                        .text("A file named Film.srt instead of Film.ro.srt shows ⚠ No language in the file name: the media server doesn't know its language, so the player calls it Track 2 or similar. Click Add .ro (or the code of that language). Cove saves the same text again through Bazarr, checks that the new file is there and complete, and then deletes the old one. If something isn't right, the old file stays."),
+                        .text("If Bazarr's own default fixes changed something in the text, the original is kept on this Mac and can be put back with Undo. The button isn't shown when a file of that language with the code in its name is already there."),
+                    ]),
                     HelpSection(heading: "What each fix does", blocks: [
                         .bullets(["Common fixes: spacing, punctuation and line breaks (Bazarr).",
                                   "OCR fixes: letters a text scanner misread, like l for I (Bazarr).",

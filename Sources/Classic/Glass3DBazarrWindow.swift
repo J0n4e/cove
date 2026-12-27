@@ -224,6 +224,61 @@ final class BazarrWindowModel: ObservableObject {
         perform(s.id, .delete, BazarrAPI.delete(t, s, mediaPath: mediaPath), deleted: s)
     }
 
+    /// "Add .ro": the same text saved again through Bazarr, which puts the language in the file name; the old file goes
+    /// only when the new one is listed and complete (SubtitleLanguageCode.swift).
+    func addLanguage(_ s: BazarrSubtitle) {
+        guard let t = target, SubtitleLanguageCode.canAdd(s, in: subs, mediaPath: mediaPath), repair.job(for: s) == nil,
+              let delete = BazarrAPI.delete(t, s, mediaPath: mediaPath) else { return }
+        let key = s.id
+        busy.insert(key); rowError[key] = nil; open = nil
+        actionTasks[key] = Task { @MainActor in
+            defer { busy.remove(key); actionTasks[key] = nil }
+            guard case .success(let read) = await SubtitleRepairModel.text(of: s, item: item, emby: emby) else {
+                rowError[key] = "Couldn't read the subtitle from the media server."; return
+            }
+            if case .stop(let m) = RepairGuard.afterRead(read.text) { rowError[key] = m; return }
+            guard RepairSRT.parse(read.text) != nil else { rowError[key] = "This doesn't look like an SRT subtitle."; return }
+            if Task.isCancelled { return }
+            if let err = await SubtitleRepairModel.upload(t, code2: s.code2, forced: s.forced, hi: s.hi, text: read.text) {
+                rowError[key] = err; return
+            }
+            if Task.isCancelled { return }
+            await reloadTitle()
+            guard let new = SubtitleLanguageCode.namedSibling(s, in: subs, mediaPath: mediaPath) else {
+                DebugLog.write("subs: language code not added, Bazarr lists no named file")
+                rowError[key] = "Bazarr saved the subtitle without a language in its name. Nothing was deleted."; return
+            }
+            _ = await ItemAdminService.scanSubtitles(item, emby: emby)
+            var check: SubtitleLanguageCode.Check?
+            for n in 0..<6 {
+                if n > 0 { try? await Task.sleep(for: .seconds(4)) }
+                if Task.isCancelled { return }
+                guard case .success(let saved) = await SubtitleRepairModel.text(of: new, item: item, emby: emby) else { continue }
+                check = SubtitleLanguageCode.check(old: read.text, new: saved.text)
+                break
+            }
+            guard let check, check != .damaged else {
+                DebugLog.write("subs: language code added, new file \(check == nil ? "not readable yet" : "not complete"): old file kept")
+                rowError[key] = check == nil ? "The new file is saved, but the media server doesn't list it yet. The old file was kept."
+                                             : "The new file isn't complete. The old file was kept."
+                return
+            }
+            // Bazarr's own default fixes changed something: the original stays on this Mac
+            if check == .changed {
+                let b = RepairBackup(server: emby.server, itemId: item.id, itemName: item.Name, code2: s.code2, forced: s.forced,
+                                     hi: s.hi, fileName: s.fileName, created: Date(), text: read.text, method: .languageAdded)
+                RepairBackupStore.shared.saveIfNew(b)
+            }
+            if let err = await conn.run(delete, .delete) { rowError[key] = "The new file is saved, but the old one couldn't be deleted. " + err; return }
+            DebugLog.write("subs: language code \(s.code2) added (\(check == .same ? "same text" : "Bazarr's fixes applied")), old file deleted")
+            await reloadTitle()
+            await BazarrReload.run(item, emby: emby, deleted: s,
+                                   toast: "Language added to the subtitle for \u{201C}\(item.Name)\u{201D}", onChange: onChange)
+            await serverFiles.load()
+            await repair.detectAll()
+        }
+    }
+
     func titleAction(_ a: BazarrAPI.TitleAction) {
         guard let t = target else { return }
         perform(a.rawValue, a == .scanDisk ? .scanDisk : .searchMissing, BazarrAPI.titleAction(t, a))
@@ -472,6 +527,9 @@ private struct BazarrSubtitleRow: View {
             }
             .buttonStyle(GlassButtonStyle(.secondary))
             .disabled(model.busy.contains(sub.id))
+            if SubtitleLanguageCode.canAdd(sub, in: model.subs, mediaPath: model.mediaPath) {
+                BazarrAddLanguageRow(model: model, repair: model.repair, sub: sub)
+            }
             BazarrRowPanel(model: model, sub: sub)
             ForEach(translations.runs(itemId: model.item.id).filter { $0.sourceId == sub.id }, id: \.key) { r in
                 BazarrTranslateProgressView(run: r)
@@ -482,6 +540,24 @@ private struct BazarrSubtitleRow: View {
         }
         .itemAdminCard()
         .focusEffectDisabled()
+    }
+}
+
+/// "No language in the file name" with Add .ro.
+private struct BazarrAddLanguageRow: View {
+    @ObservedObject var model: BazarrWindowModel
+    @ObservedObject var repair: SubtitleRepairModel
+    let sub: BazarrSubtitle
+    var body: some View {
+        HStack(spacing: Glass3DTokens.Space.s) {
+            Text("\u{26A0} No language in the file name").cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Status.warning)
+                .help("The media server doesn't know the language, so the player shows a name like Track 2.")
+            Button("Add .\(sub.code2)") { model.addLanguage(sub) }
+                .buttonStyle(GlassButtonStyle(.secondary))
+                .disabled(model.busy.contains(sub.id) || repair.job(for: sub) != nil)
+                .help("Save the same subtitle with .\(sub.code2) in its name, then delete the old file")
+            Spacer(minLength: 0)
+        }
     }
 }
 

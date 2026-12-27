@@ -219,6 +219,9 @@ final class SubtitleRepairModel: ObservableObject {
 
     func backup(for s: BazarrSubtitle) -> RepairBackup? {
         guard let h = host else { return nil }
+        // The backup is kept per language: with a "Film.srt" next to the repaired "Film.ro.srt", it's about the second
+        if !SubtitleLanguageCode.named(s, mediaPath: h.mediaPath),
+           SubtitleLanguageCode.namedSibling(s, in: h.subs, mediaPath: h.mediaPath) != nil { return nil }
         let k = RepairBackupStore.key(server: server, itemId: h.item.id, code2: s.code2, forced: s.forced, hi: s.hi)
         return backups.first { $0.key == k }
     }
