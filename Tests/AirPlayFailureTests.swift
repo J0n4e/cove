@@ -131,11 +131,10 @@ final class AirPlayFailureTests: XCTestCase {
     }
 
     func testConversionForTheDeviceIsAtMost1080p() {
-        XCTAssertEqual(F.conversionWidth(airPlay: true, converts: true, sourceWidth: 3840), 1920)
-        XCTAssertNil(F.conversionWidth(airPlay: true, converts: false, sourceWidth: 3840))   // the original stays 4K
-        XCTAssertNil(F.conversionWidth(airPlay: false, converts: true, sourceWidth: 3840))
-        XCTAssertNil(F.conversionWidth(airPlay: true, converts: true, sourceWidth: 1920))
-        XCTAssertNil(F.conversionWidth(airPlay: true, converts: true, sourceWidth: nil))
+        XCTAssertEqual(F.conversionWidth(airPlay: true, sourceWidth: 3840), 1920)
+        XCTAssertNil(F.conversionWidth(airPlay: false, sourceWidth: 3840))   // 4K stays 4K on the Mac
+        XCTAssertNil(F.conversionWidth(airPlay: true, sourceWidth: 1920))
+        XCTAssertNil(F.conversionWidth(airPlay: true, sourceWidth: nil))
     }
 
     func testOfferedStreamsAreLoggedWithoutLinks() {

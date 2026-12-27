@@ -178,8 +178,8 @@ extension PlayerModel {
         // The running stream isn't one for the TV: it is replaced below, and may fail until then
         if on, !airPlayRelayed { airPlayTriedAt = Date(); airPlayMoveGen = before }
         // Converted only for the AirPlay device: the Mac gets its normal stream back
-        let restore = !on && forcedForAirPlay
-        if restore { forceTranscode = false; forcedForAirPlay = false }
+        let restore = !on && (forcedForAirPlay || airPlayDownsized)
+        if !on, forcedForAirPlay { forceTranscode = false; forcedForAirPlay = false }
         Task {
             if !on, !error.isEmpty { dlog("airplay: ended with an error on screen: nothing is started"); return }
             await applyAirPlaySubs()

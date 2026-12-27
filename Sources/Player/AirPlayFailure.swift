@@ -74,10 +74,11 @@ enum AirPlayFailure {
         return s
     }
 
-    /// The width a video is converted to for an AirPlay device; nil: no change. Jellyfin labels a 4K conversion H.264 level
+    /// The width a video is converted to for an AirPlay device; nil: no change. Every 4K video goes there in 1080p, as with
+    /// Cast, also when 4K is chosen: 4K HDR stuttered on the owner's TV even over a cable (his decision). Jellyfin labels a 4K conversion H.264 level
     /// 4.1 (avc1.424029), which ends at about 1080p, and the TV refused it after reading only that label (owner's log).
-    nonisolated static func conversionWidth(airPlay: Bool, converts: Bool, sourceWidth: Int?) -> Int? {
-        airPlay && converts && (sourceWidth ?? 0) > 1920 ? 1920 : nil
+    nonisolated static func conversionWidth(airPlay: Bool, sourceWidth: Int?) -> Int? {
+        airPlay && (sourceWidth ?? 0) > 1920 ? 1920 : nil
     }
 
     /// The bitrate limit that goes with it: plenty for 1080p.
