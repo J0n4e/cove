@@ -293,12 +293,14 @@ final class CastSubtitleServer: @unchecked Sendable {
     private var relayOwner = ""
     /// AirPlay: the next video segments, loaded before the TV asks (Player/AirPlayReadAhead.swift)
     private var readAhead: AirPlayReadAhead?
+    /// AirPlay: where playback starts (s), for the encode the read-ahead asks first
+    private var relayStart = 0.0
     private var relayLog: String { relayOwner == "cast" ? "cast: relay" : "airplay relay" }
 
     /// Starts (or reuses) the relay session: listener on the Mac's LAN address, a new code, an empty table.
     /// Returns the base "http://<ip>:<port>" (nil: no server / no LAN address).
     private func startRelay(server: URL?, auth: [String: String], host bind: String? = nil,
-                            owner: String = "airplay") async -> String? {
+                            owner: String = "airplay", startAt: Double = 0) async -> String? {
         // AirPlay doesn't say the receiver's address: the Mac's main LAN address (Wi-Fi / Ethernet), and only it.
         // Cast passes the address toward its device (`bind`).
         guard let host = bind ?? CastLAN.pick(tv: nil, CastLAN.interfaces()) else {
@@ -312,7 +314,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             for s in relayStreams.values { s.cancel() }
             relayStreams = [:]
             relay = AirPlayRelay.Table(code: code); relayBase = base; relayServer = server; relayAuth = auth
-            relayCache = [:]; relayCounts = [:]; relayOwner = owner
+            relayCache = [:]; relayCounts = [:]; relayOwner = owner; relayStart = startAt
             hlsToken = code; hlsMaster = ""; hlsSubs = ""; hlsCues = []
             fetchesLogged = []
         }
@@ -322,8 +324,8 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Relays one server link (a whole stream without Cove's subtitle: HLS master or a Direct Play file) and
     /// returns its local link. nil: couldn't start.
     func serveRelay(_ upstream: URL, server: URL?, auth: [String: String], host: String? = nil,
-                    owner: String = "airplay", originalOnly: Bool = false, bare: Int = 0) async -> URL? {
-        guard let base = await startRelay(server: server, auth: auth, host: host, owner: owner) else { return nil }
+                    owner: String = "airplay", originalOnly: Bool = false, bare: Int = 0, start: Double = 0) async -> URL? {
+        guard let base = await startRelay(server: server, auth: auth, host: host, owner: owner, startAt: start) else { return nil }
         let (link, code): (String?, String) = queue.sync { (relay?.link(upstream, base: base), relay?.code ?? "") }
         guard let link, let u = URL(string: link) else { return nil }
         // An HLS stream: its master and variants are fetched now, before the TV gets the link
@@ -392,7 +394,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// (nil: no server / no address).
     func serveHLS(master: @Sendable (String, @escaping (URL) -> String) -> String?, cues: [Cue], duration: Double, offsetMs: Int,
                   mpegts: Int, start: Double = 0, server: URL?, auth: [String: String]) async -> URL? {
-        guard let root = await startRelay(server: server, auth: auth) else { return nil }
+        guard let root = await startRelay(server: server, auth: auth, startAt: start) else { return nil }
         let (code, base): (String, String) = queue.sync { (hlsToken, root + "/hls/\(hlsToken)/") }
         var table = AirPlayRelay.Table(code: code)
         guard let m = master(base + "subs.m3u8", { table.link($0, base: root) }) else { return nil }
@@ -634,16 +636,37 @@ final class CastSubtitleServer: @unchecked Sendable {
         readAhead?.stop(); readAhead = nil
     }
 
+    /// Ends the encodes the read-ahead started on the server (best effort; Jellyfin ends idle ones after a minute itself).
+    private static func endEncodes(_ sessions: [String], like url: URL?, server: URL?, auth: [String: String]) {
+        guard let url, let server, let device = AirPlayServerJobs.query(url, "deviceid") else { return }
+        for s in sessions {
+            guard var c = URLComponents(url: server.appendingPathComponent("Videos/ActiveEncodings"), resolvingAgainstBaseURL: false) else { continue }
+            c.queryItems = [URLQueryItem(name: "deviceId", value: device), URLQueryItem(name: "playSessionId", value: s)]
+            guard let u = c.url else { continue }
+            var r = AirPlayRelay.upstreamRequest(u, server: server, authHeaders: auth, range: nil, timeout: 5)
+            r.httpMethod = "DELETE"
+            let req = r
+            Task { _ = try? await Net.session.data(for: req) }
+        }
+        DebugLog.write("airplay relay: ending \(sessions.count) extra encode(s) on the server")
+    }
+
     /// Whether `id` is a video segment of a playlist kept in memory; sets the read-ahead up on the first one.
     private func relayAhead(_ id: String, code: String) -> Bool {
         if readAhead == nil {
-            var plan = AirPlayReadAheadPlan()
+            var plan = AirPlayReadAheadPlan(), first: Int?
             for d in relayCache.values {
                 guard let t = String(data: d, encoding: .utf8), AirPlayRelay.kind(of: t) == .media else { continue }
-                plan.add(AirPlayRelay.relayIds(in: t, base: relayBase, code: code))
+                let map = t.components(separatedBy: "\n").first { $0.hasPrefix("#EXT-X-MAP") }.flatMap { AirPlayHLS.attr($0, "URI") }
+                plan.add(AirPlayRelay.relayIds(in: t, base: relayBase, code: code),
+                         initFile: map.flatMap { AirPlayRelay.relayId(String($0.dropFirst(relayBase.count)), code: code) })
+                if first == nil { first = AirPlayHLS.segmentAt(t, time: relayStart)?.index }
             }
             let pfx = relayLog
-            readAhead = AirPlayReadAhead(queue: queue, plan: plan, log: { DebugLog.write("\(pfx): \($0)") }) { [weak self] id in
+            var jobs: AirPlayServerJobs?
+            if let first, let u = relay?.url(for: id), AirPlayServerJobs.applies(to: u) { jobs = AirPlayServerJobs(start: first) }
+            let sample = relay?.url(for: id), server = relayServer, auth = relayAuth
+            readAhead = AirPlayReadAhead(queue: queue, plan: plan, jobs: jobs, ended: { Self.endEncodes($0, like: sample, server: server, auth: auth) }, log: { DebugLog.write("\(pfx): \($0)") }) { [weak self] id in
                 guard let self, let u = self.relay?.url(for: id) else { return nil }
                 return AirPlayRelay.upstreamRequest(u, server: self.relayServer, authHeaders: self.relayAuth, range: nil)
             }

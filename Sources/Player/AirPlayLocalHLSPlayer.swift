@@ -133,9 +133,9 @@ extension PlayerModel {
     }
 
     /// The server stream `u` relayed through this Mac (nil: the relay couldn't start).
-    func airPlayRelayURL(_ emby: Emby, server u: URL) async -> URL? {
+    func airPlayRelayURL(_ emby: Emby, server u: URL, start startAt: Double = 0) async -> URL? {
         await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby),
-                                                   originalOnly: true, bare: airPlayBareNow)
+                                                   originalOnly: true, bare: airPlayBareNow, start: startAt)
     }
 
     /// The master form (AirPlayFailure.nextBare) the device took for 4K originals, SDR and HDR apart: the next one starts

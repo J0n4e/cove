@@ -81,7 +81,9 @@ enum RepairEncoding {
         var best: Decoded?, bestScore = Int.min
         for (name, enc) in legacyCandidates {
             guard let t = String(data: data, encoding: enc), !t.contains("\u{FFFD}") else { continue }
-            let sc = score(t)
+            // Control characters: the file uses the Windows quotes and dashes („ ” – …), which the ISO sets don't have
+            let controls = t.unicodeScalars.reduce(0) { $0 + ((0x80...0x9F).contains($1.value) ? 1 : 0) }
+            let sc = score(t) - controls * 1000
             if sc > bestScore { best = Decoded(text: t, legacyEncoding: name); bestScore = sc }
         }
         return best ?? Decoded(text: String(decoding: data, as: UTF8.self), legacyEncoding: nil)

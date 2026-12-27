@@ -481,7 +481,7 @@ final class PlayerModel: ObservableObject {
         if playURL != u, current() { airPlayRelayed = true }
         // AirPlay: the TV gets the stream through this Mac (a local link without the token), never the server link
         if airPlayActive, playURL == u, current() {
-            let relay = await airPlayRelayURL(emby, server: u)
+            let relay = await airPlayRelayURL(emby, server: u, start: pendingSeek)
             if !current() {
                 dlog("airplay: this start was overtaken, its relay isn't used")
             } else if let ru = relay {
