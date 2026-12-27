@@ -61,9 +61,9 @@ final class StatsUsersCopiedPlaysTests: XCTestCase {
             .appendingPathComponent("Sources/Stats")
         for (file, call) in [("StatsUsers.swift", "loadUsers()"), ("StatsUsers.swift", "loadUserOverview()"),
                              ("StatsGraphs.swift", "loadGraphs()"), ("StatsOverview.swift", "loadOverview()"),
-                             ("StatsLibraries.swift", "loadLibraries(emby)"), ("StatsHistory.swift", "loadHistory()")] {
+                             ("StatsLibraries.swift", "loadLibraries(emby)"), ("StatsHistory.swift", "hist.load(model, emby, force: true)")] {
             let s = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
-            let line = s.split(separator: "\n").first { $0.contains("await model.\(call)") && $0.contains(".task(") }
+            let line = s.split(separator: "\n").first { ($0.contains("await model.\(call)") || $0.contains("await \(call)")) && $0.contains(".task(") }
             XCTAssertNotNil(line, "\(file) \(call)")
             XCTAssertTrue(line?.contains("model.dataRevision") == true, "\(file): \(line ?? "")")
         }

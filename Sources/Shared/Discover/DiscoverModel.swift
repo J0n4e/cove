@@ -142,10 +142,8 @@ enum DiscoverFetch {
         let recentMovies = history.filter { $0.facts.`Type` == "Movie" }.prefix(DiscoverQuery.collectionMovies)
         async let similarL: [(String, [DiscoverEntry])] = withTaskGroup(of: (String, [DiscoverEntry]).self) { g in
             for s in seeds {
-                g.addTask { @MainActor in
-                    (s.id, await entries(emby, "/Items/\(s.id)/Similar", ["UserId": u, "Limit": "\(DiscoverQuery.similarLimit)",
-                                                                           "Fields": DiscoverQuery.fields]))
-                }
+                let id = s.id
+                g.addTask { await similarTo(emby, id, u) }
             }
             var r: [(String, [DiscoverEntry])] = []
             for await x in g { r.append(x) }
@@ -153,7 +151,8 @@ enum DiscoverFetch {
         }
         async let peopleL: [(String, [DiscoverEntry])] = withTaskGroup(of: (String, [DiscoverEntry]).self) { g in
             for p in people {
-                g.addTask { @MainActor in (p.id, await entries(emby, usersItems, DiscoverQuery.person(p.id))) }
+                let id = p.id
+                g.addTask { await titlesWith(emby, id, usersItems) }
             }
             var r: [(String, [DiscoverEntry])] = []
             for await x in g { r.append(x) }
@@ -195,6 +194,24 @@ enum DiscoverFetch {
         return out
     }
 
+    // Child-task bodies of the groups above, as main-actor functions (the region checker can't follow
+    // `@MainActor in` closures inside a task group)
+    @MainActor static func similarTo(_ emby: Emby, _ id: String, _ u: String) async -> (String, [DiscoverEntry]) {
+        (id, await entries(emby, "/Items/\(id)/Similar", ["UserId": u, "Limit": "\(DiscoverQuery.similarLimit)",
+                                                         "Fields": DiscoverQuery.fields]))
+    }
+    @MainActor static func titlesWith(_ emby: Emby, _ id: String, _ usersItems: String) async -> (String, [DiscoverEntry]) {
+        (id, await entries(emby, usersItems, DiscoverQuery.person(id)))
+    }
+    @MainActor static func collectionsOf(_ emby: Emby, _ i: Int, _ id: String) async -> (Int, [Item]) {
+        (i, await emby.collections(containing: id))
+    }
+    @MainActor static func nextFilm(_ emby: Emby, _ i: Int, _ boxId: String, _ u: String) async -> (Int, DiscoverEntry?) {
+        let films = await entries(emby, "/Users/\(u)/Items", DiscoverQuery.children(boxId))
+        let n = DiscoverRows.nextInCollection(films.map(\.facts))
+        return (i, n.flatMap { f in films.first { $0.facts.Id == f.Id } })
+    }
+
     struct Story { let entry: DiscoverEntry; let box: String; let activity: Date? }
 
     /// The collections of the user's recently watched films, and each one's next unwatched film.
@@ -202,7 +219,8 @@ enum DiscoverFetch {
         guard !movies.isEmpty else { return [] }
         let found: [(Int, [Item])] = await withTaskGroup(of: (Int, [Item]).self) { g in
             for (i, m) in movies.enumerated() {
-                g.addTask { @MainActor in (i, await emby.collections(containing: m.item.id)) }
+                let id = m.item.id
+                g.addTask { await collectionsOf(emby, i, id) }
             }
             var r: [(Int, [Item])] = []
             for await x in g { r.append(x) }
@@ -218,11 +236,8 @@ enum DiscoverFetch {
         let u = emby.userId
         let next: [(Int, DiscoverEntry?)] = await withTaskGroup(of: (Int, DiscoverEntry?).self) { g in
             for (i, b) in picked.enumerated() {
-                g.addTask { @MainActor in
-                    let films = await entries(emby, "/Users/\(u)/Items", DiscoverQuery.children(b.0.id))
-                    let n = DiscoverRows.nextInCollection(films.map(\.facts))
-                    return (i, n.flatMap { f in films.first { $0.facts.Id == f.Id } })
-                }
+                let boxId = b.0.id
+                g.addTask { await nextFilm(emby, i, boxId, u) }
             }
             var r: [(Int, DiscoverEntry?)] = []
             for await x in g { r.append(x) }

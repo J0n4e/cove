@@ -50,8 +50,38 @@ final class PlayerModel: ObservableObject {
     // SyncPlay timing (SyncPlay/SyncPlayTiming.swift) ↓
     var syncGroupMode = false
     var syncPrerolled = false
+    /// A preroll is running (its number), nil when none is
+    var syncPrerollRun: Int?
+    var syncPrerollCount = 0
+    /// A group jump is opening the stream again at this position (seconds)
+    var syncReopening: Double?
+    var syncReopenCount = 0
+    /// The jump isn't a group's, and whether it goes on playing afterwards
+    private var soloReopening = false
+    private var soloPlays = false
+    /// The next stop() is part of a jump: nothing is reported as stopped
+    private var swapping = false
+    /// The playback the server still knows as running while a jump opens the stream again
+    private var carried: Emby.PlaySession?
+    /// The new stream goes on with the reported playback
+    private var adopted = false
+    /// The last picture, on screen while a jump opens the stream again. A still: the old player went on downloading,
+    /// and the server then prepared the old stream next to the new one (owner's logs, 4K)
+    @Published private(set) var heldPicture: HeldPicture?
+    /// The still is being taken: the old player stays paused
+    private var takingPicture = false
+    /// The layer the video is drawn in (its picture becomes the still)
+    private weak var videoLayer: AVPlayerLayer?
+    /// Where the stream was opened. A group's target can move ahead of it while it loads (syncReopening)
+    var syncOpenAt: Double?
+    /// The group plays, but nothing is loaded at the clock's position (syncPlayStalled)
+    var syncRanDry = false
     var syncSeeks = 0
     var syncSeekGen = 0
+    /// The running stream is converted without the group's limit (it started before the group). nil: anything else
+    var syncUnlimited: Unlimited?
+    /// The item whose look-ahead is kept small while the group waits (syncPlayHoldLookAhead)
+    weak var syncHeldItem: AVPlayerItem?
     // ↑ SyncPlay timing
     private weak var emby: Emby?
     private var lastReport: Double = 0
@@ -61,11 +91,17 @@ final class PlayerModel: ObservableObject {
     /// player closed while it was still loading) sees the change after its next await and gives up.
     var startGen = 0
     /// After a playback failure on this item: have the server convert the video (TS + H.264, no copy).
-    private var forceTranscode = false
+    var forceTranscode = false
+    /// It was set only because the AirPlay device refused the original: the Mac plays the original again afterwards
+    var forcedForAirPlay = false
     /// The running stream copies the video and started mid-file (its picture can be a GOP off the clock).
     private(set) var streamCopiedMidFile = false
+    /// The server was asked to convert the video: its segments are exactly where the playlist says
+    private(set) var videoConverted = false
     private var failObs: NSObjectProtocol?
     private var retrying = false
+    /// The start whose failure is already being handled (`playbackFailed`)
+    private var failedGen = -1
     // Embedded text subtitles read from the HLS stream (Player/LegibleSubtitles.swift) ↓
     var legible: LegibleSubtitles?
     var legibleGroup: AVMediaSelectionGroup?
@@ -77,6 +113,8 @@ final class PlayerModel: ObservableObject {
     /// This film's stream brought no subtitle rendition once: later tracks are downloaded instead
     var inStreamUnsupported = false
     var embyRef: Emby? { emby }
+    /// The server's link of the running stream (never logged: it holds the token)
+    var streamURL: URL? { session?.url }
     /// Open players (weak), so Look for new subtitles can reload the cues of one playing the scanned item
     static let live = NSHashTable<PlayerModel>.weakObjects()
     /// The track Cove draws itself is one of `itemIds`: note the fresh track identities and download its cues
@@ -118,6 +156,34 @@ final class PlayerModel: ObservableObject {
     var airPlayLocalAt = Date.distantPast
     /// The stream goes to the TV through Cove's relay (Player/AirPlayRelay.swift), never with the token in its links
     var airPlayRelayed = false
+    /// The running stream is the playlist with only the original video, which no AirPlay device can open
+    private(set) var playsOriginalOnly = false
+    /// The ordinary stream plays instead of it because the AirPlay menu is open (AirPlayFailure.needsStandIn)
+    var airPlayStandIn = false
+    var airPlayStandInRun = 0
+    /// The player the AirPlay menu belongs to
+    static weak var airPlayMenuModel: PlayerModel?
+    /// The start whose stream is about to be replaced by one for AirPlay: its failure doesn't matter any more
+    var airPlayMoveGen: Int?
+    /// When the film last went the normal AirPlay way (AirPlayFailure.triedSincePick)
+    var airPlayTriedAt: Date?
+    /// The server converted the film for the device since then: not again without a new pick
+    var airPlayConvertedAt: Date?
+    /// The original is offered with a bare master playlist (AirPlayFailure.tryBareMaster); when that was first tried
+    var airPlayBare = 0
+    var airPlayBareAt: Date?
+    /// A failure showed that a device was picked before AVPlayer reported the route: waiting for it since then
+    var airPlayAdoptedAt: Date?
+    /// The running stream is a 4K video converted to 1080p for the device (AirPlayFailure.conversionWidth)
+    var airPlayDownsized = false
+    private var downsizedToastItem: String?
+    /// The error on screen says the AirPlay device refused the film
+    var airPlayRefused = false
+    /// What is playing, for the log
+    var streamKind: String {
+        AirPlayFailure.streamKind(originalOnly: playsOriginalOnly, relayed: airPlayRelayed, directPlay: directPlaySession,
+                                  converted: videoConverted)
+    }
     // ↑ AirPlay
     /// The file's video is HEVC (typically 4K / HDR): ask for fMP4 segments so it can be passed through.
     var sourceIsHEVC: Bool {
@@ -134,6 +200,7 @@ final class PlayerModel: ObservableObject {
     static var screenIsHDR: Bool {
         (NSScreen.main?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1
     }
+    var keepsHDR: Bool { AirPlayFailure.keepsHDR(screenIsHDR: Self.screenIsHDR, airPlayActive: airPlayActive) }
     /// The screen's width in pixels: a converted video doesn't need to be wider.
     static var screenWidth: Int? {
         guard let s = NSScreen.main else { return nil }
@@ -189,17 +256,20 @@ final class PlayerModel: ObservableObject {
 
     var audioStreams: [MStream] { streams.filter { $0.`Type` == "Audio" } }
     var subStreams: [MStream] { streams.filter { $0.`Type` == "Subtitle" } }
-    var now: Double { player?.currentTime().seconds ?? 0 }
+    /// The position. During a jump that opens the stream again: where it goes.
+    var now: Double { syncReopening ?? clock }
+    private var clock: Double { player?.currentTime().seconds ?? 0 }
 
     /// `seek`: the position a restart keeps (nil: a new start, which uses the request's resume point).
     func start(_ emby: Emby, _ req: PlayRequest, direct: Bool = true, seek: Double? = nil) async {
         stop()
         Self.live.add(self)
         pendingSeek = Self.effectiveStart(keep: seek, requestStart: req.start)
+        syncOpenAt = pendingSeek
         startGen += 1
         let gen = startGen
         func current() -> Bool { gen == startGen && !Task.isCancelled }
-        error = ""; cues = []; cuesUpTo = 0; isReady = false
+        error = ""; airPlayRefused = false; cues = []; cuesUpTo = 0; isReady = false
         // The next episode takes over an AirPlaying player: decide its subtitle for the TV from the start
         if !airPlayActive, Self.airPlayHandoffFresh { airPlayActive = true }
         airPlayBurned = airPlayBurnPending && req.burnIn; airPlayBurnPending = false
@@ -220,7 +290,7 @@ final class PlayerModel: ObservableObject {
             emby.noteSubtitleStreams(req.item.id, src?.Id ?? req.sourceId, src?.MediaStreams ?? [])
             if metaFor != req.item.id {
                 metaFor = req.item.id
-                forceTranscode = false
+                forceTranscode = false; forcedForAirPlay = false; airPlayTriedAt = nil; airPlayConvertedAt = nil; airPlayBare = 0; airPlayBareAt = nil
                 // A server that left the subtitle out of its stream once (Emby) won't have it next time either:
                 // go straight to the download path, so a resume re-encodes and the cues stay in sync (owner)
                 inStreamUnsupported = Self.hlsSubsMissing.contains(emby.server)
@@ -317,17 +387,27 @@ final class PlayerModel: ObservableObject {
         // whole file and the player seeks in it, so the player's clock is the media time (see ResumeStrategy).
         let midFile = pendingSeek > 0
         let resumeReencode = ResumeStrategy.reencode(resuming: midFile, forceTranscode: forceTranscode,
-                                                     coveDrawnSub: coveDrawn)
-        streamCopiedMidFile = midFile && !resumeReencode
+                                                     coveDrawnSub: coveDrawn && !emby.isJellyfin)
+        // (Jellyfin: a freshly opened stream is exact, and far jumps open it again)
+        streamCopiedMidFile = midFile && !resumeReencode && !emby.isJellyfin
         if midFile {
-            dlog("resume: \(ResumeStrategy.logLine(reencode: resumeReencode, forceTranscode: forceTranscode, coveDrawnSub: coveDrawn)), seek in whole-file playlist to \(fmt(pendingSeek)), start offset 0 s (strategy: \(ResumeStrategy.name))")
+            dlog("resume: \(ResumeStrategy.logLine(reencode: resumeReencode, forceTranscode: forceTranscode, coveDrawnSub: coveDrawn && !emby.isJellyfin)), seek in whole-file playlist to \(fmt(pendingSeek)), start offset 0 s (strategy: \(ResumeStrategy.name))")
         }
         // A 4K HEVC video passes through unchanged when the screen can show it (HDR needs an HDR screen)
-        let passHEVC = sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR)
-        if sourceIsHEVC { dlog("HEVC source (\(sourceIsHDR ? "HDR" : "SDR"), screen \(Self.screenIsHDR ? "HDR" : "SDR")): \(passHEVC ? "fMP4 pass-through" : "converted")") }
+        // (with AirPlay the film is shown by the device: the Mac's screen doesn't count)
+        let canPassHEVC = sourceIsHEVC && !forceTranscode && (!sourceIsHDR || keepsHDR)
+        // A conversion for an AirPlay device: 1080p H.264, never 4K (AirPlayFailure.conversionWidth)
+        let sourceWidth = (streams.first { $0.`Type` == "Video" })?.Width
+        let tvWidth = AirPlayFailure.conversionWidth(airPlay: airPlayActive, sourceWidth: sourceWidth)
+        airPlayDownsized = tvWidth != nil
+        let passHEVC = canPassHEVC && tvWidth == nil
+        if let w = tvWidth { dlog("airplay: converted for the device at \(w) wide, H.264") }
+        let convertWidth = [Self.screenWidth, tvWidth].compactMap { $0 }.min()
+        if sourceIsHEVC { dlog("HEVC source (\(sourceIsHDR ? "HDR" : "SDR"), screen \(Self.screenIsHDR ? "HDR" : "SDR")\(airPlayActive ? ", shown by the AirPlay device" : "")): \(passHEVC ? "fMP4 pass-through" : "converted")") }
         // The server must convert the video when HEVC can't pass through (HDR on an SDR screen) or after a
         // failure; the retry also goes back to stereo AAC, the proven audio (risk control for the audio copy).
-        let mustConvert = forceTranscode || (sourceIsHEVC && !passHEVC)
+        let mustConvert = forceTranscode || (sourceIsHEVC && !passHEVC) || tvWidth != nil
+        videoConverted = mustConvert || resumeReencode || req.sub != nil || (req.maxBitrate ?? 0) > 0
         if forceTranscode { dlog("stream: retry after a playback error, forcing a conversion (video + stereo AAC)") }
         // Remote bitrate limit (Insight): cap from the start unless the user chose a lower quality
         let userQuality = req.maxBitrate ?? 0
@@ -336,9 +416,16 @@ final class PlayerModel: ObservableObject {
             dlog("insight: remote limit \(insight?.user?.remoteBitrateLimit ?? 0) bps, starting capped at \(c) bps")
             req.maxBitrate = c
         }
-        var resolved = await emby.resolveStream(req, direct: direct && !forceTranscode, reencode: resumeReencode,
-                                                hevc: passHEVC, maxWidth: Self.screenWidth,
-                                                convert: mustConvert, safeAudio: forceTranscode)
+        // In a group every Mac loads at once: a video the server converts anyway takes less data (never a copied one)
+        let converts = (sourceIsHEVC && !passHEVC) || resumeReencode || req.sub != nil || tvWidth != nil
+        let pictureWidth = [sourceWidth, Self.screenWidth].compactMap { $0 }.min()
+        let groupLimit = Emby.groupConversionLimit(
+            inGroup: emby.syncPlay.group.isActive, converts: converts, userQuality: userQuality, width: pictureWidth)
+        if let g = groupLimit { dlog("SyncPlay: the server converts the video, at most \(g / 1_000_000) Mbps in a group") }
+        var resolved = await emby.resolveStream(req, direct: direct && !forceTranscode && tvWidth == nil, reencode: resumeReencode,
+                                                hevc: passHEVC, maxWidth: convertWidth,
+                                                convert: mustConvert, safeAudio: forceTranscode,
+                                                groupLimit: [groupLimit, tvWidth.map { _ in AirPlayFailure.conversionBitrate }].compactMap { $0 }.min())
         // Busy server (Insight), quality on Auto and the video still needs converting: start lower
         let busyAudio = (audioStreams.first { $0.Index == req.audio } ?? audioStreams.first { $0.IsDefault == true }
                          ?? audioStreams.first)?.Codec
@@ -350,7 +437,7 @@ final class PlayerModel: ObservableObject {
             req.maxBitrate = cap; insightCap = cap
             resolved = await emby.resolveStream(req, direct: false, reencode: resumeReencode, hevc: passHEVC,
                                                 maxWidth: min(Self.screenWidth ?? InsightPlan.busyWidth, InsightPlan.busyWidth),
-                                                convert: true, safeAudio: forceTranscode) ?? u0
+                                                convert: true, safeAudio: forceTranscode, groupLimit: groupLimit) ?? u0
             guard current() else { return }
             showInsightToast("Server is busy — starting at a lower quality")
         }
@@ -369,17 +456,22 @@ final class PlayerModel: ObservableObject {
             insightExpected = InsightPlan.expected(method: method, capped: insightCap)
             // The account may not convert and Cove can't play this file as it is: say so instead of hanging
             if InsightPlan.permissionBlocked(insight: i, expectedMethod: method) {
-                let why = sourceIsHDR && !Self.screenIsHDR ? "HDR video on a screen without HDR"
+                let why = tvWidth != nil ? "4K video goes to the TV in 1080p"
+                    : sourceIsHDR && !keepsHDR ? "HDR video on a screen without HDR"
                     : method == PlayMethod.directStream ? "the file has to be repackaged" : "Cove can't play this file as it is"
                 dlog("insight: noTranscodePermission and the stream needs \(method): not starting (\(why))")
                 error = "Your server account isn't allowed to convert this video.\n(\(why))"
                 return
             }
-            if InsightPlan.hdrToast(insight: i, screenIsHDR: Self.screenIsHDR, expectedMethod: method,
+            if InsightPlan.hdrToast(insight: i, screenIsHDR: keepsHDR && tvWidth == nil, expectedMethod: method,
                                     alreadyShown: hdrToastItem == req.item.id) {
                 hdrToastItem = req.item.id
                 showInsightToast("The server can't convert HDR — colours may look washed out")
             }
+        }
+        if tvWidth != nil, downsizedToastItem != req.item.id {
+            downsizedToastItem = req.item.id
+            showInsightToast("Playing in 1080p on the TV")
         }
         streamContainer = emby.lastStreamContainer
         var playURL = u
@@ -393,15 +485,32 @@ final class PlayerModel: ObservableObject {
                 Task { @MainActor [weak self] in await self?.restartKeepingPosition { $0.sub = s; $0.burnIn = true } }
             }
         }
-        if playURL != u { airPlayRelayed = true }
+        if playURL != u, current() { airPlayRelayed = true }
         // AirPlay: the TV gets the stream through this Mac (a local link without the token), never the server link
         if airPlayActive, playURL == u, current() {
-            if let ru = await airPlayRelayURL(emby, server: u) {
+            let relay = await airPlayRelayURL(emby, server: u, start: pendingSeek)
+            if !current() {
+                dlog("airplay: this start was overtaken, its relay isn't used")
+            } else if let ru = relay {
                 playURL = ru; airPlayRelayed = true
-                dlog("airplay: stream relayed through this Mac (\(method)) at \(ru.host ?? "?"):\(ru.port ?? 0)")
+                dlog("airplay: stream relayed through this Mac (\(method), video \(videoConverted ? "converted" : "copied")) at \(ru.host ?? "?"):\(ru.port ?? 0)")
             } else {
                 dlog("airplay: relay couldn't start (no LAN address?): the TV gets the server's link")
             }
+        }
+        // HDR passed through by Jellyfin: hide the converted stream it offers next to the original (OriginalVariant.swift)
+        var original: AVURLAsset?
+        let wantsOriginal = OriginalVariant.usable && passHEVC && sourceIsHDR && emby.isJellyfin && playURL == u && !airPlayActive
+            && u.path.lowercased().hasSuffix("master.m3u8")
+        // An AirPlay device is being picked right now: the ordinary stream until that is decided
+        let standIn = AirPlayFailure.needsStandIn(originalOnly: wantsOriginal, airPlayActive: airPlayActive,
+                                                  inGroup: emby.syncPlay.group.isInGroup) && AirPlayPicker.picking
+        if standIn { dlog("airplay: a device is being picked: starting with the server's ordinary stream") }
+        if wantsOriginal, !standIn, current(),
+           let (d, _) = try? await Net.session.data(from: u),
+           let m = OriginalVariant.filter(String(decoding: d, as: UTF8.self), base: u) {
+            original = OriginalVariant.asset(m)
+            dlog("HEVC source: only the original stream is offered to the player")
         }
         let ps = Emby.PlaySession(itemId: req.item.id, sourceId: req.sourceId, method: method, url: u,
                                   server: emby.server, token: emby.token)
@@ -411,7 +520,13 @@ final class PlayerModel: ObservableObject {
             return
         }
         session = ps
-        let it = AVPlayerItem(url: playURL)
+        playsOriginalOnly = original != nil
+        airPlayStandIn = standIn
+        if standIn { watchStandIn() }
+        syncUnlimited = Self.unlimited(converts: converts && method != PlayMethod.directPlay, groupLimit: groupLimit, userQuality: userQuality,
+                                       bitrate: Emby.videoBitrate(u.absoluteString), width: pictureWidth)
+        if carried != nil { carried = nil; reportedStart = true; adopted = true }   // a jump: same playback
+        let it = original.map { AVPlayerItem(asset: $0) } ?? AVPlayerItem(url: playURL)
         if let s = wantInStream {
             if method == "DirectPlay", airPlayActive {   // the TV can't get Cove's cues: burn it in
                 dlog("airplay: Direct Play has no subtitle stream: restarting with track \(s) burned in")
@@ -436,27 +551,28 @@ final class PlayerModel: ObservableObject {
         }
         obs = it.observe(\.status, options: [.new]) { [weak self] i, _ in
             if i.status == .failed {
-                let code = (i.error as NSError?).map { "\($0.domain) \($0.code)" } ?? "unknown error"
-                Task { @MainActor in self?.playbackFailed(code, gen: gen) }
+                let why = PlaybackFailure.from(i.error as NSError?)
+                Task { @MainActor [weak self] in self?.playbackFailed(why, gen: gen) }
             }
             if i.status == .readyToPlay {
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     // A stale event from a stream that was restarted meanwhile must not mark the new one ready
                     guard let self, gen == self.startGen, self.player?.currentItem === i else { return }
                     self.isReady = true
-                    self.dlog("start: stream ready \(String(format: "%.1f", Date().timeIntervalSince(self.playT0)))s after play")
+                    self.dlog("start: stream ready \(String(format: "%.1f", Date().timeIntervalSince(self.playT0)))s after play, \(self.loadInfo)")
+                    self.noteAirPlayAccepted()
                     self.selectInStream(i, gen: gen); self.selectAirPlayLocal(i, gen: gen)
                     if self.resumeTarget <= 0 { self.syncPreroll() }   // SyncPlay timing
                     if self.resumeTarget > 0 {
                         let t = self.resumeTarget; self.resumeTarget = 0
                         // Safety net in case the early seek was not applied: exact seek now
-                        if abs(self.now - t) > 2 {
+                        if abs(self.clock - t) > 2 {
                             await self.player?.seek(to: CMTime(seconds: t, preferredTimescale: 600),
                                                     toleranceBefore: .zero, toleranceAfter: .zero)
                         }
-                        self.updateCaption(self.now)
+                        self.updateCaption(self.clock)
                         self.syncPreroll()   // SyncPlay timing
-                        self.dlog("resume to \(self.fmt(t)): player at \(self.fmt(self.now)) (\(self.session?.method ?? "?")), start offset \(String(format: "%.2f", ResumeStrategy.offset(requested: t, playerAt: self.now))) s")
+                        self.dlog("resume to \(self.fmt(t)): player at \(self.fmt(self.clock)) (\(self.session?.method ?? "?")), start offset \(String(format: "%.2f", ResumeStrategy.offset(requested: t, playerAt: self.clock))) s")
                         Task { @MainActor [weak self] in
                             try? await Task.sleep(for: .seconds(5))
                             self?.logServer()
@@ -467,6 +583,10 @@ final class PlayerModel: ObservableObject {
                         self.reportedStart = true
                         await self.emby?.reportStart(ps, self.now)
                         self.confirmMethod(gen: gen)
+                    } else if self.adopted {
+                        self.adopted = false
+                        self.sendProgress(self.now, force: true)
+                        self.confirmMethod(gen: gen)
                     }
                 }
             }
@@ -474,12 +594,15 @@ final class PlayerModel: ObservableObject {
         // A stream can also fail part-way (a segment AVPlayer can't decode)
         failObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: it,
                                                          queue: .main) { [weak self] n in
-            let code = (n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
-                .map { "\($0.domain) \($0.code)" } ?? "unknown error"
-            MainActor.assumeIsolated { self?.playbackFailed(code, gen: gen) }
+            let why = PlaybackFailure.from(n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
+            MainActor.assumeIsolated { self?.playbackFailed(why, gen: gen) }
         }
         // An AirPlaying player is reused (the route belongs to it): the next episode stays on the TV
-        let handed = Self.takeAirPlayHandoff()
+        var handed = Self.takeAirPlayHandoff()
+        if let h = handed, h.status == .failed {   // (a failed AVPlayer never plays again)
+            Self.releaseAirPlayPlayer(h, why: "it had failed")
+            handed = nil
+        }
         if handed != nil { dlog("airplay: reusing the AirPlay player for this item") }
         let p = handed ?? AVPlayer()
         p.replaceCurrentItem(with: it)
@@ -494,18 +617,21 @@ final class PlayerModel: ObservableObject {
         player = p
         watchStartWaits(p, gen: gen)   // logs every wait until the video runs
         p.defaultRate = speed
-        syncPrerolled = false; syncSeeks = 0
+        syncPrerolled = false; syncPrerollRun = nil; syncSeeks = 0
         syncGroupMode = emby.syncPlay.group.isInGroup   // SyncPlay timing: exact starts while in a group
         if syncGroupMode { p.automaticallyWaitsToMinimizeStalling = false }
         if req.startPaused { dlog("start wait: starts paused (asked by the caller)") }
         else if AirPlayDetailStart.shared.holdsStart { dlog("start wait: paused until an AirPlay device is picked") }
         if syncGroupMode { dlog("start wait: SyncPlay group decides when playback starts") }
         if !req.startPaused, !AirPlayDetailStart.shared.holdsStart { p.play() }   // detail AirPlay: paused until a route   // a SyncPlay group starts it once everyone is ready
+        logOpening(gen: gen)
         // A conversion that never starts would otherwise leave a black screen with a spinner forever
+        let limit = Self.openLimit(group: syncGroupMode)
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(60))
-            guard let self, gen == self.startGen, !self.isReady, self.error.isEmpty else { return }
-            self.error = "The server didn't start the video. Try again, or choose a lower quality."
+            try? await Task.sleep(for: .seconds(limit))
+            guard let self, gen == self.startGen, !self.isReady, self.error.isEmpty, !self.airPlayStandIn else { return }
+            if self.airPlayActive { self.airPlayRefused = true; self.dlog("airplay: the device didn't open the stream in \(Int(limit)) s (\(self.streamKind))") }
+            self.error = AirPlayFailure.timeoutMessage(airPlay: self.airPlayActive)
         }
     }
 
@@ -561,20 +687,44 @@ final class PlayerModel: ObservableObject {
     /// AVPlayer couldn't play the stream (CoreMedia -12927 and similar: a format macOS can't decode or doesn't
     /// accept in that container). The first time, have the server convert the video and carry on from the same
     /// position with the same audio and subtitles; only if that fails too is the error shown.
-    private func playbackFailed(_ code: String, gen: Int) {
+    private func playbackFailed(_ why: PlaybackFailure, gen: Int) {
         // Both the item status and the "failed to play to end" notice can report the same failure: act once
-        guard gen == startGen, player != nil, let emby, error.isEmpty, !retrying else { return }
-        if airPlayLocalFailed(gen: gen) { return }   // local AirPlay HLS: server burn-in once instead
-        var info = code
-        if let ev = player?.currentItem?.errorLog()?.events.last {   // (its URI holds the token: not logged)
-            info += "; log: \(ev.errorDomain) \(ev.errorStatusCode) \(ev.errorComment ?? "")"
+        guard gen == startGen, player != nil, let emby, error.isEmpty, !retrying, failedGen != gen else { return }
+        if airPlayMoveGen == gen {
+            dlog("airplay: the stream being replaced failed (\(why.detail)): ignored, the one for AirPlay is on its way")
+            return
         }
-        let how = "\(session?.method ?? "?")\(sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR) ? ", HEVC fMP4" : "")"
+        var info = why.detail
+        if let ev = player?.currentItem?.errorLog()?.events.last {   // (its URI holds the token: not logged)
+            info += "; log: \(ev.errorDomain) \(ev.errorStatusCode) \(AirPlayFailure.safeComment(ev.errorComment))"
+        }
+        let how = "\(session?.method ?? "?")\(sourceIsHEVC && !forceTranscode && (!sourceIsHDR || keepsHDR) ? ", HEVC fMP4" : "")"
         dlog("playback failed (\(how)): \(info)")
         coveLog.error("Playback failed (\(how, privacy: .public)): \(info, privacy: .public)")
+        // Before a subtitle is burned in or anything converted: the same original with a bare master
+        let bareTried = AirPlayFailure.triedSincePick(at: airPlayBareAt, lastPick: AirPlayMenu.lastOpened) ? airPlayBare : airPlayBareNow
+        if why.refusedByAirPlay, airPlayActive { Self.airPlayBareWorked[airPlayBareKey] = nil }
+        let bareNext = AirPlayFailure.nextBare(tried: bareTried, hdr: sourceIsHDR)
+        if airPlayActive, AirPlayFailure.tryBareMaster(refused: why.refusedByAirPlay, relayed: airPlayRelayed, converted: videoConverted || directPlaySession,
+                                        triedBare: bareNext == 0) {
+            failedGen = gen; airPlayBare = bareNext; airPlayBareAt = Date()
+            moveToAirPlay(gen: gen, why: "original quality, bare master playlist\(bareNext == 2 ? " without HDR named" : "")")
+            return
+        }
+        if airPlayLocalFailed(gen: gen) { failedGen = gen; return }   // local AirPlay HLS: server burn-in once instead
+        if airPlayStandIn, !airPlayActive, !why.refusedByAirPlay { failedGen = gen; endStandIn("the ordinary stream failed"); return }
+        if airPlayFailed(why, gen: gen) { failedGen = gen; return }
         if Self.failureAction(.player, alreadyConverted: forceTranscode) == .retryConverted {
             dlog("retrying with the video converted by the server")
             forceTranscode = true          // at most one automatic retry per item
+            if Self.retryAsJump(airPlay: airPlayActive, ready: isReady, jumping: syncReopening != nil) {
+                // Like a jump to the same spot: the last picture stays, and a group waits for this Mac
+                failedGen = gen
+                let pos = StartWaits.currentPosition(playerNow: now, lastGood: lastGoodTime, pending: pendingSeek)
+                reopenStream(at: pos, solo: !syncGroupMode, plays: soloReopening ? soloPlays : true)
+                if syncGroupMode { emby.syncPlay.group.playerReloading() }
+                return
+            }
             retrying = true
             Task {
                 // Stopped or switched to another film meanwhile: don't start anything
@@ -583,8 +733,39 @@ final class PlayerModel: ObservableObject {
             }
             return
         }
-        error = "Cove couldn't play this video, even converted by the server.\n(\(code))"
-            + (sourceIsHDR ? "\nFor HDR videos, turn on tone mapping in the server's transcoding settings." : "")
+        error = AirPlayFailure.message(code: why.text, refused: false, hdr: sourceIsHDR, film: true)
+    }
+
+    /// A failure on the way to an AirPlay device: the normal AirPlay path in the original quality, then converted, each
+    /// once, then the error. False: it has nothing to do with AirPlay.
+    private func airPlayFailed(_ why: PlaybackFailure, gen: Int) -> Bool {
+        let refused = why.refusedByAirPlay
+        // (a subtitle burned in for AirPlay means the server converts the video already)
+        let converted = forceTranscode || (refused && airPlayBurned)
+            || AirPlayFailure.triedSincePick(at: airPlayConvertedAt, lastPick: AirPlayMenu.lastOpened)
+        let tried = AirPlayFailure.triedSincePick(at: airPlayTriedAt, lastPick: AirPlayMenu.lastOpened)
+        let step = AirPlayFailure.step(refused: refused, airPlayActive: airPlayActive, relayed: airPlayRelayed,
+                                       triedNormal: tried, converted: converted)
+        guard step != .notAirPlay else { return false }
+        dlog("airplay: failed on \(streamKind) (route active=\(airPlayActive), refused by the device=\(refused), normal path tried=\(tried), conversion tried=\(converted)) → \(step)")
+        switch step {
+        case .notAirPlay: return false
+        case .normalPath: moveToAirPlay(gen: gen, why: "original quality, normal AirPlay path")
+        case .convert:
+            forceTranscode = true; forcedForAirPlay = true; airPlayConvertedAt = Date()
+            moveToAirPlay(gen: gen, why: "converted by the server")
+        case .showError:
+            airPlayRefused = refused
+            error = AirPlayFailure.message(code: why.text, refused: refused, hdr: sourceIsHDR, film: req?.item.`Type` == "Movie")
+        }
+        return true
+    }
+
+    /// The original-only item is about to be replaced: its failures no longer count.
+    func beginStandIn() {
+        obs = nil
+        if let f = failObs { NotificationCenter.default.removeObserver(f); failObs = nil }
+        playsOriginalOnly = false; airPlayStandIn = true
     }
 
     /// What went wrong: AVPlayer couldn't play the stream (item failed, or failed part-way), or the server
@@ -601,9 +782,21 @@ final class PlayerModel: ObservableObject {
     /// Plays the video again converted by the server, from the same position with the same audio and subtitles.
     func retryTranscoded(_ emby: Emby) async {
         guard let r = req else { return }
+        if airPlayRefused { await tryAgainAfterAirPlay(r); return }
         forceTranscode = true
         let pos = StartWaits.currentPosition(playerNow: player != nil ? now : nil, lastGood: lastGoodTime, pending: pendingSeek)
         await start(emby, r, seek: pos > 1 ? pos : 0)
+    }
+
+    /// "Try again" after the AirPlay device refused the film: from the top, original quality first. On the TV when the
+    /// route is still up, else on this Mac.
+    private func tryAgainAfterAirPlay(_ r: PlayRequest) async {
+        dlog("airplay: trying again in the original quality (route active=\(airPlayActive))")
+        airPlayTriedAt = nil; airPlayConvertedAt = nil; airPlayBare = 0; airPlayBareAt = nil
+        if forcedForAirPlay { forceTranscode = false; forcedForAirPlay = false }
+        Self.airPlayLocalFailedItems.remove(r.item.id)
+        let burned = airPlayBurned
+        await restartKeepingPosition { if burned { $0.burnIn = false } }
     }
 
     /// Restart the stream with new settings, keeping the playback position.
@@ -644,6 +837,161 @@ final class PlayerModel: ObservableObject {
             self.dlog("airplay: restart settled (external playback active=\(self.player?.isExternalPlaybackActive ?? false))")
             self.recheckAirPlayEnd()
         }
+    }
+
+    /// The running stream carries the original video in the server's segments (see `syncPlayReopen`).
+    var syncPlayCopiedVideo: Bool {
+        guard let emby, emby.isJellyfin, let m = session?.method, m != "DirectPlay" else { return false }
+        return !videoConverted && !airPlayActive
+    }
+
+    /// A far jump in a copied video: open the stream again there instead of seeking in it. Jellyfin restarts its
+    /// remux at whatever segment AVPlayer asks for first, and cuts the video differently from there: the same
+    /// segment number held the film 10 s and more further on, so the clock (and subtitles Cove draws) no longer
+    /// matched the picture, and two Macs in a group with equal clocks showed different scenes. AVPlayer asked for
+    /// 1-4 segments too early after a seek, but for the right one after opening (owner's server logs), and the first
+    /// segment of a remux was exact in 42 of 42 places (6 films).
+    /// A still of the old picture stays until the new one is there, and the server sees one playback, not a stop and a start.
+    /// `solo`: not a group's jump, so it goes on playing by itself; quick repeated jumps open the stream once.
+    /// `plays`: whether it goes on playing (nil: if it plays now).
+    func reopenStream(at t: Double, solo: Bool, plays: Bool? = nil) {
+        guard let emby, var r = req else { return }
+        if let plays { soloPlays = plays }
+        else if syncReopening == nil || !soloReopening { soloPlays = (player?.rate ?? 0) > 0 }
+        syncReopenCount += 1
+        let run = syncReopenCount, before = startGen
+        syncReopening = t
+        syncOpenAt = t
+        soloReopening = solo
+        Task { @MainActor [weak self] in
+            if solo { try? await Task.sleep(for: .milliseconds(300)) }
+            guard let self, run == self.syncReopenCount else { return }
+            // Closed or restarted in between: that one wins
+            guard before == self.startGen else { self.endReopen(); return }
+            self.dlog("jump: opening the stream again at \(String(format: "%.2f", t)) s")
+            if self.heldPicture == nil, self.isReady, let p = self.player {
+                await self.holdPicture(of: p)
+                guard run == self.syncReopenCount else { return }
+                guard before == self.startGen else { self.endReopen(); return }
+            }
+            r.start = t > 0 ? t : nil
+            r.startPaused = !solo || !self.soloPlays
+            self.swapping = true
+            await self.start(emby, r, seek: t)
+            guard run == self.syncReopenCount else { return }
+            if solo {
+                self.req?.startPaused = false   // a later restart (another subtitle) plays, as always
+                self.applySoloPlays()           // play / pause pressed meanwhile
+            }
+            guard await self.finishOpening(run: run, mine: self.startGen, solo: solo) else { return }
+            if solo {
+                self.playing = (self.player?.rate ?? 0) > 0
+                if !self.playing { self.pausedAt = Date(); self.pausedKeepAlive(true) }
+            }
+        }
+    }
+
+    /// Pauses the old player and keeps its last picture. None to be had: the screen stays black while loading.
+    private func holdPicture(of p: AVPlayer) async {
+        takingPicture = true
+        defer { takingPicture = false }
+        let run = syncReopenCount
+        p.pause()
+        // (the layer gives its picture only while paused, which can take a moment)
+        for _ in 0..<8 {
+            guard run == syncReopenCount, player === p else { return }
+            if let l = videoLayer, l.player === p, let b = l.displayedPixelBuffer() {
+                heldPicture = HeldPicture(buffer: b)
+                try? await Task.sleep(for: .milliseconds(50))   // on screen before the old player goes
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        dlog("jump: no picture to keep on screen")
+    }
+
+    /// Waits until the stream is open and, in a group, until it is where the group is by now. False: something else
+    /// took over, or it was closed.
+    private func finishOpening(run: Int, mine: Int, solo: Bool) async -> Bool {
+        for _ in 0..<Int(Self.openLimit(group: !solo) * 10) {
+            guard run == syncReopenCount else { return false }
+            if startGen != mine || isReady || !error.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard run == syncReopenCount else { return false }
+        if !solo, startGen == mine, isReady {
+            guard await goToMovedTarget(run: run, mine: mine) else { return false }
+        }
+        let asked = syncReopening
+        endReopen()
+        guard startGen == mine else { return false }
+        dlog("jump: stream open at \(String(format: "%.2f", now)) s (asked \(String(format: "%.2f", asked ?? now)))")
+        if !solo { syncPlayPreroll() }
+        return true
+    }
+
+    /// The group moved a little ahead while the stream was opening: load up to there, then seek inside what is loaded.
+    /// A seek past it would show a different scene (see `reopenStream`), so if it doesn't come the stream is opened there.
+    private func goToMovedTarget(run: Int, mine: Int) async -> Bool {
+        let from = Date()
+        while run == syncReopenCount, startGen == mine, error.isEmpty, let t = syncReopening, let a = syncOpenAt {
+            switch Self.settleStep(openedAt: a, target: t, copied: syncPlayCopiedVideo, loaded: syncLoadedRanges,
+                                   waited: Date().timeIntervalSince(from)) {
+            case .there:
+                player?.currentItem?.preferredForwardBufferDuration = 0   // (it may have been further ahead before)
+                return true
+            case .seek:
+                player?.currentItem?.preferredForwardBufferDuration = 0
+                syncPlayTimedSeek(to: t)
+                return true
+            case .wait:
+                player?.currentItem?.preferredForwardBufferDuration = t - a + 10
+                try? await Task.sleep(for: .milliseconds(100))
+            case .reopen:
+                dlog("jump: \(String(format: "%.2f", t)) s didn't load in time")
+                // The group comes here instead of this Mac loading again further on
+                if t > a, emby?.syncPlay.group.bringGroup(to: a, behind: t - a) == true {
+                    player?.currentItem?.preferredForwardBufferDuration = 0
+                    syncReopening = a; return true
+                }
+                reopenStream(at: t, solo: false)
+                return false
+            }
+        }
+        return run == syncReopenCount
+    }
+
+    /// A group's stream is being opened (a jump, or the film itself) and can still be moved ahead.
+    var syncStreamOpening: Bool {
+        if syncReopening != nil { return true }
+        return !isReady && error.isEmpty && req != nil && syncOpenAt != nil && (session == nil || syncPlayCopiedVideo)
+    }
+    var syncSoloJump: Bool { soloReopening }
+
+    /// The group's position changed a little while the stream opens: keep loading, go there at the end.
+    func syncMoveOpening(to t: Double) {
+        if syncReopening != nil {
+            guard abs((syncReopening ?? t) - t) > 0.01 else { return }
+            syncReopening = t; time = t
+        } else {   // the film itself is opening
+            guard let a = syncOpenAt, abs(t - a) > Self.sameSpot else { return }
+            syncReopening = t; time = t; soloReopening = false
+            syncReopenCount += 1
+            let run = syncReopenCount, mine = startGen
+            Task { @MainActor [weak self] in _ = await self?.finishOpening(run: run, mine: mine, solo: false) }
+        }
+        dlog("jump: the group is at \(String(format: "%.2f", t)) s now, loading goes on")
+    }
+
+    /// The jump is over (or was overtaken): the clock is the player's again, the still goes.
+    private func endReopen() {
+        syncReopening = nil; soloReopening = false
+        if heldPicture != nil { heldPicture = nil }
+    }
+
+    private func applySoloPlays() {
+        guard let p = player, !takingPicture else { return }
+        if soloPlays { if p.rate == 0 { p.play() } } else if p.rate > 0 { p.pause() }
     }
 
     private func restart(_ emby: Emby, _ change: (inout PlayRequest) -> Void) async {
@@ -817,6 +1165,8 @@ final class PlayerModel: ObservableObject {
     }
 
     private func tick(_ t: Double) {
+        if syncReopening != nil { return }   // a jump is loading: the clock shows where it goes
+        if airPlayStandIn, t < 0.5, lastGoodTime > 2 { return }   // the replaced item hasn't loaded yet
         // Published only when the shown second changes (the clock, the progress bar, Up next count in seconds):
         // setting it on every 0.2 s tick redrew the whole player 5 times a second. Seeks set it directly.
         if t.isFinite, Int(t) != Int(time) || abs(t - time) >= 1 { time = t }
@@ -912,6 +1262,7 @@ final class PlayerModel: ObservableObject {
     var pipSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
 
     func attach(_ layer: AVPlayerLayer) {
+        videoLayer = layer
         guard pipSupported, pip?.playerLayer !== layer else { return }
         pip = AVPictureInPictureController(playerLayer: layer)
         pipObs = pip?.observe(\.isPictureInPictureActive, options: [.new]) { [weak self] c, _ in
@@ -1006,12 +1357,18 @@ final class PlayerModel: ObservableObject {
     /// Play / pause from the user (buttons, keys, media keys). In a SyncPlay group it becomes a request to the
     /// group, and happens when the group's command comes back.
     func togglePlay() {
+        if soloReopening { localTogglePlay(); return }
         guard let p = player else { return }
         if emby?.syncPlay.group.intercept(p.rate > 0 ? .pause : .play) == true { return }
         localTogglePlay()
     }
 
     func localTogglePlay() {
+        if soloReopening {   // the jump is still loading: decides how it goes on
+            soloPlays.toggle(); playing = soloPlays
+            applySoloPlays()
+            return
+        }
         guard let p = player else { return }
         if p.rate > 0 {
             p.pause(); pausedAt = Date()
@@ -1019,6 +1376,7 @@ final class PlayerModel: ObservableObject {
             pausedKeepAlive(true)
             startDebugPolling()
         } else {
+            syncReleaseLookAhead()
             let away = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
             pausedAt = nil
             pausedKeepAlive(false)
@@ -1068,10 +1426,10 @@ final class PlayerModel: ObservableObject {
     }
     private func logServer() {
         guard DebugLog.enabled, let e = emby else { return }
-        let t = now, ev = player?.currentItem?.accessLog()?.events.last
+        let t = now, ev = player?.currentItem?.accessLog()?.events.last, load = loadInfo
         Task { @MainActor in
             let s = await e.mySessionJSON()
-            self.dlog("player \(self.fmt(t)) segs=\(ev?.numberOfMediaRequests ?? 0) stalls=\(ev?.numberOfStalls ?? 0) | server \(s)")
+            self.dlog("player \(self.fmt(t)) segs=\(ev?.numberOfMediaRequests ?? 0) stalls=\(ev?.numberOfStalls ?? 0) | \(load) | server \(s)")
         }
     }
     func dlog(_ m: String) { DebugLog.write(m) }
@@ -1096,8 +1454,16 @@ final class PlayerModel: ObservableObject {
     func localSeek(to t: Double) {
         let c = max(0, duration > 0 ? min(t, duration - 1) : t)
         time = c; lastGoodTime = c
+        if jumpNeedsReopen(to: c) { reopenStream(at: c, solo: true); updateCaption(c); return }
         player?.seek(to: CMTime(seconds: c, preferredTimescale: 600))
         updateCaption(c)
+    }
+
+    /// Watching alone: a jump past what is loaded in a copied video opens the stream again (see `reopenStream`).
+    private func jumpNeedsReopen(to t: Double) -> Bool {
+        if soloReopening { return true }
+        guard !syncGroupMode, syncReopening == nil, isReady, syncPlayCopiedVideo else { return false }
+        return Self.syncNeedsReopen(to: t, copied: true, playing: false, loaded: syncLoadedRanges)
     }
 
     func skip(_ d: Double) { seek(to: now + d) }
@@ -1146,12 +1512,24 @@ final class PlayerModel: ObservableObject {
 
     func stop() {
         startGen += 1
+        syncReleaseLookAhead(); syncUnlimited = nil
+        let swap = swapping
+        swapping = false; adopted = false
         if let f = failObs { NotificationCenter.default.removeObserver(f); failObs = nil }
         if subFetching { dlog("subs: download stopped (stop)") }
         subGen += 1; loadingSubs = false          // a subtitle still downloading must not restart playback later
         subTask?.cancel(); subFetching = false
         if Self.active === self { Self.active = nil; RepairAnnouncer.shared.playbackStopped() }
-        if let p = player, let ps = session, reportedStart {
+        if swap {
+            if let ps = session, let e = emby {
+                if reportedStart { carried = ps }
+                Task { await e.stopEncodingQuietly(ps) }
+            }
+        } else if let c = carried {   // closed while a jump was loading: that playback ends where it was going
+            let e = emby, t = lastGoodTime, d = duration
+            Task { await e?.reportStopped(c, t, duration: d) }
+            if let ps = session { Task { await e?.stopEncoding(ps) } }
+        } else if let p = player, let ps = session, reportedStart {
             // Never 0 because the clock reads 0 during an AirPlay route change / restart (StartWaits.currentPosition)
             let t = StartWaits.currentPosition(playerNow: p.currentTime().seconds, lastGood: lastGoodTime)
             let d = p.currentItem?.duration.seconds ?? 0
@@ -1160,6 +1538,7 @@ final class PlayerModel: ObservableObject {
         } else if let ps = session, let e = emby {
             Task { await e.stopEncoding(ps) }   // closed before playback began: still kill the transcode
         }
+        if !swap { carried = nil }
         session = nil
         reportedStart = false; lastReport = 0
         if let o = timeObs { player?.removeTimeObserver(o) }
@@ -1167,7 +1546,7 @@ final class PlayerModel: ObservableObject {
         debugTimer?.invalidate(); debugTimer = nil; pausedAt = nil
         keepAlive?.invalidate(); keepAlive = nil
         if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
-        airPlayObs = nil
+        airPlayObs = nil; playsOriginalOnly = false; airPlayStandIn = false
         let stashed = airPlayActive && player != nil
         if airPlayActive, let p = player { Self.stashAirPlay(p) }   // next episode / restart keeps the TV
         else if !Self.airPlayHandoffFresh { AirPlaySleep.set(false) }
@@ -1186,7 +1565,9 @@ final class PlayerModel: ObservableObject {
             player = nil
         }
         obs = nil; caption = ""; resumeTarget = 0; startWaitObs = nil
+        syncOpenAt = nil; syncRanDry = false
         pendingSeek = 0                           // a start that was interrupted must not leak its position
+        if !swap, syncReopening != nil { syncReopenCount += 1; endReopen() }
     }
 }
 

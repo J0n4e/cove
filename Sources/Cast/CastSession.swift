@@ -76,6 +76,10 @@ final class CastSession: ObservableObject {
     /// When the last LOAD went out, and whether the no-subtitles retry was used (CastSubtitles.swift)
     var loadAt = Date()
     var subRetryNoSubs = false
+    /// A LOAD is out and the TV hasn't played (or been paused) yet: checkStall watches it
+    var awaitingStart = false
+    /// Since when the TV buffers in the middle of a film (nil: it doesn't): checkStall
+    var bufferingSince: Date?
     /// The subtitle as Cove serves it to the TV (CastSubtitleServer.swift), for the LOAD's side track
     var subURL: URL?
     var subVTT: String?
@@ -241,6 +245,7 @@ final class CastSession: ObservableObject {
             switch plan {
             case .fail(let e): self.fail(e.message)
             case .relay(let u), .direct(let u):
+                if self.convertForBigSegments(req) { self.sendLoad(); return }
                 self.sendLoad(url: url, load: u, images: self.castImages(emby, item), emby: emby, item: item, req: req,
                               tid: tid, profile: profile)
             }
@@ -264,6 +269,8 @@ final class CastSession: ObservableObject {
         mediaSessionId = nil
         loadSent = true
         loadAt = Date()
+        awaitingStart = true
+        bufferingSince = nil
         req.start = statusTime
         let body = CastLoad.body(url: castRelayed ? CastRelay.loadLink(load, playSessionId: playSession?.id ?? "") : load, hls: true, meta: meta, start: req.start, subtitle: subtitle,
                                  hevc: profile.hevc, requestId: nextId(), textStyle: Self.textStyle())
@@ -346,6 +353,8 @@ final class CastSession: ObservableObject {
             return
         }
         playerState = st.playerState
+        if st.playerState == "PLAYING" || st.playerState == "PAUSED" { awaitingStart = false }
+        bufferingSince = st.playerState == "BUFFERING" && !awaitingStart ? (bufferingSince ?? Date()) : nil
         statusTime = st.currentTime; statusDate = Date()
         phase = .active
         if !reportedStart, st.playerState == "PLAYING", let ps = playSession, let e = emby {
@@ -368,6 +377,7 @@ final class CastSession: ObservableObject {
                 n += 1
                 self.report(force: false)
                 self.updateUpNext()
+                self.checkStall()
                 if n % 15 == 0, let tid = self.transportId { self.send(CastMessage.nsMedia, ["type": "GET_STATUS"], to: tid) }
             }
         }
@@ -493,7 +503,7 @@ final class CastSession: ObservableObject {
         channel = nil
         // Let the STOP messages go out before closing
         if let c { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { c.close() } }
-        transportId = nil; mediaSessionId = nil; receiverSession = nil; loadSent = false
+        transportId = nil; mediaSessionId = nil; receiverSession = nil; loadSent = false; awaitingStart = false; bufferingSince = nil
         phase = .idle
         playerState = "IDLE"
         item = nil

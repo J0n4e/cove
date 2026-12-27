@@ -13,17 +13,30 @@ struct CollectionPlayButtons: View {
 
     var body: some View {
         // The Resume button's rule everywhere (#328): a saved position counts even if the film is also marked watched
+        let next = CollectionPlay.continueIndex(films: films, played: { emby.isPlayed($0) })
         let resume = CollectionPlay.resumeIndex(films: films, position: { emby.showsResume($0) ? emby.resumeAt($0) : 0 }, played: { _ in false })
+        // Half-width windows: the page keeps room for the film deck, so the row gets little width; the labelled
+        // pills were squeezed into circles with the text spilling out (owner). Too narrow → icon-only pills, the
+        // labels in the tooltips.
+        ViewThatFits(in: .horizontal) {
+            row(resume, next: next, compact: false)
+            row(resume, next: next, compact: true).fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    @ViewBuilder private func row(_ resume: Int?, next: Int, compact: Bool) -> some View {
         HStack(spacing: Glass3DTokens.Space.m) {
-            Button { start(at: 0, from: 0) } label: {
-                Label("Play collection", systemImage: "play.fill").classicGlassPill(size: 44, iconOnly: false)
+            Button { start(at: next, from: 0) } label: {
+                Label("Play collection", systemImage: "play.fill").classicGlassPill(size: 44, iconOnly: compact)
             }.buttonStyle(HoverButton()).disabled(films.isEmpty)
+            .tip(CollectionPlay.playTip(films: films, start: next))
+            .accessibilityLabel("Play collection")
             if let i = resume {
                 let pos = emby.resumeAt(films[i])
                 Button { start(at: i, from: pos) } label: {
                     // Short like the film page's Resume (owner): the time only, the film in the tooltip
                     Label(CollectionPlay.clock(pos), systemImage: "arrow.uturn.forward")
-                        .lineLimit(1).classicGlassPill(size: 44, iconOnly: false)
+                        .lineLimit(1).classicGlassPill(size: 44, iconOnly: compact)
                 }.buttonStyle(HoverButton())
                 .tip(CollectionPlay.resumeLabel(films[i], position: pos))
                 .accessibilityLabel(CollectionPlay.resumeLabel(films[i], position: pos))

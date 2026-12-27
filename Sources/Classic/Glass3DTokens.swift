@@ -252,6 +252,9 @@ enum Glass3DTokens {
         /// The community rating badge ("TMDB" on TMDB blue, as in the approved mockup)
         static let tmdb = Color(red: 1 / 255, green: 180 / 255, blue: 228 / 255)
         static let badgeText = Color(red: 0, green: 0.07, blue: 0.13)
+        /// The IMDb badge (beta 4): IMDb yellow #F5C518, black bold text
+        static let imdb = Color(red: 245 / 255, green: 197 / 255, blue: 24 / 255)
+        static let imdbText = Color.black
         static let badgeFont: CGFloat = 10.5
         static let badgeRadius: CGFloat = 5
         static let badgePadV: CGFloat = 2

@@ -115,6 +115,7 @@ extension Emby {
         revoke(server: server, token: token)
         ImageCache.shared.clear()
         SubtitleCache.shared.removeServer(server)
+        SavedLists.shared.removeServer(server)
         PlaybackReportingStore.shared.removeServer(server)
         NotInterestedStore.shared.removeServer(server)   // Discover's ✕ list for this server
         if let i = servers.firstIndex(where: { $0.id == server.lowercased() }) {

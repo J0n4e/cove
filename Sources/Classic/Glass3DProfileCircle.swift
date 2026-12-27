@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Where the circle sits, so the menu can open right under it (see Glass3DProfileMenuLayer).
 struct ProfileCircleAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>?
+    static var defaultValue: Anchor<CGRect>? { nil }
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = nextValue() ?? value }
 }
 

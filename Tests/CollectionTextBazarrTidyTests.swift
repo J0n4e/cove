@@ -19,18 +19,8 @@ final class CollectionTextBazarrTidyTests: XCTestCase {
 
     // MARK: Chips, average, runtime, years
 
-    func testChipsAcrossTheFilms() {
-        let films = [film(1, year: 2004, rating: "PG", minutes: 142, genres: ["Fantasy", "Adventure"]),
-                     film(2, year: 2001, rating: "PG-13", minutes: 152, genres: ["Adventure", "Family"]),
-                     film(3, year: 2011, rating: "PG-13", minutes: 130, genres: ["Fantasy", "Adventure"])]
-        // years 2001–2011, PG-13 twice, 3 films, 424 min = 7H 4M, Adventure in all three
-        XCTAssertEqual(C.chips(films), ["2001–2011", "PG-13", "3 FILMS", "7H 4M", "ADVENTURE"])
-    }
-
-    func testChipsLeaveOutWhatIsMissing() {
-        XCTAssertEqual(C.chips([]), [])
-        XCTAssertEqual(C.chips([film(1, year: 1999)]), ["1999", "1 FILM"])
-        XCTAssertEqual(C.chips([film(1, year: nil), film(2, year: nil)]), ["2 FILMS"])
+    func testYearsAcrossTheFilms() {
+        XCTAssertEqual(C.yearRange([film(1, year: 2004), film(2, year: 2001), film(3, year: 2011)]), "2001–2011")
         XCTAssertEqual(C.yearRange([film(1, year: 2000), film(2, year: 2000)]), "2000")
     }
 

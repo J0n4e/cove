@@ -2,10 +2,9 @@ import SwiftUI
 
 // v1.18.8: Now Playing shows the sessions of one Jellyfin SyncPlay group as ONE card (Glass3D theme).
 // Matching: GET /SyncPlay/List gives GroupInfoDto {GroupId, GroupName, State, Participants (user names),
-// LastUpdatedAt} (MediaBrowser.Model/SyncPlay/GroupInfoDto.cs) and no playing item, so a session belongs to a
-// group when its user name is one of the group's Participants AND it plays the group's current item: from the
-// group's own PlayQueue updates when this Mac is in that group, else the one item that two or more of those
-// participants' sessions play. Anything ambiguous stays as separate cards.
+// LastUpdatedAt} (MediaBrowser.Model/SyncPlay/GroupInfoDto.cs) and no playing item; the rules that find a group's
+// sessions are in GroupVisibility.swift. One playing member is enough for a card (someone waiting for others).
+// Anything ambiguous stays as separate cards, and the group gets a slim card (Classic/Glass3DOpenGroups.swift).
 
 /// One card on the page: a session, or a SyncPlay group's sessions.
 enum NowPlayingEntry: Identifiable {
@@ -28,40 +27,21 @@ enum NowPlayingEntry: Identifiable {
 }
 
 enum NowPlayingGroups {
-    /// /SyncPlay/List at most this often while the page is shown
-    static let listInterval: TimeInterval = 10
-
     /// Groups the playing sessions into cards, in the sessions' order (a group card sits where its first member
-    /// was). `own` = the group this Mac is in and the item it's on (from its PlayQueue updates).
+    /// was). `own` = the group this Mac is in and the item it's on (from its PlayQueue updates). Which session
+    /// belongs to which group: GroupVisibility.matches.
     static func entries(_ sessions: [ActiveSession], groups: [SyncPlayGroupInfo],
                         own: (groupId: String, itemId: String?)? = nil) -> [NowPlayingEntry] {
-        var taken: [String: Int] = [:]   // session id → index into `found`
-        var found: [(id: String, name: String, members: [ActiveSession])] = []
-        for g in groups {
-            let names = Set((g.Participants ?? []).map { $0.lowercased() })
-            guard names.count >= 1 else { continue }
-            let candidates = sessions.filter {
-                taken[$0.Id] == nil && $0.NowPlayingItem != nil && names.contains(($0.UserName ?? "").lowercased())
-            }
-            let item: String?
-            if let own, own.groupId == g.GroupId, let id = own.itemId {
-                item = id
-            } else {
-                // The one item two or more of them play; none or several → no reliable match
-                let counts = Dictionary(grouping: candidates, by: { $0.NowPlayingItem!.Id }).filter { $0.value.count >= 2 }
-                item = counts.count == 1 ? counts.first!.key : nil
-            }
-            guard let item else { continue }
-            let members = candidates.filter { $0.NowPlayingItem?.Id == item }
-            guard members.count >= 2 else { continue }
-            for m in members { taken[m.Id] = found.count }
-            found.append((g.GroupId, g.GroupName, members))
-        }
+        let found = GroupVisibility.matches(sessions, groups: groups, own: own)
+        var owner: [String: SyncPlayGroupInfo] = [:]   // session id → its group
+        for g in groups { for m in found[g.GroupId] ?? [] { owner[m.Id] = g } }
         var out: [NowPlayingEntry] = []
-        var placed = Set<Int>()
+        var placed: Set<String> = []
         for s in sessions {
-            if let i = taken[s.Id] {
-                if placed.insert(i).inserted { out.append(.group(id: found[i].id, name: found[i].name, members: found[i].members)) }
+            if let g = owner[s.Id] {
+                if placed.insert(g.GroupId).inserted {
+                    out.append(.group(id: g.GroupId, name: g.GroupName, members: found[g.GroupId] ?? []))
+                }
             } else {
                 out.append(.single(s))
             }
@@ -70,51 +50,40 @@ enum NowPlayingGroups {
     }
 }
 
-/// Keeps the server's SyncPlay groups fresh while Now Playing is shown (Jellyfin with SyncPlay access only;
-/// errors just leave the cards separate).
-struct NowPlayingGroupFeed: ViewModifier {
-    @EnvironmentObject var emby: Emby
-    @Binding var groups: [SyncPlayGroupInfo]
-
-    func body(content: Content) -> some View {
-        content.task {
-            while !Task.isCancelled {
-                let sp = emby.syncPlay
-                if emby.isJellyfin, sp.syncPlayAvailable, let d = await sp.send("/SyncPlay/List", body: nil, post: false),
-                   let g = try? JSONDecoder().decode([SyncPlayGroupInfo].self, from: d) {
-                    groups = g
-                } else {
-                    groups = []
-                }
-                try? await Task.sleep(for: .seconds(NowPlayingGroups.listInterval))
-            }
-        }
-    }
-}
-
-extension View {
-    func nowPlayingGroups(_ groups: Binding<[SyncPlayGroupInfo]>) -> some View { modifier(NowPlayingGroupFeed(groups: groups)) }
-}
-
 /// A Now Playing card: one session, or a SyncPlay group's members.
 struct Glass3DNowPlayingCard: View {
     let entry: NowPlayingEntry
     let fetchedAt: Date
+    let group: SyncPlayGroup
     var body: some View {
         switch entry {
         case .single(let s): Glass3DSessionCard(s: s, fetchedAt: fetchedAt)
-        case .group(_, let name, let m): Glass3DGroupCard(name: name, members: m, fetchedAt: fetchedAt)
+        case .group(let id, let name, let m): Glass3DGroupCard(id: id, name: name, members: m, fetchedAt: fetchedAt, group: group)
         }
     }
 }
 
-/// One SyncPlay group: the item as on a session card, the progress of its first member, and a chip per member.
+/// One SyncPlay group: the item as on a session card, who is in the group, a chip per playing member, the Watch
+/// together button and the progress of its first member. Click = the item's page.
 struct Glass3DGroupCard: View {
     @EnvironmentObject var emby: Emby
+    let id: String
     let name: String
     let members: [ActiveSession]
     let fetchedAt: Date
+    @ObservedObject var group: SyncPlayGroup
     @State private var hover = false
+
+    /// Everyone in the group, also those not playing (this Mac's own group: its live list)
+    private var participants: [String] {
+        if let i = group.info, i.id == id { return i.participants }
+        return group.groups.first { $0.GroupId == id }?.Participants ?? members.compactMap(\.UserName)
+    }
+
+    private func spoken(_ it: ActiveSession.NowItem) -> String {
+        let title: String = it.SeriesName ?? it.Name
+        return title + ", watched together by " + participants.joined(separator: ", ")
+    }
 
     var body: some View {
         let s = members[0], it = s.NowPlayingItem!
@@ -137,11 +106,12 @@ struct Glass3DGroupCard: View {
                     }
                     HStack(spacing: Glass3DTokens.Space.s) {
                         Image(systemName: "person.2.fill").cvFont(11, weight: .semibold)
-                        Text("Watching together · \(name)").lineLimit(1)
+                        Text(GroupVisibility.title(name)).lineLimit(1)
                     }
                     .cvFont(Glass3DTokens.Text.meta, weight: .medium).foregroundColor(Glass3DTokens.Grey.primary)
                     .padding(.top, 2)
-                    FlowChips(members: members)
+                    GroupMembers(names: participants, members: members)
+                    WatchTogetherJoin(groupId: id, group: group).padding(.top, Glass3DTokens.Space.xs)
                 }
                 Spacer(minLength: 0)
             }
@@ -155,8 +125,28 @@ struct Glass3DGroupCard: View {
         .g3Shadow(Glass3DTokens.shadowLarge)
         .contentShape(shape)
         .onTapGesture { Task { if let item = await emby.itemRecord(it.Id) { emby.openPage(item) } } }
+        // One member: the same tools as on a session card (admins: details, message, stop, sign out)
+        .overlay(alignment: .topTrailing) {
+            if members.count == 1 { SessionAdminControls(s: s).padding(Glass3DTokens.Space.m) }
+        }
         .onHover { h in withAnimation(Glass3DTokens.Motion.fast) { hover = h } }
-        .accessibilityLabel("\(it.SeriesName ?? it.Name), watched together by \(members.count)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(spoken(it))
+    }
+}
+
+/// Who is in the group, then the playing members' chips (one member: also its device and app, as on a session card)
+private struct GroupMembers: View {
+    let names: [String]
+    let members: [ActiveSession]
+    var body: some View {
+        Text(GroupVisibility.membersText(names))
+            .cvFont(Glass3DTokens.Text.meta).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(2)
+        if members.count == 1, let s = members.first {
+            Text(NowPlayingStyle.whoLine(user: s.DeviceName, device: "\(s.Client ?? "Unknown") \(s.ApplicationVersion ?? "")"))
+                .cvFont(Glass3DTokens.Text.meta).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+        }
+        FlowChips(members: members)
     }
 }
 
@@ -181,6 +171,7 @@ private struct MemberChip: View {
     @State private var hover = false
     var body: some View {
         let method = NowPlayingStyle.playMethod(s.PlayState?.PlayMethod)
+        let reason = s.TranscodingInfo?.TranscodeReasons?.joined(separator: ", ") ?? ""
         HStack(spacing: Glass3DTokens.Space.xs) {
             Text(s.UserName ?? "Unknown").cvFont(11, weight: .semibold)
             Image(systemName: NowPlayingStyle.clientIcon(client: s.Client, device: s.DeviceName)).cvFont(10, weight: .semibold)
@@ -188,6 +179,7 @@ private struct MemberChip: View {
             Text(method.label).cvFont(10, weight: .semibold)
                 .padding(.horizontal, Glass3DTokens.Space.s).padding(.vertical, 2)
                 .background(Capsule().fill(NowPlayingStyle.color(method.tint).opacity(0.25)))
+                .tip(reason.isEmpty ? method.label : "\(method.label): \(reason)")
             if hover, let ip = s.RemoteEndPoint {
                 Text(ip).cvFont(10).foregroundColor(Glass3DTokens.Grey.tertiary).transition(.opacity)
             }

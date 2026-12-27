@@ -11,9 +11,9 @@ final class PlaybackReportingQueryTests: XCTestCase {
 
     func testSQLFixedColumnsEmbyAndJellyfin() throws {
         XCTAssertEqual(try PlaybackReportingQuery.sql(isJellyfin: false),
-                       "SELECT rowid, DateCreated, UserId, ItemId, ItemType, ItemName, PlaybackMethod, ClientName, DeviceName, PlayDuration, PauseDuration, RemoteAddress FROM PlaybackActivity ORDER BY DateCreated")
+                       "SELECT rowid, DateCreated, UserId, ItemId, ItemType, ItemName, PlaybackMethod, ClientName, DeviceName, PlayDuration, PauseDuration, RemoteAddress, strftime('%s', replace(DateCreated, 'Z', ''), 'utc') AS StartUTC FROM PlaybackActivity ORDER BY DateCreated")
         XCTAssertEqual(try PlaybackReportingQuery.sql(isJellyfin: true),
-                       "SELECT rowid, DateCreated, UserId, ItemId, ItemType, ItemName, PlaybackMethod, ClientName, DeviceName, PlayDuration FROM PlaybackActivity ORDER BY DateCreated")
+                       "SELECT rowid, DateCreated, UserId, ItemId, ItemType, ItemName, PlaybackMethod, ClientName, DeviceName, PlayDuration, strftime('%s', replace(DateCreated, 'Z', ''), 'utc') AS StartUTC FROM PlaybackActivity ORDER BY DateCreated")
     }
 
     func testSQLDateFormatIsUTC() throws {
@@ -40,7 +40,7 @@ final class PlaybackReportingQueryTests: XCTestCase {
 
     func testSQLHasNoQuoteOutsideCoveValues() throws {
         let s = try PlaybackReportingQuery.sql(isJellyfin: false, since: Date(), userId: u2)
-        XCTAssertEqual(s.filter { $0 == "'" }.count, 4)
+        XCTAssertEqual(s.filter { $0 == "'" }.count, 12)   // 8 of them in the fixed start column
         XCTAssertFalse(s.contains(";")); XCTAssertFalse(s.contains("--"))
         XCTAssertTrue(s.hasPrefix("SELECT "))
     }

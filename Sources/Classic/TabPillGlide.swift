@@ -18,6 +18,7 @@ enum TabPillGlide {
 /// The capsule's selection, shared by every copy of the bar: it survives the bar being rebuilt (ViewThatFits'
 /// candidates, page switches, toolbar style changes) and changes only inside the tab spring. The capsule's position
 /// comes from this alone, never from `nav.sel` (which changes without animation, so following it snapped).
+@MainActor
 final class TabPillState: ObservableObject {
     static let shared = TabPillState()
     @Published var sel: String = ClassicNavState.shared.sel

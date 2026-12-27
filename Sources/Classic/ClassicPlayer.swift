@@ -96,6 +96,8 @@ struct ClassicPlayerView: View {
     @State var subsButton: CGRect = .zero
     /// The Subtitles panel's measured width (to centre it on its button)
     @State var subsPanelWidth: CGFloat = 0
+    /// The Watch together button: its panel opens right above it too
+    @State var syncButton: CGRect = .zero
     @EnvironmentObject var emby: Emby
     @StateObject private var ui = PlayerUIModel(style: .classic)
     /// The playback engine (owned by `ui`, which passes its changes on).
@@ -278,10 +280,8 @@ struct ClassicPlayerView: View {
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let p = model.player {
-                    AVPlayerViewRep(player: p, onLayer: model.attach).ignoresSafeArea().padding(.top, titleBarHeight)
-                }
-                else if model.error.isEmpty { Spinner(inPlayer: true).controlSize(.large) }
+                videoSurface.ignoresSafeArea().padding(.top, titleBarHeight)
+                if model.player == nil, model.error.isEmpty { Spinner(inPlayer: true).controlSize(.large) }
                 videoStateOverlay
 
                 subtitleLayer(geo.size).animation(.easeOut(duration: 0.2), value: ui.showUI)
@@ -415,6 +415,16 @@ struct ClassicPlayerView: View {
             if emby.syncPlay.group.itemEnded() { return }   // SyncPlay phase 4: the group's next item
             if let c = req.cinema { PlayerUIModel.quietNextStart = true; model.stop(); emby.playing = c.next; return }   // Cinema mode
             if let n = ui.shouldAutoPlayNext(autoNext: autoNext, item) { play(n, auto: true) } else { close() }
+        }
+    }
+
+    /// The video, and while a jump loads a still of the last picture on top of it.
+    var videoSurface: some View {
+        ZStack {
+            if let p = model.player {
+                AVPlayerViewRep(player: p, onLayer: { model.attach($0) }).id(ObjectIdentifier(p))
+            }
+            if let h = model.heldPicture { HeldPictureView(picture: h).id(h.id) }
         }
     }
 
@@ -646,11 +656,22 @@ struct ClassicPlayerView: View {
                 .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         case .syncPlay:
-            HStack { Spacer(); ClassicSyncPlayPanel(group: emby.syncPlay.group, classic: classic) { ui.panel = nil }.closesWhenPointerLeaves { ui.panel = nil } }
-                .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+            if classic, syncButton != .zero {
+                PanelAboveButton(button: syncButton) { syncPlayPanel }
+                    .transition(.opacity)   // the panel itself grows from its button
+            } else {   // the button's place isn't known
+                HStack { Spacer(); syncPlayPanel }
+                    .padding(.top, 84).padding(.bottom, 190).padding(.trailing, 24)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         case nil: EmptyView()
         }
+    }
+
+    var syncPlayPanel: some View {
+        ClassicSyncPlayPanel(group: emby.syncPlay.group, classic: classic, service: emby.syncPlay, item: item,
+                             collection: req.collection, position: { [model] in model.now }) { ui.panel = nil }
+            .closesWhenPointerLeaves { ui.panel = nil }
     }
 
     @ViewBuilder var resetAppearanceButton: some View {
@@ -667,7 +688,8 @@ struct ClassicPlayerView: View {
     @ViewBuilder var retryButton: some View {
         if classic {
             Button { Task { await model.retryTranscoded(emby) } } label: {
-                Label("Retry with transcoding", systemImage: "arrow.clockwise").classicGlassPill(size: 40, iconOnly: false)
+                // (after AirPlay refused the film it tries the original quality again, not a conversion)
+                Label(model.airPlayRefused ? "Try again" : "Retry with transcoding", systemImage: "arrow.clockwise").classicGlassPill(size: 40, iconOnly: false)
             }.buttonStyle(HoverButton())
         } else {
             Button("Retry with transcoding") { Task { await model.retryTranscoded(emby) } }.buttonStyle(GlassButtonStyle(.secondary))
@@ -892,9 +914,16 @@ extension ClassicPlayerView {
         if classic {
             Glass3DControlBar(group: emby.syncPlay.group, items: glass3DBarItems) { poke() }
                 .onPreferenceChange(SubtitlesButtonFrameKey.self) { subsButton = $0 }
+                .onPreferenceChange(SyncPlayButtonFrameKey.self) { syncButton = $0 }
         } else {
             plainExtraButtons
         }
+    }
+
+    /// Jellyfin with Watch together, and a film or episode (no intro): the player can start or join a group.
+    var canStartGroup: Bool {
+        req.cinema == nil && CollectionPlay.watchTogetherShown(isJellyfin: emby.isJellyfin, syncPlay: emby.syncPlay.syncPlayAvailable,
+                                                               item: item, films: [])
     }
 
     /// The Glass3D right-hand bar, in the owner's order (Glass3DBarItem.order).
@@ -925,7 +954,7 @@ extension ClassicPlayerView {
         }
         a.append(Glass3DBarItem(id: "quality", icon: "dial.medium", on: model.quality != 0 || model.speed != 1,
                                 help: "Quality & speed", menu: qualitySpeedMenu))
-        a.append(Glass3DBarItem(id: "syncplay", icon: "person.2.fill", on: ui.panel == .syncPlay, help: "Watch together", syncPlayOnly: true) {
+        a.append(Glass3DBarItem(id: "syncplay", icon: "person.2.fill", on: ui.panel == .syncPlay, help: "Watch together", syncPlayOnly: !canStartGroup) {
             withAnimation(Glass3DTokens.Motion.spring) { ui.toggleSyncPlay() }
         })
         a.append(Glass3DBarItem(id: "info", icon: "info.circle", on: ui.showInfo, help: "Playback info (I)") { ui.showInfo.toggle() })
@@ -967,7 +996,7 @@ extension ClassicPlayerView {
                     withAnimation(Glass3DTokens.Motion.spring) { ui.toggleChapters() }
                 }.helpLabel("Chapters (C)")
             }
-            SyncPlayPlayerButton(group: emby.syncPlay.group) {
+            SyncPlayPlayerButton(group: emby.syncPlay.group, always: canStartGroup) {
                 iconButton("person.2.fill", size: 18, on: ui.panel == .syncPlay) {
                     withAnimation(Glass3DTokens.Motion.spring) { ui.toggleSyncPlay() }
                 }.helpLabel("Watch together")
@@ -981,9 +1010,13 @@ extension ClassicPlayerView {
     }
 
     /// Over the video: picture in picture, or AirPlay ("Playing on <device>": the picture is on the TV).
+    /// Nothing while an error is shown: its card would be drawn over this one.
     @ViewBuilder var videoStateOverlay: some View {
-        if model.pipActive { classicPipPlaceholder }
-        else if model.airPlayActive { AirPlayPlayingCard(item: item, device: model.airPlayDevice) }
+        switch PlayerStateOverlay.pick(error: model.error, pip: model.pipActive, airPlay: model.airPlayActive) {
+        case .none: EmptyView()
+        case .pictureInPicture: classicPipPlaceholder
+        case .airPlay: AirPlayPlayingCard(item: item, device: model.airPlayDevice) { model.stopAirPlay() }
+        }
     }
 
     var classicPipPlaceholder: some View {

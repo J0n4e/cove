@@ -11,10 +11,25 @@ struct IntegrationsTab: View {
         BazarrSettingsSection()     // Subtitles (Bazarr)… for admins (Glass3DBazarrSettings.swift)
         SettingsAdminOnly { NexcrateSettingsSection() }   // Delete… through nexcrate (Glass3DDeleteEverywhere.swift)
         SettingsAdminOnly { NexviewSettingsSection() }    // Cleanup's "Requested by" (Glass3DNexviewSettings.swift)
+        SettingsAdminOnly { RatingsRefreshCard() }        // weekly ratings refresh (RatingsRefreshService)
         SettingsAdvanced(tab: .integrations) {
             TraktExtrasCard()
             BazarrLiveSection()
         }
+    }
+}
+
+/// Weekly ratings refresh (admins, default on): only the ratings of movies added in the last 60 days are updated.
+private struct RatingsRefreshCard: View {
+    @AppStorage(RatingsRefreshPlan.enabledKey) private var on = true
+    var body: some View {
+        FormCard(title: "Ratings") {
+            PrefRow(label: "Weekly refresh", hint: "Movies added in the last 60 days") {
+                Toggle("Refresh ratings every week", isOn: $on)
+            }
+            FormHint("Once a week per server Cove updates only the ratings of new movies; descriptions and genres stay as they are \u{00B7} never while you watch")
+        }
+        .settingsAnchor("ratingsRefresh")
     }
 }
 

@@ -81,6 +81,24 @@ final class StatsModel: ObservableObject {
         return await service.plays(userId: uid, days: days)
     }
 
+    /// Every user's seconds per day (which days have plays): from the one-query rows, else the server's PlayActivity.
+    func usageAll(days: Int, end: Date = Date()) async -> [String: [String: Int]] {
+        guard let service else { return [:] }
+        if availability == .available, let src = prSource,
+           let u = await PlaybackReportingPlays.shared.usage(src, days: days, end: end, userCount: prUserCount) { return u }
+        return (try? await service.activityAll(days: days, end: end)) ?? [:]
+    }
+
+    /// The same for one user.
+    func usage(userId: String, days: Int, end: Date = Date()) async -> [String: Int] {
+        guard let service else { return [:] }
+        if availability == .available, let src = prSource,
+           let u = await PlaybackReportingPlays.shared.usage(src, days: days, end: end, userCount: prUserCount) {
+            return u[StatsDecode.norm(userId)] ?? [:]
+        }
+        return (try? await service.activity(userId: userId, days: days, end: end)) ?? [:]
+    }
+
     func start(_ emby: Emby) async {
         let key = StatsAvailabilityCache.key(server: emby.server, userId: emby.userId)
         if key != sessionKey {   // another server or user: nothing of the previous one stays
@@ -111,7 +129,7 @@ final class StatsModel: ObservableObject {
         guard let service, availability == .available else { return }
         overviewLoading = true
         defer { overviewLoading = false }
-        let usage = (try? await service.activity(userId: userId, days: range.days)) ?? [:]
+        let usage = await self.usage(userId: userId, days: range.days)
         let days = StatsAggregate.activeDays(usage)
         let plays = await fetchDays(days, service)
         guard !Task.isCancelled else { return }
@@ -124,7 +142,7 @@ final class StatsModel: ObservableObject {
         let range = self.range
         userOverviewLoading = true
         defer { userOverviewLoading = false }
-        let usage = (try? await service.activity(userId: u.id, days: range.days)) ?? [:]
+        let usage = await self.usage(userId: u.id, days: range.days)
         let days = StatsAggregate.activeDays(usage)
         let today = StatsDecode.dayFormat.string(from: Date())
         let missing = days.filter { $0 == today || userDayCache[u.id + "|" + $0] == nil }
@@ -141,7 +159,7 @@ final class StatsModel: ObservableObject {
         guard let service, availability == .available, historyDays.isEmpty else { return }
         historyLoading = true
         defer { historyLoading = false }
-        let usage = (try? await service.activity(userId: userId, days: Self.historyRange)) ?? [:]
+        let usage = await self.usage(userId: userId, days: Self.historyRange)
         historyDays = StatsAggregate.activeDays(usage)
         await loadMoreHistory()
     }
@@ -201,7 +219,7 @@ final class StatsModel: ObservableObject {
         let rev = dataRevision
         guard let list = try? await service.serverUsers() else { return }
         noteUserCount(list.count)
-        let usage = (try? await service.activityAll(days: range.days)) ?? [:]
+        let usage = await usageAll(days: range.days)
         let today = StatsDecode.dayFormat.string(from: Date())
         var out: [StatsUserSummary] = []
         var all: [StatsPlay] = []

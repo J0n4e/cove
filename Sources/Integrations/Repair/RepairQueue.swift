@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 // Subtitle Repair in the background: the Subtitles window only starts a repair and shows its state; the work
@@ -97,6 +98,9 @@ final class RepairQueue: ObservableObject {
     /// Ready / failed: notification + popup. Tests replace it.
     var onEvent: @MainActor (RepairJob) -> Void = { RepairAnnouncer.shared.announce($0) }
 
+    /// The key of a repair that is done and saved (never a cancelled or failed one): its options close.
+    let saved = PassthroughSubject<String, Never>()
+
     init() {}
 
     func job(_ id: UUID) -> RepairJob? { jobs.first { $0.id == id } }
@@ -160,8 +164,15 @@ final class RepairQueue: ObservableObject {
             set(id, .finished(line))
             work[id] = nil
         case .finished(nil):
-            remove(id)
+            done(id)
         }
+    }
+
+    /// Saved: the job goes. (Cancelled meanwhile: it is gone already, and nothing is announced.)
+    private func done(_ id: UUID) {
+        guard let key = job(id)?.key else { return }
+        remove(id)
+        saved.send(key)
     }
 
     private func remove(_ id: UUID) {
@@ -200,7 +211,7 @@ final class RepairQueue: ObservableObject {
                 self.set(id, .failed(err))
                 self.work[id] = nil
             } else {
-                self.remove(id)
+                self.done(id)
             }
         }
     }

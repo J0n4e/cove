@@ -5,7 +5,8 @@ import XCTest
 // servers get nothing. Fixtures are shaped like Jellyfin's own JSON (PascalCase, .NET dates with 7 digits).
 
 /// A socket that never touches the network: replays `inbox`, then waits until it is closed or cancelled.
-final class StubTransport: SocketTransport {
+// @unchecked: all mutable state is behind `lock`
+final class StubTransport: SocketTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var inbox: [String]
     private var _sent: [String] = []

@@ -8,7 +8,7 @@ import UserNotifications
 // UNUserNotificationCenter.
 
 /// What the server answers (one signed-in server and user; a switch makes a new one).
-protocol NewMediaSource: AnyObject {
+protocol NewMediaSource: AnyObject, Sendable {
     /// The user's libraries; nil when the server can't be reached.
     func libraries() async -> [NewMediaLibrary]?
     /// The newest items of a library (newest first); nil when the request failed (the state is then kept).
@@ -26,7 +26,7 @@ protocol NewMediaSource: AnyObject {
 enum NotificationPermission: Equatable { case notDetermined, allowed, denied }
 
 /// The notification center (the real one, or a test double).
-protocol NewMediaNotifier: AnyObject {
+protocol NewMediaNotifier: AnyObject, Sendable {
     func permission() async -> NotificationPermission
     func requestPermission() async -> Bool
     func post(_ n: NewMediaNotification, poster: URL?) async
@@ -491,7 +491,8 @@ final class NewMediaService: ObservableObject {
 
 /// UNUserNotificationCenter. Needs an app bundle with an id (eu.jonae.cove); without one (swift run, tests)
 /// it does nothing instead of crashing.
-final class SystemNotifier: NSObject, NewMediaNotifier, UNUserNotificationCenterDelegate {
+// Sendable: no stored state (the center is looked up on each use)
+final class SystemNotifier: NSObject, NewMediaNotifier, UNUserNotificationCenterDelegate, Sendable {
     static var available: Bool { Bundle.main.bundleIdentifier != nil && NSClassFromString("XCTestCase") == nil }
     private var center: UNUserNotificationCenter? { Self.available ? UNUserNotificationCenter.current() : nil }
 
@@ -568,6 +569,8 @@ final class SystemNotifier: NSObject, NewMediaNotifier, UNUserNotificationCenter
         }
         // Only the default action (a click on the banner or its row) opens; Clear / dismiss do nothing
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { completionHandler(); return }
+        // Called exactly once, from the main-queue block below (the system's handler may be called from any thread)
+        nonisolated(unsafe) let completionHandler = completionHandler
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 if let r = strings["repairJob"], let id = UUID(uuidString: r) {
@@ -588,9 +591,9 @@ final class SystemNotifier: NSObject, NewMediaNotifier, UNUserNotificationCenter
 /// mid-request can't mix servers; failures are only logged (no "can't reach" banner for a background check).
 final class ServerNewMediaSource: NewMediaSource {
     let session: NewMediaSession
-    private let http: (URLRequest) async throws -> (Data, URLResponse)
+    private let http: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-    init(session: NewMediaSession, http: @escaping (URLRequest) async throws -> (Data, URLResponse) = { try await Net.session.data(for: $0) }) {
+    init(session: NewMediaSession, http: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await Net.session.data(for: $0) }) {
         self.session = session
         self.http = http
     }

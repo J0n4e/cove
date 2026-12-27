@@ -27,7 +27,7 @@ struct SessionAdminControls: View {
                 Image(systemName: "info").cvFont(11, weight: .bold).frame(width: 26, height: 26).classicGlassPill()
             }
             .buttonStyle(.plainHand).tip("Stream details")
-            .popover(isPresented: $info, arrowEdge: .bottom) { details }
+            .popover(isPresented: $info, arrowEdge: .bottom) { details.popoverTips() }
             }
             if admin {
                 GlassListButton(list: {
@@ -39,8 +39,8 @@ struct SessionAdminControls: View {
                     MoreGlyph(label: "Session actions").cvFont(11, weight: .bold)
                         .frame(width: 26, height: 26).classicGlassPill()
                 }
-                .popover(isPresented: $messageOpen, arrowEdge: .bottom) { messageForm }
-                .popover(isPresented: $confirmOpen, arrowEdge: .bottom) { confirmForm }
+                .popover(isPresented: $messageOpen, arrowEdge: .bottom) { messageForm.popoverTips() }
+                .popover(isPresented: $confirmOpen, arrowEdge: .bottom) { confirmForm.popoverTips() }
             }
         }
     }

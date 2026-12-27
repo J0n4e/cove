@@ -112,6 +112,34 @@ final class BazarrMatcherTests: XCTestCase {
         XCTAssertFalse(BazarrPaths.isSubtitleFile("/x/srt"))
     }
 
+    // MARK: The server's track for a Bazarr file
+
+    private func track(_ i: Int, _ lang: String?, _ path: String?, external: Bool = true) -> MStream {
+        var s = MStream(Index: i, Type: "Subtitle", DisplayTitle: nil, IsDefault: false, Language: lang,
+                        Codec: "subrip", VideoRange: nil, Width: nil, Height: nil, BitRate: nil)
+        s.IsExternal = external; s.Path = path
+        return s
+    }
+
+    /// The Golden Glove: the Romanian file has no ".ro", so the server knows no language for it.
+    func testFileWithoutLanguageCodeIsFoundByName() {
+        let ro = sub("/movies/G/Glove.srt", "ro", code3: "rum")
+        let all = [track(0, "eng", "/media/G/Glove.en.srt"), track(1, nil, "/media/G/Glove.srt"), track(4, "eng", nil, external: false)]
+        XCTAssertEqual(M.tracks(of: ro, in: all).map(\.Index), [1])
+    }
+
+    func testTwoFilesOfOneLanguageAreToldApartByName() {
+        let ro = sub("/movies/G/Glove.ro.srt", "ro", code3: "rum")
+        XCTAssertEqual(M.tracks(of: ro, in: [track(0, "ron", "/media/G/Glove.2.ro.srt"), track(1, "ron", "/media/G/Glove.ro.srt")]).map(\.Index), [1])
+    }
+
+    func testWithoutPathsTheLanguageDecides() {
+        let ro = sub("/movies/G/Glove.ro.srt", "ro", code3: "rum")
+        XCTAssertEqual(M.tracks(of: ro, in: [track(0, "eng", nil), track(1, "ron", nil), track(2, "ron", nil, external: false)]).map(\.Index), [1])
+        XCTAssertNil(M.isSameFile(ro, streamPath: nil, external: true))
+        XCTAssertEqual(M.isSameFile(ro, streamPath: "/x/Glove.ro.srt", external: false), false)
+    }
+
     // MARK: The player's current subtitle
 
     func testShowingSubtitleLanguageTwins() {

@@ -647,9 +647,12 @@ struct Spinner: View {
 }
 
 /// True while the video player is on screen.
+@MainActor
 final class PlaybackFlag: ObservableObject {
     static let shared = PlaybackFlag()
-    @Published var active = false
+    @Published var active = false {
+        didSet { if active != oldValue { ImageCache.shared.setPlaying(active) } }   // no pictures ahead during a film
+    }
     var enteredFullScreen = false
 }
 

@@ -28,6 +28,7 @@ extension HoverStyle {
 
 /// The Sliding light's shared state in one top bar: which section is under the pointer, and the namespace the
 /// highlight glides in.
+@MainActor
 final class TopBarSlideState: ObservableObject {
     @Published var id: String?
     func hover(_ id: String, _ on: Bool) {
@@ -49,7 +50,7 @@ struct TopBarSlide {
     let state: TopBarSlideState
 }
 
-private struct TopBarSlideKey: EnvironmentKey { static let defaultValue: TopBarSlide? = nil }
+private struct TopBarSlideKey: EnvironmentKey { static var defaultValue: TopBarSlide? { nil } }
 extension EnvironmentValues {
     /// Set by the classic top bar: sections there share one Sliding light.
     var topBarSlide: TopBarSlide? {

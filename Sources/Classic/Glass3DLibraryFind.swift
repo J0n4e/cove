@@ -49,7 +49,7 @@ struct LibraryFindField: View {
         .helpLabel("Find an item in this library to edit its metadata")
         .onChange(of: focused) { _, f in if !f && term.isEmpty && !showResults { withAnimation(Glass3DTokens.Motion.fast) { open = false } } }
         .task(id: term) { await search() }
-        .popover(isPresented: $showResults, arrowEdge: .bottom) { results }
+        .popover(isPresented: $showResults, arrowEdge: .bottom) { results.popoverTips() }
     }
 
     var results: some View {

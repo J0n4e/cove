@@ -34,10 +34,15 @@ extension PlayerModel {
         var r = URLRequest(url: u)
         r.timeoutInterval = 30
         guard let (d, resp) = try? await Net.session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
-              let text = String(data: d, encoding: .utf8) else {
+              let served = String(data: d, encoding: .utf8) else {
             dlog("airplay: local HLS: the server's master playlist didn't load"); return nil
         }
         guard gen == startGen else { return nil }
+        // HDR: only the original, not the conversion Jellyfin offers next to it with a label no 4K video can have
+        // (always for a device: `usable` is about this Mac's own player)
+        let only = OriginalVariant.filter(served, base: u) ?? served
+        let text = airPlayBareNow > 0 ? AirPlayFailure.bareMaster(only, keepRange: airPlayBareNow == 1) : only
+        dlog("airplay: offered to the TV: \(AirPlayFailure.offered(text))")
         var dur = Double(req.item.RunTimeTicks ?? 0) / 10_000_000
         if dur <= 0, let v = AirPlayHLS.firstVariant(text), let vu = URL(string: AirPlayHLS.absolute(v, base: u)),
            let (vd, _) = try? await Net.session.data(from: vu), let vt = String(data: vd, encoding: .utf8) {
@@ -128,14 +133,33 @@ extension PlayerModel {
     }
 
     /// The server stream `u` relayed through this Mac (nil: the relay couldn't start).
-    func airPlayRelayURL(_ emby: Emby, server u: URL) async -> URL? {
-        await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby))
+    func airPlayRelayURL(_ emby: Emby, server u: URL, start startAt: Double = 0) async -> URL? {
+        await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby),
+                                                   originalOnly: true, bare: airPlayBareNow, start: startAt)
+    }
+
+    /// The master form (AirPlayFailure.nextBare) the device took for 4K originals, SDR and HDR apart: the next one starts
+    /// with it instead of being refused first. Forgotten when a device refuses it, and when Cove quits.
+    static var airPlayBareWorked: [String: Int] = [:]
+    var airPlayBareKey: String { sourceIsHDR ? "hdr" : "sdr" }
+    var airPlayBareNow: Int {
+        if airPlayBare > 0 || forceTranscode || airPlayDownsized { return airPlayBare }
+        let w = streams.first { $0.`Type` == "Video" }?.Width ?? 0
+        return AirPlayFailure.firstBare(worked: Self.airPlayBareWorked[airPlayBareKey], hdr: sourceIsHDR,
+                                        screenIsHDR: Self.screenIsHDR, wide: w > 1920)
+    }
+
+    func noteAirPlayAccepted() {
+        let w = streams.first { $0.`Type` == "Video" }?.Width ?? 0
+        guard airPlayActive, airPlayBare > 0, !forceTranscode, !videoConverted, w > 1920 else { return }
+        Self.airPlayBareWorked[airPlayBareKey] = airPlayBare
+        dlog("airplay: the device took the original (\(airPlayBareKey), master form \(airPlayBare)): used first from now on")
     }
 
     /// AirPlay started or ended on a stream that isn't on the matching path yet: restart at the position, so the TV
-    /// plays through the relay (or the Mac straight from the server again).
-    func applyAirPlayRelay() async {
-        guard airPlayActive != airPlayRelayed, currentRequest != nil, player != nil else { return }
+    /// plays through the relay (or the Mac straight from the server again). `force`: even without a relay to leave.
+    func applyAirPlayRelay(force: Bool = false) async {
+        guard force || airPlayActive != airPlayRelayed, currentRequest != nil, player != nil else { return }
         if !airPlayActive, airPlayRestartInProgress { return }
         dlog(airPlayActive ? "airplay: stream moves to the relay through this Mac" : "airplay: ended: stream straight from the server again")
         await restartKeepingPosition { _ in }

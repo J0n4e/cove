@@ -16,7 +16,8 @@ extension Emby {
         guard let (data, resp) = try? await ResponseCap.data(for: r, session: Net.session, limit: ResponseCap.subtitles,
                                                              what: "subtitle"),
               (resp as? HTTPURLResponse)?.statusCode == 200,
-              let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
+              let text = SubtitleText.decode(data, language: SubtitleText.language(fingerprint: subtitleFingerprints[Self.subKey(itemId, sid, index)]))
+        else { return nil }
         let cues = Cue.parseSRT(text)
         if cues.isEmpty { return nil }
         // Whole track (a server that ignores the end returns it all too)
@@ -27,7 +28,10 @@ extension Emby {
     func cueFile(_ itemId: String, _ sourceId: String, _ index: Int) -> URL? {
         // The track's identity is part of the key: adding a subtitle file renumbers the tracks, and the old
         // cue file of another track at the same number was used (owner: an added subtitle out of sync)
-        let fp = subtitleFingerprints[Self.subKey(itemId, sourceId, index)] ?? ""
+        var fp = subtitleFingerprints[Self.subKey(itemId, sourceId, index)] ?? ""
+        // "enc2": files saved before old Windows-1250 subtitles were read properly hold wrong letters. Embedded tracks
+        // were always UTF-8 and keep their (slow to extract) copy.
+        if !fp.hasPrefix("emb~") { fp += "~enc2" }
         return SubtitleCache.shared.file(Self.cueCacheKey(server: server, itemId: itemId, sourceId: sourceId, index: index, fingerprint: fp))
     }
 

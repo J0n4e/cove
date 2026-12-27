@@ -448,6 +448,10 @@ struct Glass3DControlBar: View {
                     Glass3DBarButton(item: it, poke: poke)
                         .background(GeometryReader { Color.clear.preference(key: SubtitlesButtonFrameKey.self, value: $0.frame(in: .global)) })
                 }
+                else if it.id == "syncplay" {
+                    Glass3DBarButton(item: it, poke: poke)
+                        .background(GeometryReader { Color.clear.preference(key: SyncPlayButtonFrameKey.self, value: $0.frame(in: .global)) })
+                }
                 else { Glass3DBarButton(item: it, poke: poke) }
             }
         }
@@ -567,4 +571,64 @@ struct SubtitlesButtonFrameKey: PreferenceKey {
 struct SubtitlesPanelWidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// The Watch together bar button's frame (global) and its panel's width: keys of their own, so the two panels
+/// don't move each other.
+struct SyncPlayButtonFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let n = nextValue(); if n != .zero { value = n }
+    }
+}
+
+struct SyncPlayPanelWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Where a panel goes that opens above a bar button (pure, tested).
+enum PanelPlacement {
+    static let gap: CGFloat = Glass3DTokens.Space.xs + 2
+    /// Free at the top of the player (Back, volume)
+    static let topStrip: CGFloat = 84
+    static let minHeight: CGFloat = 160
+
+    /// Left edge on the button's left edge, moved in when the panel would leave the window.
+    static func x(buttonMinX: CGFloat, panel: CGFloat, container: CGFloat, edge: CGFloat) -> CGFloat {
+        min(max(edge, buttonMinX), max(edge, container - panel - edge))
+    }
+    /// The panel's bottom, from the container's top.
+    static func bottom(buttonMinY: CGFloat) -> CGFloat { buttonMinY - gap }
+    /// The most height it can take: up to the top strip.
+    static func room(buttonMinY: CGFloat) -> CGFloat { max(minHeight, bottom(buttonMinY: buttonMinY) - topStrip) }
+}
+
+/// A panel directly above its bar button, growing out of it, wholly inside the window.
+struct PanelAboveButton<Content: View>: View {
+    /// Global frame
+    let button: CGRect
+    @ViewBuilder let content: () -> Content
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { g in
+            let o = g.frame(in: .global)
+            let top = button.minY - o.minY
+            let x = PanelPlacement.x(buttonMinX: button.minX - o.minX, panel: width, container: g.size.width,
+                                     edge: Glass3DTokens.Space.l)
+            // Offsets from the bottom-left corner (alignment guides of a lone ZStack child don't move it)
+            ZStack(alignment: .bottomLeading) {
+                Color.clear
+                content()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .background(GeometryReader { p in Color.clear.preference(key: SyncPlayPanelWidthKey.self, value: p.size.width) })
+                    .frame(maxHeight: PanelPlacement.room(buttonMinY: top), alignment: .bottomLeading)
+                    .modifier(PopsFromBottomLeading(ready: width > 0))
+                    .offset(x: x, y: PanelPlacement.bottom(buttonMinY: top) - g.size.height)
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .onPreferenceChange(SyncPlayPanelWidthKey.self) { width = $0 }
+        }
+    }
 }

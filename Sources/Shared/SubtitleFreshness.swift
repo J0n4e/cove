@@ -73,11 +73,12 @@ extension Emby {
         r.timeoutInterval = 15
         let req = r
         let key = server.lowercased() + "|" + Self.subKey(itemId, sourceId, index)
+        let language = SubtitleText.language(fingerprint: subtitleFingerprints[Self.subKey(itemId, sourceId, index)])
         guard let fresh = await SubtitleFreshness.shared.check(key: key, cacheFile: f, fetch: {
             guard let (data, resp) = try? await ResponseCap.data(for: req, session: Net.session, limit: ResponseCap.subtitles,
                                                                  what: "subtitle check"),
                   (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+            return SubtitleText.decode(data, language: language)
         }) else { return nil }
         let cues = Cue.parseSRT(fresh)
         guard !cues.isEmpty else { return nil }

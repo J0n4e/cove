@@ -37,6 +37,8 @@ struct ClassicTopNavButtonsClassic: View {
     var labels: String { compact ? "icons" : labelSetting }
     func item(_ title: String, _ id: String, _ icon: String, badge: Int = 0) -> some View {
         let on = nav.sel == id
+        let activity = id == "nowplaying"
+        let tipText: String = labels == "icons" ? title : ""
         return Button {
             nav.query = ""; nav.searchOpen = false
             if nav.sel == id { nav.reselect += 1 }
@@ -45,9 +47,13 @@ struct ClassicTopNavButtonsClassic: View {
             // Small icon before each name, as in the sidebar
             HStack(spacing: Glass3DTokens.Space.s) {
                 // Glossy lettering (the 3D face, no thickness)
-                if labels != "names" { Text3D(image: Image(systemName: icon), size: labels == "icons" ? 16 : 14, thick: false) }
+                if labels != "names" {
+                    Text3D(image: Image(systemName: icon), size: labels == "icons" ? 16 : 14, thick: false)
+                        .modifier(WatchTogetherDot(enabled: activity))   // green dot: a group to join
+                }
                 if labels != "icons" {
                     Text3D(text: title, size: 15, thick: false, weight: .bold)   // every tab as readable as the selected one (owner)
+                        .modifier(WatchTogetherDot(enabled: activity && labels == "names", corner: .topLeading))
                 }
                 // the count in a red circle (owner's mock-up), names or icons alike
                 if badge > 0 { CountBadge(count: badge) }
@@ -60,7 +66,7 @@ struct ClassicTopNavButtonsClassic: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plainHand)
-        .tip(labels == "icons" ? title : "")   // names show on hover when only icons are shown
+        .modifier(ActivityTip(base: tipText, activity: activity))   // names show on hover when only icons are shown
         .focusEffectDisabled()   // no blue keyboard-focus ring around a section
     }
     /// Favorites or Activity, wherever Settings → Home & Libraries placed it.

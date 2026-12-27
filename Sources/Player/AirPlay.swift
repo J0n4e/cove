@@ -64,12 +64,60 @@ extension PlayerModel {
 
     /// Watches the player's external playback (AirPlay video).
     func observeAirPlay(_ p: AVPlayer, gen: Int) {
+        Self.airPlayMenuModel = self
         p.allowsExternalPlayback = true
         // (usesExternalPlaybackWhileExternalScreenIsActive is iOS/tvOS only)
         airPlayObs = p.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { [weak self] p, _ in
             let on = p.isExternalPlaybackActive
             Task { @MainActor in self?.airPlayChanged(on, gen: gen) }
         }
+    }
+
+    /// The AirPlay menu opens for `p` (AirPlayMenu.opened): the ordinary stream replaces the original-only one in the same
+    /// AVPlayer, which the picker routes, at the same position (AirPlayFailure.needsStandIn).
+    static func airPlayMenuOpened(for p: AVPlayer?) {
+        guard let m = airPlayMenuModel, let p, m.player === p else { return }
+        if m.airPlayStandIn { m.watchStandIn(); return }
+        m.standInForAirPlay(p)
+    }
+
+    private func standInForAirPlay(_ p: AVPlayer) {
+        guard AirPlayFailure.needsStandIn(originalOnly: playsOriginalOnly, airPlayActive: airPlayActive,
+                                          inGroup: embyRef?.syncPlay.group.isInGroup ?? false),
+              let u = streamURL else { return }
+        let at = StartWaits.currentPosition(playerNow: now, lastGood: lastGoodTime)
+        dlog("airplay: menu opened on the original-only playlist: the server's ordinary stream takes its place at \(String(format: "%.2f", at)) s")
+        let it = AVPlayerItem(url: u)
+        if at > 0 { it.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in } }
+        beginStandIn()
+        p.replaceCurrentItem(with: it)
+        watchStandIn()
+    }
+
+    /// Waits for a device to come up; when the menu closes without one the original-only stream returns.
+    func watchStandIn() {
+        airPlayStandInRun += 1
+        let run = airPlayStandInRun, gen = startGen
+        Task { @MainActor [weak self] in
+            var closedAt: Date?
+            while true {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, run == self.airPlayStandInRun, gen == self.startGen, self.airPlayStandIn, !self.airPlayActive else { return }
+                if AirPlayPicker.picking { closedAt = nil; continue }
+                if closedAt == nil { closedAt = Date() }
+                if AirPlayFailure.standInOver(menuClosedFor: closedAt.map { Date().timeIntervalSince($0) }, airPlayActive: self.airPlayActive) {
+                    self.endStandIn("no device picked")
+                    return
+                }
+            }
+        }
+    }
+
+    func endStandIn(_ why: String) {
+        guard airPlayStandIn else { return }
+        dlog("airplay: \(why): back to the original-only stream")
+        airPlayStandIn = false; airPlayStandInRun += 1
+        reopenStream(at: StartWaits.currentPosition(playerNow: now, lastGood: lastGoodTime), solo: true)
     }
 
     private func airPlayChanged(_ on: Bool, gen: Int) {
@@ -84,7 +132,14 @@ extension PlayerModel {
             }
             return
         }
-        if on { airPlayOffSince = nil }
+        if on {
+            airPlayOffSince = nil
+            if airPlayAdoptedAt != nil {
+                airPlayAdoptedAt = nil
+                if let n = AirPlayRoute.deviceName() { airPlayDevice = n }
+                dlog("airplay: the route is up on '\(airPlayDevice)' (\(streamKind))")
+            }
+        }
         applyAirPlayRoute(on)
     }
 
@@ -93,9 +148,34 @@ extension PlayerModel {
         guard airPlayActive, let since = airPlayOffSince else { return }
         let activeNow = player?.isExternalPlaybackActive ?? false
         if activeNow { airPlayOffSince = nil; dlog("airplay: route still active, not ended"); return }
+        if let at = airPlayAdoptedAt {
+            // Opened for AirPlay after a failure: the route may come up only once the stream has loaded
+            if AirPlayFailure.waitForRoute(waited: Date().timeIntervalSince(at), ready: isReady), error.isEmpty { recheckLater(2); return }
+            airPlayAdoptedAt = nil; airPlayOffSince = Date()
+            recheckLater(Self.airPlayEndDebounce + 0.1)
+            return
+        }
         guard Self.airPlayEnded(activeNow: activeNow, offFor: Date().timeIntervalSince(since),
                                 restartInProgress: airPlayRestartInProgress) else { return }
         airPlayOffSince = nil
+        applyAirPlayRoute(false)
+    }
+
+    private func recheckLater(_ seconds: Double) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            self?.recheckAirPlayEnd()
+        }
+    }
+
+    /// "Stop AirPlay": the film goes on on this Mac at the same position. No waiting for the route to stay off, since this
+    /// is no brief drop; the new stream gets an AVPlayer of its own, without the route.
+    func stopAirPlay() {
+        guard airPlayActive, let p = player else { return }
+        dlog("airplay: stopped by the user")
+        airPlayRestartInProgress = false; airPlayRestartToken += 1
+        airPlayOffSince = nil
+        p.allowsExternalPlayback = false
         applyAirPlayRoute(false)
     }
 
@@ -103,9 +183,48 @@ extension PlayerModel {
         legible?.setNative(on)
         AirPlaySleep.set(on)
         guard on != airPlayActive else { return }
+        let before = startGen
+        dlog("airplay: route \(on ? "picked" : "gone") while playing: \(streamKind)")
+        setAirPlayRoute(on)
+        // The running stream isn't one for the TV: it is replaced below, and may fail until then
+        if on, !airPlayRelayed { airPlayTriedAt = Date(); airPlayMoveGen = before }
+        // Converted only for the AirPlay device: the Mac gets its normal stream back
+        let restore = !on && (forcedForAirPlay || airPlayDownsized)
+        if !on, forcedForAirPlay { forceTranscode = false; forcedForAirPlay = false }
+        Task {
+            if !on, !error.isEmpty { dlog("airplay: ended with an error on screen: nothing is started"); return }
+            await applyAirPlaySubs()
+            // A restart for the subtitle has chosen the stream too: never a second one for the relay
+            guard startGen == before else { return }
+            await applyAirPlayRelay(force: restore)
+            if startGen == before { airPlayMoveGen = nil }
+        }
+    }
+
+    /// After a failure: opens the film again at the same position on the normal AirPlay path (one restart, the same
+    /// AVPlayer). AVPlayer may not have reported the route yet: it is taken as picked, and given up in
+    /// recheckAirPlayEnd when it doesn't come (the Mac then plays its normal stream).
+    func moveToAirPlay(gen: Int, why: String) {
+        airPlayTriedAt = Date(); airPlayMoveGen = gen
+        dlog("airplay: opening the film again: \(why)")
+        if !airPlayActive {
+            airPlayAdoptedAt = Date()
+            AirPlaySleep.set(true)
+            setAirPlayRoute(true)
+        } else if airPlayAdoptedAt != nil {
+            airPlayAdoptedAt = Date()   // still waiting for the route: the new stream gets its own time to load
+        }
+        Task { @MainActor [weak self] in
+            guard let self, gen == self.startGen else { return }   // something else started a stream meanwhile
+            await self.restartKeepingPosition { _ in }
+        }
+    }
+
+    private func setAirPlayRoute(_ on: Bool) {
         airPlayActive = on
+        if !on { airPlayAdoptedAt = nil; airPlayBare = 0; airPlayBareAt = nil }
         if on { airPlayDevice = AirPlayRoute.deviceName() ?? "AirPlay device" }
-        dlog("airplay: \(on ? "route picked, external playback active=true on '\(airPlayDevice)'" : "ended, back on the Mac (external playback active=false)")")
+        dlog("airplay: \(on ? "route picked, external playback active=\(player?.isExternalPlaybackActive ?? false) on '\(airPlayDevice)'" : "ended, back on the Mac (external playback active=false)")")
         if on { AirPlayMenu.closed("menu closed (route active)") }
         else {
             // Session over: no reuse of this AVPlayer for a later item, and a fresh picker for the next connect
@@ -113,7 +232,6 @@ extension PlayerModel {
             if !s.handoffPresent, let h = Self.airPlayHandoff { Self.airPlayHandoff = nil; Self.releaseAirPlayPlayer(h.player, why: "session ended") }
             if s.pickerNeedsRebuild { AirPlayPicker.markForRebuild() }
         }
-        Task { await applyAirPlaySubs(); await applyAirPlayRelay() }
     }
 
     /// Brings the current subtitle onto the right path for AirPlay on/off (one restart at the position at most).

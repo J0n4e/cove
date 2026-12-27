@@ -139,10 +139,11 @@ extension CastSession {
 
     /// IDLE(ERROR) soon after a LOAD: 1) reload with a forced video transcode (side track kept, remembered per
     /// device + item), 2) transcode without subtitles; true when a retry was sent.
-    func retryAfterError() -> Bool {
+    /// `stalled`: the TV never started and reported nothing (checkStall), so the time since the LOAD doesn't count.
+    func retryAfterError(stalled: Bool = false) -> Bool {
         guard var r = request, transportId != nil else { return false }
         let mode: CastSubtitles.Mode = r.sub == nil ? .none : (r.subIsImage ? .burned : .side)
-        let step = CastSubtitles.retry(mode: mode, sinceLoad: Date().timeIntervalSince(loadAt), transcoded: r.transcode,
+        let step = CastSubtitles.retry(mode: mode, sinceLoad: stalled ? 0 : Date().timeIntervalSince(loadAt), transcoded: r.transcode,
                                        triedNoSubs: subRetryNoSubs)
         if step == .fail { return false }
         if step == .transcode {
@@ -167,6 +168,60 @@ extension CastSession {
         reportStop()
         sendLoad()
         return true
+    }
+
+    /// Every second while casting: a LOAD that never starts playing goes the same way as a receiver error.
+    func checkStall() {
+        checkMidFilmStall()
+        guard awaitingStart, !reconnecting, transportId != nil else { return }
+        let since = Date().timeIntervalSince(loadAt)
+        var idle: TimeInterval?
+        #if canImport(Network)
+        if castRelayed, since >= CastTranscode.stallAfter { idle = CastSubtitleServer.shared.relayIdle() }
+        #endif
+        guard CastTranscode.stalled(sinceLoad: since, relayIdle: idle) else { return }
+        awaitingStart = false
+        let quiet = idle.map { String(Int($0)) } ?? "?"
+        DebugLog.write("cast: the TV didn't start \(Int(since)) s after LOAD (relay quiet for \(quiet) s)")
+        let wasCopy = request?.transcode == false
+        if retryAfterError(stalled: true) {
+            if wasCopy { show(notice: "The TV didn't start the original video, so the server converts it.") }
+            return
+        }
+        fail("The TV didn't start playing this video.")
+    }
+
+    /// The original video froze in the middle of a film (owner: S90D, BUFFERING for good after a 17 MB segment):
+    /// reload it converted at the same position. Only once: a converted stream that buffers is left alone.
+    private func checkMidFilmStall() {
+        #if canImport(Network)
+        guard let since = bufferingSince, !awaitingStart, !reconnecting, castRelayed, transportId != nil,
+              let r = request, !r.transcode, !r.subIsImage else { return }
+        let buffering = Date().timeIntervalSince(since)
+        guard buffering >= CastTranscode.midStallAfter else { return }
+        let idle = CastSubtitleServer.shared.relayIdle()
+        guard CastTranscode.stalledMidFilm(buffering: buffering, relayIdle: idle) else { return }
+        bufferingSince = nil
+        DebugLog.write("cast: the TV froze at \(Int(time)) s (buffering for \(Int(buffering)) s, relay quiet for \(Int(idle)) s)")
+        if retryAfterError(stalled: true) { show(notice: "The TV couldn't keep up with the original video, so the server converts it.") }
+        #endif
+    }
+
+    /// True when the copied stream just relayed for `req` has segments too big for the TV: the request now asks for
+    /// converted video, and the caller loads again.
+    func convertForBigSegments(_ req: CastRequest) -> Bool {
+        #if canImport(Network)
+        guard castRelayed, !req.transcode, !req.subIsImage, request?.itemId == req.itemId else { return false }
+        let longest = CastSubtitleServer.shared.relayLongestSegment()
+        let bitrate = streams.first { ($0.Type ?? "").lowercased() == "video" }?.BitRate
+        guard CastTranscode.tooBigToCopy(longestSegment: longest, bitrate: bitrate) else { return false }
+        let mb = Int(longest * Double(bitrate ?? 0) / 8_000_000)
+        DebugLog.write("cast: copied segments up to \(Int(longest)) s, about \(mb) MB: too big for the TV → transcode")
+        request?.transcode = true
+        return true
+        #else
+        return false
+        #endif
     }
 
     /// Fields the receiver gives about an error (MEDIA_STATUS / ERROR message), for the log.

@@ -198,6 +198,7 @@ enum KenBurnsMath {
 }
 
 /// Whether any of the app's windows can be seen (not hidden, minimised away or covered).
+@MainActor
 final class WindowOcclusion: ObservableObject {
     static let shared = WindowOcclusion()
     @Published private(set) var visible = true

@@ -43,6 +43,7 @@ final class TabPillGlideTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testSharedStateSurvivesRebuilds() {
         XCTAssertTrue(TabPillState.shared === TabPillState.shared)
     }

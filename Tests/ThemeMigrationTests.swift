@@ -16,7 +16,7 @@ final class ThemeMigrationTests: XCTestCase {
     private func defaults() -> UserDefaults {
         let name = "ThemeMigrationTests.\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!
-        addTeardownBlock { d.removePersistentDomain(forName: name) }
+        addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
         return d
     }
 

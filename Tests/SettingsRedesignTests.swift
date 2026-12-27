@@ -30,8 +30,8 @@ final class SettingsRedesignTests: XCTestCase {
 
     func testEveryInventorySettingIsIndexedOnce() {
         let ns = SettingsIndex.all.map(\.n)
-        XCTAssertEqual(ns.count, 106)
-        XCTAssertEqual(Set(ns), Set(1...106))
+        XCTAssertEqual(ns.count, 108)   // + Weekly rating refresh (beta 4), Clear saved lists (1.20.6 beta 13)
+        XCTAssertEqual(Set(ns), Set(1...108))
     }
 
     func testPerTabCounts() {
@@ -41,8 +41,8 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(count(.playback), 12)
         XCTAssertEqual(count(.subtitles), 10)
         XCTAssertEqual(count(.servers), 6)
-        XCTAssertEqual(count(.integrations), 16)
-        XCTAssertEqual(count(.maintenance), 9)
+        XCTAssertEqual(count(.integrations), 17)
+        XCTAssertEqual(count(.maintenance), 10)
         XCTAssertEqual(SettingsIndex.all.filter(\.aboutWindow).map(\.n).sorted(), [92, 96, 97])   // Cove → About Cove
     }
 

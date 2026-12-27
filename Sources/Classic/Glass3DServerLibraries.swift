@@ -50,6 +50,13 @@ struct ServerLibrariesTab: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { await model.load() }
+        .task {
+            // Running state: while a library scans, re-read the list every few seconds (progress + 'Scanning')
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                if model.libraries.contains(where: \.refreshing) { await model.load() }
+            }
+        }
     }
 
     func card(_ l: AdminLibrary) -> some View {
@@ -88,8 +95,17 @@ struct ServerLibrariesTab: View {
             }.padding(.leading, Glass3DTokens.Space.pageWide)
             HStack(spacing: Glass3DTokens.Space.s) {
                 Spacer()
-                Button { scan(l) } label: { Label("Scan", systemImage: "arrow.triangle.2.circlepath") }
-                    .buttonStyle(AboutButton(accentName: accentName)).disabled(l.itemId.isEmpty)
+                Button { LibraryOptionsWindow.open(l, kind: model.kind, emby: emby) { Task { await model.load() } } } label: {
+                    Label("Options…", systemImage: "slider.horizontal.3")
+                }.buttonStyle(AboutButton(accentName: accentName)).disabled(l.itemId.isEmpty)
+                    .help("Metadata and image downloaders, their order, and the library's options")
+                Button { scan(l) } label: { Label("Scan library", systemImage: "arrow.triangle.2.circlepath") }
+                    .buttonStyle(AboutButton(accentName: accentName)).disabled(l.itemId.isEmpty || l.refreshing)
+                    .help("Look for new and changed files in this library")
+                if let item = LibraryAdminAPI.item(l), !l.itemId.isEmpty {
+                    Button { ItemAdminWindows.refresh(item, emby: emby) } label: { Label("Refresh metadata…", systemImage: "arrow.down.doc") }
+                        .buttonStyle(AboutButton(accentName: accentName)).help("Search for missing metadata or replace all of it")
+                }
                 Button { sheet = .addPath(l) } label: { Label("Add folder…", systemImage: "folder.badge.plus") }
                     .buttonStyle(AboutButton(accentName: accentName))
             }
@@ -105,9 +121,6 @@ struct ServerLibrariesTab: View {
 
     func actions(_ l: AdminLibrary) -> [(String, () -> Void)] {
         var a: [(String, () -> Void)] = []
-        if let item = LibraryAdminAPI.item(l), !l.itemId.isEmpty {
-            a.append(("Refresh metadata…", { ItemAdminWindows.refresh(item, emby: emby) }))
-        }
         if LibraryAdminAPI.offersMissing(l), !l.itemId.isEmpty {
             a.append((ItemAdminAPI.Missing.poster.title, { ItemAdminWindows.missing(.poster, lib: LibraryAdminAPI.libPref(l), emby: emby) }))
             a.append((ItemAdminAPI.Missing.backdrop.title, { ItemAdminWindows.missing(.backdrop, lib: LibraryAdminAPI.libPref(l), emby: emby) }))

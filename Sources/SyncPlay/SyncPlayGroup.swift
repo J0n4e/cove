@@ -68,6 +68,14 @@ final class SyncPlayGroup: ObservableObject {
     @Published private(set) var toast: String?
     @Published private(set) var groups: [SyncPlayGroupInfo] = []
     @Published private(set) var loadingList = false
+    // The group list's reads (pollList / refreshList): the newest one wins, failures in a row, when it was last read
+    private var listGen = 0
+    private(set) var listFailures = 0
+    private(set) var lastListAt: Date?
+    /// When this Mac last dropped out of a group (the list is read again shortly after)
+    private(set) var lastLeftAt: Date?
+    /// The group `leave()` was called for: its GroupLeft can arrive while the next one is being joined
+    private var leftId: String?
     /// Phase 3: "Don't wait for others" (POST /SyncPlay/SetIgnoreWait). Per session, like jellyfin-web's
     /// followingGroupPlayback (Manager.js), which isn't saved either.
     @Published private(set) var ignoreWait = false
@@ -105,6 +113,8 @@ final class SyncPlayGroup: ObservableObject {
     var sleep: (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }
 
     private var scheduled: Task<Void, Never>?
+    /// When `restartIfStopped` last started the player
+    private var lastRestart: Date?
     private var pingTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
@@ -114,6 +124,31 @@ final class SyncPlayGroup: ObservableObject {
     private var driverTask: Task<Void, Never>?
     /// A load / seek's Buffering → Ready report is running (no corrections, no stall reports meanwhile)
     private(set) var busy = false
+    /// ...and it is still waiting for the player (Ready isn't on its way yet)
+    private(set) var loading = false
+    /// The newest report: an older one that ends late doesn't clear the flags
+    private var loadRun = 0
+    /// The position its Ready answers (a pause meanwhile moves it)
+    private var loadTarget: Int64?
+    /// What the group waits for (nil: it plays, or the position isn't known). SyncPlayTiming.swift
+    private(set) var wait: Wait?
+    /// The waiting group plays by itself once everyone is ready (nil: not known). See playStep
+    @Published private(set) var resumes: Bool?
+    /// Since when the group waits
+    private(set) var waitingSince: Date?
+    /// A Seek was sent: the group is about to wait, whatever its last state says
+    private var seekSent: Date?
+    /// The group has waited long enough to offer a start without the others
+    @Published private(set) var canStartAnyway = false
+    /// When this Mac brought the group to its own position (catchUp)
+    private var pulls: [Date] = []
+    /// ...and that Seek hasn't come back yet
+    private var pulling: Date?
+    private var lastStayLog: Date?
+    /// When this Mac told the group it is ready for where the group waits (nil: not, or the group went on)
+    private var readyAt: Date?
+    /// Its look-ahead is kept small meanwhile (holdsLookAhead)
+    private(set) var holdsAhead = false
     nonisolated static let driverInterval: TimeInterval = 0.25
     /// Tests run the driver by hand
     var runsDriver = true
@@ -147,13 +182,60 @@ final class SyncPlayGroup: ObservableObject {
         return await send(path, o.map { Self.body($0) }, true)
     }
 
+    /// The Watch together list on a title's page opened: read the groups now.
     func refreshList() async {
         guard available() else { groups = []; return }
         loadingList = true
         defer { loadingList = false }
-        guard let d = await send("/SyncPlay/List", nil, false),
-              let g = try? JSONDecoder().decode([SyncPlayGroupInfo].self, from: d) else { groups = []; return }
+        lastListAt = now()
+        listGen += 1
+        let gen = listGen
+        let d = await send("/SyncPlay/List", nil, false)
+        guard gen == listGen else { return }
+        guard let d, let g = Self.decodeList(d) else {
+            if !Task.isCancelled { groups = [] }   // cancelled: the list was closed, not a failed read
+            return
+        }
+        listFailures = 0
         groups = g
+    }
+
+    /// The shared background read (OpenGroupsFeed). A failed read keeps the known groups for one retry only.
+    func pollList() async {
+        let before = lastListAt
+        lastListAt = now()
+        guard available() else { if !groups.isEmpty { groups = [] }; return }
+        listGen += 1
+        let gen = listGen
+        let d = await send("/SyncPlay/List", nil, false)
+        guard gen == listGen else { return }   // a newer read or a server switch meanwhile
+        if let d, let g = Self.decodeList(d) {
+            listFailures = 0
+            if g != groups { groups = g }
+        } else if Task.isCancelled {
+            lastListAt = before
+        } else {
+            listFailures += 1
+            if listFailures >= GroupVisibility.maxFailures, !groups.isEmpty { groups = [] }
+        }
+    }
+
+    /// Seconds until the next background read is due.
+    func listWait(page: Bool) -> TimeInterval {
+        GroupVisibility.wait(now: now(), lastRead: lastListAt, left: lastLeftAt,
+                             interval: GroupVisibility.interval(page: page, failures: listFailures))
+    }
+
+    /// Sign-out, server or user switch: no groups, and an answer still on its way is ignored.
+    func clearList() {
+        listGen += 1
+        listFailures = 0
+        lastListAt = nil; lastLeftAt = nil
+        if !groups.isEmpty { groups = [] }
+    }
+
+    nonisolated static func decodeList(_ d: Data) -> [SyncPlayGroupInfo]? {
+        try? JSONDecoder().decode([SyncPlayGroupInfo].self, from: d)
     }
 
     /// New group, then (when `itemId` is given) its queue: the PlayQueue update that follows opens the player.
@@ -195,6 +277,7 @@ final class SyncPlayGroup: ObservableObject {
     func leave() async {
         guard isActive else { return }
         log("SyncPlay: leaving \(info?.name ?? "group")")
+        leftId = info?.id
         dropOut()
         await post("/SyncPlay/Leave")
     }
@@ -205,8 +288,11 @@ final class SyncPlayGroup: ObservableObject {
         pingTask?.cancel(); pingTask = nil
         driverTask?.cancel(); driverTask = nil
         if driver.stopped() { playback()?.syncPlaySetRate(1.0) }
+        endLookAhead()
         if isActive { playback()?.syncPlaySetGroupMode(false) }   // timing
         busy = false; ignoreWait = false; rejoining = false
+        loadRun += 1; loading = false; loadTarget = nil; wait = nil
+        resumes = nil; waitingSince = nil; seekSent = nil; canStartAnyway = false; pulls = []; pulling = nil
         loadTask?.cancel(); loadTask = nil
         playlistItemId = nil; playingItemId = nil
         playlist = []; nextSentFor = nil   // phase 4
@@ -215,6 +301,7 @@ final class SyncPlayGroup: ObservableObject {
 
     private func dropOut() {
         selfStalled = false
+        lastLeftAt = now()
         reset()
         socketNeeded(false)
     }
@@ -223,6 +310,12 @@ final class SyncPlayGroup: ObservableObject {
     /// group, the player does it itself.
     func intercept(_ a: LocalAction) -> Bool {
         guard isInGroup else { return false }
+        switch a {
+        case .seek: wait = nil; seekSent = now()   // the old position isn't asked for again
+        case .pause: if isWaiting { resumes = false; log("SyncPlay: paused while the group waits, it stays paused when everyone is ready") }
+        case .play:
+            guard playAllowed() else { return true }
+        }
         Task {
             switch a {
             case .play: await post("/SyncPlay/Unpause")
@@ -230,6 +323,115 @@ final class SyncPlayGroup: ObservableObject {
             case .seek(let t): await post("/SyncPlay/Seek", ["PositionTicks": max(0, t)])
             }
         }
+        return true
+    }
+
+    /// The group waits, or is about to (a Seek just sent, its answer not here yet).
+    private var isWaiting: Bool {
+        info?.state == "Waiting" || (info?.state == "Idle" && wait != nil)   // (a new queue: its first state isn't here yet)
+            || (seekSent.map { now().timeIntervalSince($0) < 5 } ?? false)
+    }
+
+    /// Play pressed: whether to tell the server. While the group waits to go on by itself an Unpause would start it
+    /// without whoever is still loading; while it plays and this Mac loads, it would only make it load again.
+    private func playAllowed() -> Bool {
+        let waits = isWaiting
+        let will = info?.state == "Waiting" ? resumes : info?.state == "Playing" || (info?.state == "Idle" && wait != nil)
+        let p = playback()
+        let mine = loading || p?.syncPlaySeeking == true || p?.syncPlayLoading == true
+        switch Self.playStep(waiting: waits, resumes: will, loadingWhilePlaying: info?.state == "Playing" && mine) {
+        case .send:
+            if waits { resumes = true; log("SyncPlay: play pressed, the group plays once everyone is ready") }
+            return true
+        case .wait:
+            log("SyncPlay: play pressed, not sent: " + (waits ? "the group starts by itself when everyone is ready"
+                                                               : "the group plays, this Mac joins in once it has loaded"))
+            return false
+        }
+    }
+
+    /// Start anyway: the server starts the group now, without waiting for whoever isn't ready.
+    func startAnyway() {
+        guard isInGroup, info?.state == "Waiting" else { return }
+        log("SyncPlay: Start anyway, not waiting for the others")
+        canStartAnyway = false
+        let twice = resumes == false   // the first Unpause only says that it shall play
+        resumes = true
+        Task {
+            if twice { await post("/SyncPlay/Unpause") }
+            await post("/SyncPlay/Unpause")
+        }
+    }
+
+    /// Keep paused: the group stays paused once everyone is ready.
+    func keepPaused() {
+        guard info?.state == "Waiting" else { return }
+        _ = intercept(.pause)
+    }
+
+    private func noteState(_ s: String, reason: String?, from old: String) {
+        seekSent = nil
+        resumes = Self.resumes(after: s, reason: reason, from: old, was: resumes)
+        if s != "Waiting" { waitingSince = nil } else if old != "Waiting" || waitingSince == nil { waitingSince = now() }
+        updateOffer()
+    }
+
+    private func updateOffer() {
+        let on = Self.offersStart(waited: info?.state == "Waiting" ? waitingSince.map { now().timeIntervalSince($0) } : nil,
+                                  resumes: resumes, loading: loading)
+        if on != canStartAnyway { canStartAnyway = on }
+    }
+
+    // MARK: Look-ahead while the group waits
+
+    private func updateLookAhead(_ p: SyncPlayPlayback) {
+        let on = Self.holdsLookAhead(held: holdsAhead, state: info?.state, sinceReady: readyAt.map { now().timeIntervalSince($0) },
+                                     ready: p.syncPlayReady, seeking: p.syncPlaySeeking, playing: p.syncPlayIsPlaying,
+                                     bufferedAhead: p.syncPlayBufferedAhead, heavy: p.syncPlayHeavy)
+        if on || holdsAhead { p.syncPlayHoldLookAhead(on) }
+        holdsAhead = on
+    }
+
+    /// The group goes on, or somewhere else: the player loads as usual again.
+    private func endLookAhead() {
+        readyAt = nil
+        guard holdsAhead else { return }
+        holdsAhead = false
+        playback()?.syncPlayHoldLookAhead(false)
+    }
+
+    // MARK: Behind the group
+
+    private func catchUp(_ p: SyncPlayPlayback, start: Int64?, group: Int64) -> CatchUp {
+        Self.catchUp(here: Double(p.syncPlayTicks) / Self.ticksPerSecond, start: start.map { Double($0) / Self.ticksPerSecond },
+                     group: Double(group) / Self.ticksPerSecond, loaded: p.syncPlayLoaded, ignoreWait: ignoreWait,
+                     mayPull: Self.mayPull(pulls, now: now()))
+    }
+
+    private var pullPending: Bool { pulling.map { now().timeIntervalSince($0) < 5 } ?? false }
+
+    /// Asks the group to come to `ticks`, which this Mac has loaded: everyone goes there, waits, and plays on.
+    private func pull(_ ticks: Int64, behind: Double) {
+        let t = now(), anchor = driver.anchor
+        pulls.append(t); pulling = t
+        log("SyncPlay: \(String(format: "%.1f", behind)) s behind and nothing loaded there, bringing the group to "
+            + "\(String(format: "%.2f", Double(ticks) / Self.ticksPerSecond)) s (\(pulls.count))")
+        if driver.stopped() { playback()?.syncPlaySetRate(1.0) }
+        Task {
+            guard await post("/SyncPlay/Seek", ["PositionTicks": max(0, ticks)]) == nil else { return }
+            pulling = nil
+            log("SyncPlay: the group couldn't be asked, staying here")
+            guard let anchor else { return }   // it doesn't play
+            driver.unpaused(anchor)
+            playback()?.syncPlayPlay()
+        }
+    }
+
+    /// The player couldn't load up to where the group moved while its stream opened: the group comes to `seconds`, where
+    /// the stream is. False: not now, it has to go there itself.
+    func bringGroup(to seconds: Double, behind: Double) -> Bool {
+        guard isInGroup, !ignoreWait, Self.mayPull(pulls, now: now()) else { return false }
+        pull(Int64(max(0, seconds) * Self.ticksPerSecond), behind: behind)
         return true
     }
 
@@ -247,27 +449,77 @@ final class SyncPlayGroup: ObservableObject {
 
     /// Buffering, then Ready once the player is ready (as jellyfin-web does after a load or a seek).
     /// Timing: Ready as soon as the item is ready, the seek has landed and enough is buffered (SyncPlayTiming.swift),
-    /// or after a 10 s safety timeout.
-    private func reportBufferingThenReady() async {
-        busy = true
-        defer { busy = false }
+    /// or after a 10 s safety timeout. A seek still loading doesn't count towards it (owner's log: a far jump took
+    /// 12 s, Ready went out after 10 s and the group started without this Mac); `seekTimeout` is the limit then.
+    /// `target`: the position of the group Seek this answers (readyTicks).
+    /// While it loads the group is kept waiting (holdTheGroup).
+    private func reportBufferingThenReady(target: Int64? = nil) async {
+        loadRun += 1
+        let run = loadRun
+        busy = true; loading = true; loadTarget = target
+        defer { if run == loadRun { busy = false; loading = false } }
         let p = playback()
         let began = Date()
-        await report("/SyncPlay/Buffering", ticks: p?.syncPlayTicks ?? 0, playing: false)
+        await report("/SyncPlay/Buffering", ticks: target ?? p?.syncPlayTicks ?? 0, playing: false)
         var ok = false
-        for _ in 0..<Int(Self.readyTimeout / Self.readyPoll) {
+        var idle = 0, polls = 0, loaded = 0, heavy = 0
+        while idle < Int(Self.readyTimeout / Self.readyPoll), polls < Int(Self.seekTimeout / Self.readyPoll) {
             if let p = playback(), playingItemId == nil || p.syncPlayItemId == playingItemId,
-               Self.readyToReport(ready: p.syncPlayReady, seeking: p.syncPlaySeeking,
-                                  bufferedAhead: p.syncPlayBufferedAhead, likelyToKeepUp: p.syncPlayLikelyToKeepUp) {
-                ok = true; break
+               Self.loadedEnough(p, polls: heavy) {
+                // The preroll makes the start exact: worth a moment, not a must
+                if p.syncPlayPrerolled || loaded >= Int(Self.prerollWait / Self.readyPoll) { ok = true; break }
+                p.syncPlayPreroll()
+                loaded += 1
             }
             do { try await sleep(Self.readyPoll) } catch { return }
+            polls += 1
+            // Opening the film counts like a seek: Ready with nothing loaded started the group without this Mac
+            let q = playback()
+            if let q, Self.loadsHeavy(q, polls: heavy) { heavy += 1 }
+            else if q?.syncPlaySeeking != true, q?.syncPlayLoading != true { idle += 1 }
+            await holdTheGroup()
+            if Task.isCancelled { return }
         }
         guard !Task.isCancelled, let p = playback() else { return }
-        log("SyncPlay: Ready after " + String(format: "%.1f s", Date().timeIntervalSince(began))
-            + (ok ? "" : " (timeout: ready \(p.syncPlayReady), seeking \(p.syncPlaySeeking), "
-               + String(format: "%.1f s buffered)", p.syncPlayBufferedAhead)))
-        await report("/SyncPlay/Ready", ticks: p.syncPlayTicks, playing: p.syncPlayIsPlaying)
+        loading = false   // from here a Seek (the server corrects a Ready that is off) must be answered again
+        let took = String(format: "%.1f s, %.1f s loaded", Date().timeIntervalSince(began), p.syncPlayBufferedAhead)
+        let load = p.syncPlayLoadInfo
+        if !load.isEmpty { log("SyncPlay: when ready: \(load)") }
+        log("SyncPlay: Ready after \(took)" + (ok ? "" : " (timeout: ready \(p.syncPlayReady), seeking \(p.syncPlaySeeking))"))
+        if ok, readyAt == nil { readyAt = now() }   // (not again when it only answered for the same position)
+        // After a timeout the real position goes out: the player may not have moved at all
+        await report("/SyncPlay/Ready", ticks: Self.readyTicks(current: p.syncPlayTicks, target: ok ? loadTarget : nil),
+                     playing: p.syncPlayIsPlaying)
+    }
+
+    private static func loadedEnough(_ p: SyncPlayPlayback, polls: Int) -> Bool {
+        readyToReport(ready: p.syncPlayReady, seeking: p.syncPlaySeeking, bufferedAhead: p.syncPlayBufferedAhead,
+                      likelyToKeepUp: p.syncPlayLikelyToKeepUp, heavy: p.syncPlayHeavy, remaining: p.syncPlayRemaining,
+                      waited: Double(polls) * readyPoll)
+    }
+    /// Open and at its position, still loading what copied HEVC needs for its start
+    private static func loadsHeavy(_ p: SyncPlayPlayback, polls: Int) -> Bool {
+        p.syncPlayHeavy && p.syncPlayReady && !p.syncPlaySeeking && Double(polls) * readyPoll < heavyWait
+    }
+
+    /// Still loading and the server is about to start the group without this Mac: the same Seek again gives another
+    /// 30 s (SyncPlayTiming.swift, "Holding the group").
+    private func holdTheGroup() async {
+        guard Self.shouldHold(wait, state: info?.state, ignoreWait: ignoreWait, now: now()), var w = wait else { return }
+        w.holds += 1; w.since = now()
+        wait = w
+        log("SyncPlay: still loading, asking the group to wait longer (\(w.holds) of \(Self.maxHolds))")
+        await post("/SyncPlay/Seek", ["PositionTicks": w.target])
+    }
+
+    /// This Mac has to open the stream again by itself (converted, after an error): the group waits for it.
+    func playerReloading() {
+        guard isInGroup, playlistItemId != nil else { return }
+        endLookAhead()
+        let target = loading ? loadTarget : nil
+        scheduled?.cancel()
+        loadTask?.cancel()
+        loadTask = Task { await reportBufferingThenReady(target: target) }
     }
 
     // MARK: Messages
@@ -283,6 +535,8 @@ final class SyncPlayGroup: ObservableObject {
     private func joined(_ g: SyncPlayGroupInfo) {
         let wasIn = info?.id == g.GroupId
         state = .inGroup(Info(id: g.GroupId, name: g.GroupName, participants: g.Participants ?? [], state: g.State ?? "Idle"))
+        if !wasIn || g.State != "Waiting" { resumes = nil }
+        waitingSince = g.State == "Waiting" ? now() : nil
         if !wasIn { log("SyncPlay: joined \"\(g.GroupName)\" (\((g.Participants ?? []).count) watching)") }
         else if rejoining { log("SyncPlay: back in \"\(g.GroupName)\"") }
         rejoining = false
@@ -305,6 +559,7 @@ final class SyncPlayGroup: ObservableObject {
             state = .inGroup(i)
             log("SyncPlay: \(name) left"); show("\(name) left")
         case "GroupLeft":
+            if u.GroupId == leftId, info?.id != leftId { leftId = nil; return }   // the group left on purpose
             guard isActive else { return }
             log("SyncPlay: \(u.type)"); dropOut()
         case "NotInGroup":
@@ -318,13 +573,15 @@ final class SyncPlayGroup: ObservableObject {
             }
         case "GroupDoesNotExist", "LibraryAccessDenied":
             log("SyncPlay: \(u.type)")
-            if u.type == "GroupDoesNotExist" { show(rejoining ? Self.endedText : "That group no longer exists") }
-            else { show("No access to what the group is playing") }
+            if u.type == "GroupDoesNotExist" { show(rejoining ? Self.endedText : Self.goneText) }
+            else { show(Self.deniedText) }
             dropOut()
         case "StateUpdate":
             guard var i = info, i.id == u.GroupId, let s = u.state else { return }
+            let old = i.state
             i.state = s; state = .inGroup(i)
-            if s != "Waiting" { selfStalled = false }
+            noteState(s, reason: u.reason, from: old)
+            if s != "Waiting" { selfStalled = false; endLookAhead() }
         case "PlayQueue":
             guard isInGroup, let q = u.queue else { return }
             handle(q)
@@ -345,13 +602,15 @@ final class SyncPlayGroup: ObservableObject {
             if elapsed > 0 { ticks += Int64(elapsed * Self.ticksPerSecond) }
         }
         if driver.stopped() { playback()?.syncPlaySetRate(1.0) }
+        endLookAhead()
         log("SyncPlay: play queue \(q.Reason), item at \(Int(Double(ticks) / Self.ticksPerSecond)) s")
+        wait = q.IsPlaying ? nil : Wait(target: q.StartPositionTicks, since: now())
         let itemId = e.ItemId
         playingItemId = itemId
         loadTask?.cancel()
         loadTask = Task {
             if let p = playback(), p.syncPlayItemId == itemId {
-                p.syncPlayPause(); p.syncPlaySeek(ticks: ticks)
+                p.syncPlayPause(); p.syncPlayRestart(ticks: ticks)
             } else {
                 await opener(itemId, Double(ticks) / Self.ticksPerSecond)
             }
@@ -366,6 +625,9 @@ final class SyncPlayGroup: ObservableObject {
         let delay = at.timeIntervalSince(now())
         log("SyncPlay: \(c.Command) received, runs in \(Int(delay * 1000)) ms")
         scheduled?.cancel()
+        // (a Pause doesn't end the wait: the server sends one to whoever is ready)
+        if c.Command == "Unpause" || c.Command == "Stop" { endLookAhead() }
+        if noteWait(c, at: min(at, now())) { return }
         if timedStart(c, delay: delay, at: at) { return }   // timing
         if delay > 0 {
             scheduled = Task {
@@ -376,6 +638,29 @@ final class SyncPlayGroup: ObservableObject {
         } else {
             apply(c, late: -delay)
         }
+    }
+
+    /// Follows what the group waits for. True = nothing else to do: a Seek to the position this Mac is already loading
+    /// (its own request for more time, or another Mac's), which must not start the loading over.
+    private func noteWait(_ c: SyncPlayCommand, at: Date) -> Bool {
+        switch c.Command {
+        case "Seek":
+            pulling = nil
+            guard let pos = c.PositionTicks else { wait = nil; return false }
+            let same = wait.map { abs($0.target - pos) <= Self.samePosition } ?? false
+            wait = Self.waitAfterSeek(wait, target: pos, at: at)
+            guard loading, same else { return false }
+            loadTarget = pos
+            if let p = playback(), p.syncPlayIsPlaying { p.syncPlayPause() }
+            return true
+        case "Pause":
+            if let pos = c.PositionTicks {
+                wait = Self.waitAfterPause(wait, target: pos, at: at)
+                if loading { loadTarget = pos }
+            }
+        default: wait = nil   // it plays, or stopped
+        }
+        return false
     }
 
     /// Timing: an Unpause started by the player itself at the command's host time (no sleep + play()). False = not
@@ -399,32 +684,107 @@ final class SyncPlayGroup: ObservableObject {
         if c.Command != "Unpause", driver.stopped() { p.syncPlaySetRate(1.0) }
         switch c.Command {
         case "Unpause":
+            if pullPending { return }   // the group is on its way here
             if let pos = c.PositionTicks {
-                let target = pos + Int64(late * Self.ticksPerSecond)
-                if late > 0 || abs(p.syncPlayTicks - target) > Int64(0.5 * Self.ticksPerSecond) { p.syncPlaySeek(ticks: target) }
                 if let w = TimeSync.parseDate(c.When) {
                     if driver.stopped() { p.syncPlaySetRate(1.0) }
                     driver.unpaused(.init(positionTicks: pos, when: w, playlistItemId: c.PlaylistItemId, appliedAt: now()))
                 }
+                let target = pos + Int64(late * Self.ticksPerSecond)
+                let landing = p.syncPlaySeeking || p.syncPlayLoading
+                if !p.syncPlayReopening, !p.syncPlayLoading, late > 0 || abs(p.syncPlayTicks - target) > Int64(0.5 * Self.ticksPerSecond) {
+                    switch catchUp(p, start: pos, group: target) {
+                    case .go: p.syncPlaySeek(ticks: target)
+                    case .jump where !landing: p.syncPlaySeek(ticks: target)
+                    case .pull where !landing && Self.loadedEnough(p, polls: 0):
+                        pull(p.syncPlayTicks, behind: Double(target - p.syncPlayTicks) / Self.ticksPerSecond)
+                        return
+                    default:   // still loading: no other load; settled once it's there (playWhenLanded)
+                        log("SyncPlay: \(String(format: "%.1f", late)) s late, not loaded there: staying at \(p.syncPlayTicks / 10_000_000) s, no new load")
+                    }
+                }
             }
-            p.syncPlayPlay()
+            playWhenLanded()
         case "Pause":
             p.syncPlayPause()
-            if let pos = c.PositionTicks { p.syncPlaySeek(ticks: pos) }
+            // Already there (the server pauses whoever is ready first after a Seek): another seek would only throw
+            // the preroll away
+            if let pos = c.PositionTicks, p.syncPlaySeeking || abs(p.syncPlayTicks - pos) > Self.samePosition {
+                p.syncPlaySeek(ticks: pos)
+            }
         case "Seek":
+            // Another Mac needs more time and this one is there already: keep what is loaded, answer Ready again
+            let there = c.PositionTicks.map {
+                Self.alreadyThere(current: p.syncPlayTicks, target: $0, ready: p.syncPlayReady,
+                                  seeking: p.syncPlaySeeking, playing: p.syncPlayIsPlaying)
+            } ?? false
             p.syncPlayPause()
-            if let pos = c.PositionTicks { p.syncPlaySeek(ticks: pos) }
+            if !there, let pos = c.PositionTicks { endLookAhead(); p.syncPlaySeek(ticks: pos) }
             loadTask?.cancel()
-            loadTask = Task { await reportBufferingThenReady() }
+            loadTask = Task { await reportBufferingThenReady(target: c.PositionTicks) }
         case "Stop":
             p.syncPlayPause()
         default: break
         }
     }
 
+    /// Plays now, or once a running seek has landed and loaded: play() in the middle of one left the player standing
+    /// still. The drift correction then catches up.
+    private func playWhenLanded() {
+        guard let p = playback() else { return }
+        guard p.syncPlaySeeking || p.syncPlayLoading || !nearGroup(p) else { p.syncPlayPlay(); return }
+        log("SyncPlay: still loading the new position, playing once it's there")
+        scheduled = Task {
+            var heavy = 0
+            for _ in 0..<Int(Self.seekTimeout / Self.readyPoll) {
+                guard let p = playback() else { return }
+                if Self.loadedEnough(p, polls: heavy) { break }
+                if Self.loadsHeavy(p, polls: heavy) { heavy += 1 }
+                do { try await sleep(Self.readyPoll) } catch { return }
+            }
+            guard !Task.isCancelled, isInGroup, !pullPending, let p = playback() else { return }
+            if let g = groupTicks, catchUp(p, start: nil, group: g) == .pull {
+                pull(p.syncPlayTicks, behind: Double(g - p.syncPlayTicks) / Self.ticksPerSecond)
+                return
+            }
+            p.syncPlayPlay()
+        }
+    }
+
+    /// Where the group is now (nil: it doesn't play)
+    private var groupTicks: Int64? {
+        driver.anchor.map { SyncCorrection.expectedTicks(positionTicks: $0.positionTicks, when: $0.when,
+                                                         serverNow: clock().serverNow(local: now())) }
+    }
+
+    /// Can play from here: at the group's position, or it is loaded (the drift correction goes there).
+    private func nearGroup(_ p: SyncPlayPlayback) -> Bool {
+        guard let g = groupTicks else { return true }
+        return catchUp(p, start: nil, group: g) != .pull
+    }
+
+    /// The group plays but this player stands still with enough loaded (in a group AVPlayer doesn't wait for data by
+    /// itself, it stops): start it again. Not at the end of the film: nothing is loaded ahead there.
+    private func restartIfStopped(_ p: SyncPlayPlayback, now t: Date) {
+        guard let a = driver.anchor, !busy, !pullPending, !driver.isBuffering, !p.syncPlayIsPlaying, !p.syncPlaySeeking, p.syncPlayReady,
+              p.syncPlayBufferedAhead >= Self.readyBuffer, t.timeIntervalSince(a.appliedAt) > Self.restartAfter,
+              lastRestart.map({ t.timeIntervalSince($0) > Self.restartAfter }) ?? true else { return }
+        guard nearGroup(p) else {   // far behind: the group comes here instead
+            if let g = groupTicks, Self.loadedEnough(p, polls: 0) {
+                pull(p.syncPlayTicks, behind: Double(g - p.syncPlayTicks) / Self.ticksPerSecond)
+            }
+            return
+        }
+        lastRestart = t
+        log("SyncPlay: the group plays but this player stopped, playing again")
+        p.syncPlayPlay()
+    }
+
     // MARK: Phase 3: drift correction, mid-playback buffering, rejoin, don't wait
 
     nonisolated static let endedText = "The group has ended"
+    nonisolated static let goneText = "That group no longer exists"
+    nonisolated static let deniedText = "No access to what the group is playing"
 
     private func startDriver() {
         guard runsDriver, driverTask == nil else { return }
@@ -438,8 +798,11 @@ final class SyncPlayGroup: ObservableObject {
 
     /// One look at the player: corrects drift, reports a stall as Buffering and its end as Ready.
     func driverStep() {
+        updateOffer()
         guard isInGroup, let p = playback() else { return }
+        updateLookAhead(p)
         let t = now()
+        restartIfStopped(p, now: t)
         let out = driver.step(now: t, serverNow: clock().serverNow(local: t), ticks: p.syncPlayTicks,
                               playing: p.syncPlayIsPlaying, stalled: p.syncPlayStalled, busy: busy,
                               playlistItemId: playlistItemId)
@@ -453,8 +816,15 @@ final class SyncPlayGroup: ObservableObject {
                         + String(format: "%.2f for %.1f s", rate, duration))
                     p.syncPlaySetRate(rate)
                 case .skip(let ticks):
-                    log("SyncPlay: \(Int(abs(d))) ms \(d > 0 ? "behind" : "ahead"), SkipToSync")
-                    p.syncPlaySeek(ticks: ticks)
+                    let how = "SyncPlay: \(Int(abs(d))) ms \(d > 0 ? "behind" : "ahead"), "
+                    switch catchUp(p, start: nil, group: ticks) {
+                    case .go, .jump: log(how + "SkipToSync"); p.syncPlaySeek(ticks: ticks)
+                    case .pull: pull(p.syncPlayTicks, behind: d / 1000)
+                    case .play:
+                        guard lastStayLog.map({ t.timeIntervalSince($0) > 15 }) ?? true else { continue }
+                        lastStayLog = t
+                        log(how + "not loaded there, playing on from here")
+                    }
                 case .none: break
                 }
             case .buffering:
@@ -464,11 +834,14 @@ final class SyncPlayGroup: ObservableObject {
                 log("SyncPlay: stalled, telling the group to wait")
                 selfStalled = true
                 let ticks = p.syncPlayTicks, playing = p.syncPlayIsPlaying
+                // The clock would run on over a frozen picture, ahead of what loads: stand still until the group goes on
+                if p.syncPlayRanDry, playing { p.syncPlayPause() }
                 Task { await report("/SyncPlay/Buffering", ticks: ticks, playing: playing) }
             case .ready:
                 selfStalled = false
                 guard !ignoreWait else { continue }
                 log("SyncPlay: playing again, ready")
+                lastRestart = t   // the server's Unpause starts it, on time
                 let ticks = p.syncPlayTicks, playing = p.syncPlayIsPlaying
                 Task { await report("/SyncPlay/Ready", ticks: ticks, playing: playing) }
             }

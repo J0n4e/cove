@@ -101,7 +101,7 @@ final class InsightsModel: ObservableObject {
         await loadRetention(service.fetch)
         if users.isEmpty, let u = try? await service.serverUsers() { users = u }
         stats.noteUserCount(users.count)
-        let usage = (try? await service.activityAll(days: Insights.lookback(range))) ?? [:]
+        let usage = await stats.usageAll(days: Insights.lookback(range))
         let current = Set(StatsAggregate.days(range)), previous = Set(Insights.previousDays(range))
         var cur: [StatsPlay] = [], prev: [StatsPlay] = []
         for u in users {
@@ -201,7 +201,7 @@ final class InsightsModel: ObservableObject {
         if full, let service = stats.statsService {
             await loadRetention(service.fetch)
             if users.isEmpty, let u = try? await service.serverUsers() { users = u }
-            let usage = (try? await service.activity(userId: yearUserId, days: StatsRange.all.days)) ?? [:]
+            let usage = await stats.usage(userId: yearUserId, days: StatsRange.all.days)
             years = YearAggregate.years(days: StatsAggregate.activeDays(usage))
         } else {
             let ps = await fallback(emby)
@@ -244,7 +244,7 @@ final class InsightsModel: ObservableObject {
             limited = false
             let days = YearAggregate.days(year)
             guard let last = days.last.flatMap({ StatsDecode.dayFormat.date(from: $0) }) else { return }
-            let usage = (try? await service.activity(userId: uid, days: days.count, end: last)) ?? [:]
+            let usage = await stats.usage(userId: uid, days: days.count, end: last)
             let active = Set(days)
             let want = StatsAggregate.activeDays(usage).filter { active.contains($0) }
             let name = users.first { $0.id == uid }?.name ?? ""

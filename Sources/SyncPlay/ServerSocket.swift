@@ -6,7 +6,7 @@ import Foundation
 // answers with KeepAlive and keeps sending one every timeout / 2.
 
 /// What the socket runs on; tests swap in a stub.
-protocol SocketTransport: AnyObject {
+protocol SocketTransport: AnyObject, Sendable {
     /// Connects; returns once the server answered (a ping/pong round trip).
     func open() async throws
     func send(_ text: String) async throws

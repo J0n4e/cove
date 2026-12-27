@@ -10,7 +10,14 @@ final class HomeModel: ObservableObject {
     /// Glass starts downloading the first pictures of every row right after loading; Classic doesn't (it never did).
     let prefetchRows: Bool
 
+    /// The rows on screen are older: the last read of Home failed
+    @Published private(set) var refreshFailed = false
+
+    /// The saved rows are being read from the disk: a moment without a skeleton
+    @Published private(set) var opening: Bool
+
     private weak var emby: Emby?
+    private let store: SavedLists?
     private let loader: (() async -> [Row])?
     /// Settings → Home & Libraries → Banner shows: the banner's own titles (nil = use the rows). Tests stub both closures.
     private let heroLoader: ((BannerSource) async -> [Item]?)?
@@ -40,6 +47,8 @@ final class HomeModel: ObservableObject {
          refreshEvery: (() -> Int)? = nil, visible: (@MainActor () -> Bool)? = nil,
          playing: (@MainActor () -> Bool)? = nil, now: (() -> Date)? = nil) {
         self.prefetchRows = prefetchRows
+        self.store = load == nil ? SavedLists.shared : nil
+        self.opening = load == nil
         self.loader = load
         self.heroLoader = heroLoad
         let provider = source ?? { BannerSource.current }
@@ -88,10 +97,12 @@ final class HomeModel: ObservableObject {
         stopReload.task = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(LiveRefresh.afterStopDelay * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
+            let asked = Date(), key = self.homeKey
             let new: [Row]
             if let loader = self.loader { new = await loader() } else if let emby = self.emby { new = await emby.loadHome() } else { return }
             guard !Task.isCancelled, !new.isEmpty, !self.loading else { return }
-            self.rows = TasteHomeRows.merge(new, taste: self.tasteRows)
+            self.rows = TasteHomeRows.merge(self.withKept(new), taste: self.tasteRows)
+            self.saveHome(new, asked: asked, key: key)
             self.stopReloads += 1
             // A playback finished: what Cove learned may have changed (quietly, in the background)
             self.refreshTaste(force: true)
@@ -227,13 +238,84 @@ final class HomeModel: ObservableObject {
     /// Identifies a server and user (`emby.server + "|" + emby.userId`).
     nonisolated static func sessionKey(server: String, userId: String) -> String { server + "|" + userId }
 
-    func retry() { loading = true; retryCount += 1 }
+    func retry() { loading = rows.isEmpty; retryCount += 1 }
+
+    // MARK: Saved copy (SavedLists)
+
+    /// Where Home is saved: server, user and every setting that decides its rows.
+    private var homeKey: SavedLists.Key? {
+        guard store != nil, let emby, let a = emby.listAccount else { return nil }
+        let d = UserDefaults.standard
+        let views = SavedViewStore.load(from: SavedViewStore.defaultURL).filter(\.onHome)
+            .map { "\($0.id),\($0.name),\($0.filters),\($0.order)" }
+        return SavedLists.homeKey(a, settings: ["\(d.object(forKey: "showUpNextRow") as? Bool ?? true)",
+                                                d.string(forKey: NavOrder.serverKey(emby.server)) ?? "",
+                                                String(decoding: d.data(forKey: "libs-\(emby.userId)") ?? Data(), as: UTF8.self)] + views)
+    }
+
+    /// Rows to save: not the ones in random order, not the taste rows (they have their own cache).
+    nonisolated static func rowsToSave(_ rows: [Row], random: Set<String>) -> [SavedLists.SavedRow] {
+        rows.filter { !$0.taste && !random.contains($0.id) }
+            .map { .init(title: $0.title, feed: $0.feed?.rawValue, libId: $0.libId, items: $0.items) }
+    }
+
+    /// The banner's own titles, saved next to the rows ("Newest" only: the other sources come in random order)
+    nonisolated static let bannerFeed = "banner"
+
+    nonisolated static func rows(from saved: [SavedLists.SavedRow]) -> [Row] {
+        saved.filter { $0.feed != bannerFeed }.map { Row(title: $0.title, items: $0.items, feed: $0.feed.flatMap(Feed.init(rawValue:)), libId: $0.libId) }
+    }
+
+    /// `new` plus the rows shown now that couldn't be read this time (`failed`: row ids), each after the row it followed.
+    nonisolated static func keepingFailed(_ new: [Row], shown: [Row], failed: Set<String>) -> [Row] {
+        var out = new
+        for (i, r) in shown.enumerated() where failed.contains(r.id) && !out.contains(where: { $0.id == r.id }) {
+            let before = shown[..<i].reversed().first { b in out.contains { $0.id == b.id } }
+            let at = before.flatMap { b in out.firstIndex { $0.id == b.id } }.map { $0 + 1 } ?? 0
+            out.insert(r, at: at)
+        }
+        return out
+    }
+
+    /// The rows the last read couldn't get; every library's when the libraries themselves couldn't be read.
+    private var failedRows: Set<String> {
+        guard loader == nil, let emby else { return [] }
+        return emby.homeLibsFailed ? emby.homeFailed.union(rows.filter { $0.libId != nil && !$0.taste }.map(\.id)) : emby.homeFailed
+    }
+
+    private func withKept(_ new: [Row]) -> [Row] { Self.keepingFailed(new, shown: rows, failed: failedRows) }
+
+    private func saveHome(_ new: [Row], asked: Date, key: SavedLists.Key?) {
+        guard let store, let key, let emby, key == homeKey, !new.isEmpty, failedRows.isEmpty else { return }
+        var out = Self.rowsToSave(new, random: Set(emby.libs.filter { $0.style == "random" }.map(\.id)))
+        if heroSource == .newest, let h = heroFetched { out.append(.init(title: "", feed: Self.bannerFeed, items: h)) }
+        store.write(key, rows: out, total: 0, asked: asked)
+    }
+
+    /// Nothing on screen yet: Home as it was last time, until the server has answered.
+    private func showSaved() async -> Bool {
+        guard rows.isEmpty, let store, let key = homeKey, let s = await store.read(key), !Task.isCancelled, rows.isEmpty,
+              key == homeKey, s.rows.contains(where: { !$0.items.isEmpty }) else { return false }
+        let old = Self.rows(from: s.rows)
+        for r in old { Emby.remember(r.items, saved: true) }
+        rows = TasteHomeRows.merge(old, taste: tasteRows)
+        if heroSource == .newest, let h = s.rows.first(where: { $0.feed == Self.bannerFeed })?.items {
+            Emby.remember(h, saved: true)
+            heroFetched = h
+        }
+        loading = false
+        return true
+    }
 
     func load(session: String? = nil) async {
         // Another server or user: drop the old server's rows at once (spinner) instead of showing them meanwhile
         if let session, loadedSession != nil, session != loadedSession { rows = []; loading = true }
         if let session, loadedSession != nil, session != loadedSession { heroFetched = nil }
         let src = sourceProvider()
+        let key = homeKey
+        let fromSaved = await showSaved()
+        if opening { opening = false }
+        let bannerBefore = heroItems.map(\.id), asked = Date()
         // The banner's own titles load alongside the rows (a new random pick on every Home load)
         async let hero = fetchHero(src)
         let new: [Row]
@@ -241,8 +323,13 @@ final class HomeModel: ObservableObject {
         let fetched = await hero
         // A load overtaken by a newer one (key changed: server switch, reload) must not overwrite its rows
         guard !Task.isCancelled else { return }
-        rows = TasteHomeRows.merge(new, taste: tasteRows)
+        let failed = failedRows
+        refreshFailed = !rows.isEmpty && (!failed.isEmpty || (new.isEmpty && emby?.lastFailure != nil))
+        rows = TasteHomeRows.merge(withKept(new), taste: tasteRows)
         heroSource = src; heroFetched = fetched; heroRound = 0
+        saveHome(new, asked: asked, key: key)
+        // The saved Home's banner gives way to the new one with a crossfade, from its first slide
+        if fromSaved, heroItems.map(\.id) != bannerBefore { heroGeneration += 1 }
         if let session { loadedSession = session }
         loading = false
         restartRefreshTimer()

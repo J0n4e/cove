@@ -67,7 +67,7 @@ struct ProfileMenuInput: Equatable {
 
 enum ProfileMenuSpec {
     /// The sections in the menu, top to bottom. The owner will decide later which stay: drop a case here to hide it.
-    static var shown: [ProfileSection] = ProfileSection.allCases
+    static let shown: [ProfileSection] = ProfileSection.allCases
 
     /// "Emby · Admin", "Jellyfin · User"; just the server kind while the role is unknown.
     nonisolated static func subtitle(jellyfin: Bool, admin: Bool?) -> String {

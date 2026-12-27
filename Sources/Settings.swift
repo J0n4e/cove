@@ -250,6 +250,7 @@ struct PrefNote: View {
     }
 }
 
+@MainActor
 func menuPicker<T: Hashable>(_ sel: Binding<T>, _ opts: [(T, String)]) -> some View {
     SettingsMenuPicker(sel: sel, opts: opts)
 }

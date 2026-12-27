@@ -70,7 +70,8 @@ Cove keeps itself up to date. It checks at launch and shows a **Software Update*
 ### TV: Chromecast and AirPlay
 - **Settings → Playback → Play on a TV with:** Chromecast or AirPlay; one button shows on detail pages and in the player.
 - **Chromecast** (Google Cast TVs and devices): the TV streams through this Mac, so it never gets your sign-in. A glass remote controls play, seek, volume, subtitles and the next episode or film.
-- **AirPlay:** Cove keeps playing and sends picture and sound to the TV, with subtitles, next episode and Play collection unchanged.
+- **AirPlay:** Cove keeps playing and sends picture and sound to the TV, with subtitles, next episode and Play collection unchanged. 4K films go to the TV in 1080p.
+- **Best over a network cable:** the film goes through this Mac to the TV, so connect the Mac by cable for smooth playback.
 
 ### Watch together (Jellyfin)
 - Create or join a group and play in sync: same start on every Mac, shared pause, play and seek, drift correction, waiting while someone buffers, and rejoin.

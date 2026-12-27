@@ -20,7 +20,9 @@ final class FakeSyncPlayback: SyncPlayPlayback {
     var syncPlayReady: Bool { ready }
     func syncPlayPlay() { playing = true; calls.append("play") }
     func syncPlayPause() { playing = false; pausedAt = Date(); calls.append("pause") }
-    func syncPlaySeek(ticks: Int64) { self.ticks = ticks; calls.append("seek") }
+    /// How far off a seek lands (ticks)
+    var landsOff: Int64 = 0
+    func syncPlaySeek(ticks: Int64) { self.ticks = ticks + landsOff; calls.append("seek") }
 }
 
 @MainActor
@@ -211,6 +213,25 @@ final class SyncPlayGroupTests: XCTestCase {
         XCTAssertLessThan(p.firstIndex(of: "/SyncPlay/Buffering") ?? 99, p.firstIndex(of: "/SyncPlay/Ready") ?? -1)
         XCTAssertEqual(rec.body("/SyncPlay/Ready")?["PlaylistItemId"] as? String, "pl-1")
         XCTAssertEqual((rec.body("/SyncPlay/Ready")?["PositionTicks"] as? NSNumber)?.int64Value, 50_000_000)
+    }
+
+    /// Owner's log: asked for 2577.78 s, the player landed at 2580.66 s, and the server repeated the Seek 17 times.
+    func testSeekThatLandsOffStillReportsTheGroupsPosition() async {
+        let rec = GroupRecorder(), fake = FakeSyncPlayback()
+        fake.landsOff = 28_800_000
+        let g = joined(rec, fake)
+        g.handle(msg(GroupFixtures.playQueue(reason: "Queue")))
+        g.handle(msg(GroupFixtures.command("Seek", when: Date().addingTimeInterval(-0.01), ticks: 25_777_800_000)))
+        let ok = await waitUntil { rec.paths.contains("/SyncPlay/Ready") }
+        XCTAssertTrue(ok)
+        XCTAssertEqual((rec.body("/SyncPlay/Ready")?["PositionTicks"] as? NSNumber)?.int64Value, 25_777_800_000)
+    }
+
+    func testReadyTicks() {
+        XCTAssertEqual(SyncPlayGroup.readyTicks(current: 100, target: nil), 100)
+        XCTAssertEqual(SyncPlayGroup.readyTicks(current: 25_806_600_000, target: 25_777_800_000), 25_777_800_000)
+        // The seek didn't happen at all: the real position, so the server corrects it
+        XCTAssertEqual(SyncPlayGroup.readyTicks(current: 62_080_000_000, target: 25_777_800_000), 62_080_000_000)
     }
 
     // MARK: The user's own actions

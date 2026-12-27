@@ -144,15 +144,19 @@ enum AirPlayPicker {
     private static var picker: AVRoutePickerView?
     private static var generation = 0
     private static let delegate = PickerDelegate()
+    /// The system menu is on screen
+    fileprivate(set) static var presenting = false
+    /// A device is being picked, or the film's page is about to open the menu
+    static var picking: Bool { presenting || AirPlayDetailStart.shared.holdsStart }
     /// Set when an AirPlay session ended: the next current() builds a new picker.
     private(set) static var needsRebuild = false
 
     final class PickerDelegate: NSObject, AVRoutePickerViewDelegate {
         func routePickerViewWillBeginPresentingRoutes(_ v: AVRoutePickerView) {
-            MainActor.assumeIsolated { DebugLog.write("airplay: picker will present routes (picker #\(AirPlayPicker.generation), player \(AirPlayPicker.shortId(v.player)))") }
+            MainActor.assumeIsolated { AirPlayPicker.presenting = true; DebugLog.write("airplay: picker will present routes (picker #\(AirPlayPicker.generation), player \(AirPlayPicker.shortId(v.player)))") }
         }
         func routePickerViewDidEndPresentingRoutes(_ v: AVRoutePickerView) {
-            MainActor.assumeIsolated { DebugLog.write("airplay: picker did end presenting routes (player \(AirPlayPicker.shortId(v.player)), external active=\(v.player?.isExternalPlaybackActive ?? false), audio route=\(AirPlayRoute.deviceName() ?? "this Mac"))") }
+            MainActor.assumeIsolated { AirPlayPicker.presenting = false; DebugLog.write("airplay: picker did end presenting routes (player \(AirPlayPicker.shortId(v.player)), external active=\(v.player?.isExternalPlaybackActive ?? false), audio route=\(AirPlayRoute.deviceName() ?? "this Mac"))") }
         }
     }
 
@@ -174,7 +178,7 @@ enum AirPlayPicker {
         v.isRoutePickerButtonBordered = false
         v.delegate = delegate
         generation += 1
-        needsRebuild = false
+        needsRebuild = false; presenting = false
         lastLogged = nil
         picker = v
         DebugLog.write("airplay: picker view created (#\(generation))")
@@ -218,6 +222,8 @@ enum AirPlayPicker {
 @MainActor
 enum AirPlayMenu {
     private static var openedAt: Date?
+    /// When the menu was last opened (AirPlayFailure.triedSincePick)
+    private(set) static var lastOpened: Date?
     private static var observers: [NSObjectProtocol] = []
     nonisolated static let maxOpen: TimeInterval = 60
 
@@ -227,7 +233,7 @@ enum AirPlayMenu {
     static var open: Bool { isOpen(openedAt: openedAt, now: Date()) }
 
     static func opened(picker: AVRoutePickerView, expected: AVPlayer?) {
-        openedAt = Date()
+        openedAt = Date(); lastOpened = openedAt
         let p = picker.player
         DebugLog.write("airplay: menu opened (picker player \(p == nil ? "none" : "set"), matches=\(p != nil && p === expected), allowsExternalPlayback=\(p?.allowsExternalPlayback ?? false), picker player \(AirPlayPicker.shortId(p)), playing \(AirPlayPicker.shortId(expected)))")
         if observers.isEmpty {
@@ -235,6 +241,7 @@ enum AirPlayMenu {
                 MainActor.assumeIsolated { closed("menu closed") }
             })
         }
+        PlayerModel.airPlayMenuOpened(for: expected)
         // What the pick did, once the route had time to come up (audio-only AirPlay: sound moves, the picture stays;
         // macOS has no AVPlayer.externalPlaybackType, so the audio route tells it)
         for delay in [3.0, 8.0] {
@@ -255,25 +262,34 @@ enum AirPlayMenu {
     }
 }
 
-/// "Playing on <device>": the film's backdrop dimmed, a dark glass card in the middle. Clicks pass through to the
-/// player (click to pause, controls), which keep driving the TV.
+/// "Playing on <device>": the film's backdrop dimmed, a dark glass card in the middle with Stop AirPlay. Other clicks
+/// pass through to the player (click to pause, controls), which keep driving the TV.
 struct AirPlayPlayingCard: View {
     @EnvironmentObject var emby: Emby
     let item: Item
     let device: String
+    let stop: () -> Void
 
     var body: some View {
         ZStack {
-            CachedImage(url: item.backdropId.flatMap { emby.image($0, "Backdrop", width: 1280) }) { phase in
+            // The picture sits in an overlay: on its own, filling, it was taller than the window, made the whole player that
+            // tall and pushed the control bar below the window's edge (owner)
+            Color.black.overlay { CachedImage(url: item.backdropId.flatMap { emby.image($0, "Backdrop", width: 1280) }) { phase in
                 if let img = phase.image { img.resizable().aspectRatio(contentMode: .fill) } else { Color.black }
-            }
+            } }
             .overlay(Color.black.opacity(0.62))
             .clipped()
             .ignoresSafeArea()
+            .allowsHitTesting(false)
             VStack(spacing: Glass3DTokens.Space.m) {
                 Image(systemName: "airplayvideo").cvFont(40, weight: .medium)
                 Text("Playing on \(device)").cvFont(18, weight: .semibold).multilineTextAlignment(.center)
                 Text(item.Name).cvFont(13).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                Button("Stop AirPlay", action: stop)
+                    .buttonStyle(GlassButtonStyle(.secondary))
+                    .focusable(false)   // Space stays play/pause
+                    .help("Continue on this Mac at the same position")
+                    .padding(.top, Glass3DTokens.Space.xs)
             }
             .foregroundColor(.white)
             .padding(.horizontal, 36).padding(.vertical, Glass3DTokens.Space.xxl)
@@ -284,7 +300,6 @@ struct AirPlayPlayingCard: View {
                 .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.75))
             .environment(\.colorScheme, .dark)
         }
-        .allowsHitTesting(false)
         .transition(.opacity)
     }
 }

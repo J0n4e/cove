@@ -88,12 +88,19 @@ struct SyncDriver {
     private(set) var lastCheck: Date?
     private(set) var stallSince: Date?
     private(set) var reportedBuffering = false
+    /// What changing the rate itself costs this player (ms). Owner's log: 80 ms behind, x1.08 for 1 s, still 80 ms
+    /// behind, 20 times in a row. Learned from what a correction left over and added to the next one.
+    private(set) var rateLoss: Double = 0
+    static let maxRateLoss: Double = 250
+    /// The last check sped up: what's left now is the loss
+    private var spedUp = false
 
     var isBuffering: Bool { reportedBuffering }
 
     /// An Unpause ran: correct from it, after a quiet time.
     mutating func unpaused(_ a: Anchor) {
         anchor = a
+        spedUp = false
         quietUntil = a.appliedAt.addingTimeInterval(settings.checkInterval)
         lastCheck = nil
     }
@@ -104,7 +111,7 @@ struct SyncDriver {
     mutating func stopped() -> Bool {
         let wasSpeeding = speedUntil != nil
         anchor = nil; speedUntil = nil; quietUntil = nil; lastCheck = nil
-        stallSince = nil; reportedBuffering = false
+        stallSince = nil; reportedBuffering = false; spedUp = false
         return wasSpeeding
     }
 
@@ -121,6 +128,7 @@ struct SyncDriver {
             if stallSince == nil { stallSince = now }
             if !reportedBuffering, let s = stallSince, now.timeIntervalSince(s) >= Self.bufferingThreshold {
                 reportedBuffering = true
+                spedUp = false
                 if speedUntil != nil { speedUntil = nil; out.append(.resetRate) }
                 out.append(.buffering)
             }
@@ -140,10 +148,16 @@ struct SyncDriver {
         lastCheck = now
         let expected = SyncCorrection.expectedTicks(positionTicks: a.positionTicks, when: a.when, serverNow: serverNow)
         let d = SyncCorrection.delayMs(expected: expected, current: ticks)
-        let action = SyncCorrection.decide(delayMs: d, expectedTicks: expected, settings: settings)
+        if spedUp, abs(d) >= settings.minDelaySpeedToSync { rateLoss = min(Self.maxRateLoss, max(0, rateLoss + d)) }
+        spedUp = false
+        var target = d
+        if settings.useSpeedToSync, d >= settings.minDelaySpeedToSync, d + rateLoss < settings.maxDelaySpeedToSync { target += rateLoss }
+        let action = SyncCorrection.decide(delayMs: target, expectedTicks: expected, settings: settings)
         switch action {
         case .none: return out
-        case .speed(_, let duration): speedUntil = now.addingTimeInterval(duration)
+        case .speed(let rate, let duration):
+            speedUntil = now.addingTimeInterval(duration)
+            spedUp = rate > 1
         case .skip: quietUntil = now.addingTimeInterval(settings.checkInterval)
         }
         out.append(.correct(action, delayMs: d))

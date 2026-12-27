@@ -6,7 +6,7 @@ import Foundation
 /// collection's Mark all N films unwatched / watched. Rewatch never talks to Trakt (Cove never removes Trakt
 /// plays, and nothing new was watched). Same on Emby and Jellyfin. Tested in Tests/RewatchTests.swift.
 enum Rewatch {
-    enum Entry: Equatable { case rewatch, markUnwatched, markWatched }
+    enum Entry: Equatable { case rewatch, playFromStart, markUnwatched, markWatched }
 
     /// The menu section's header (the first section of the ⋯ menu).
     static let header = "Watch"
@@ -16,7 +16,9 @@ enum Rewatch {
 
     /// Series and collections only; for every user (admin or not, role known or not).
     static func entries(type: String?) -> [Entry] {
-        type == "Series" || type == "BoxSet" ? [.rewatch, .markUnwatched, .markWatched] : []
+        // Collections: Play collection continues with the next unwatched film; this row starts at film 1
+        type == "BoxSet" ? [.rewatch, .playFromStart, .markUnwatched, .markWatched]
+            : type == "Series" ? [.rewatch, .markUnwatched, .markWatched] : []
     }
 
     /// "Seinfeld", or a long name cut at a word boundary with "…".
@@ -32,6 +34,7 @@ enum Rewatch {
     static func title(_ e: Entry, type: String?, name: String, filmCount: Int? = nil) -> String {
         switch e {
         case .rewatch: return type == "BoxSet" ? "Rewatch collection\u{2026}" : "Rewatch series\u{2026}"
+        case .playFromStart: return "Play collection from the beginning"
         case .markUnwatched:
             return type == "BoxSet" ? CollectionWatched.tip(played: true, count: filmCount) : "Mark whole series as unwatched\u{2026}"
         case .markWatched:

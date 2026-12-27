@@ -52,7 +52,8 @@ struct ClassicHomeContent: View {
                         }
                     }
                 }
-                if model.loading {
+                if model.opening { EmptyView() }
+                else if model.loading {
                     // Rows still loading: poster-shaped blocks, as the rows will be
                     SkeletonShimmer(layout: .posters, rows: model.rows.isEmpty ? 12 : 6).skeletonCrossfade()
                         .padding(.horizontal, Glass3DTokens.Space.page).padding(.vertical, Glass3DTokens.Space.xxl)
@@ -61,6 +62,10 @@ struct ClassicHomeContent: View {
                     // The server couldn't be reached: say so, instead of an empty page
                     ErrorStateView(message: m, retry: { model.retry() },
                                    switchServer: { emby.switchServer() }).padding(.top, 80)
+                }
+                else if model.refreshFailed {
+                    // The rows are from an earlier visit (or some couldn't be read)
+                    LoadMoreFailedView(text: "Couldn't refresh Home.") { model.retry() }.frame(maxWidth: .infinity)
                 }
             }.padding(.bottom, Glass3DTokens.Space.pageWide)
         }

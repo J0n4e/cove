@@ -48,6 +48,7 @@ struct ActivityBadgeFeed: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .modifier(OpenGroupsFeed())   // Watch together groups: Activity's green dot and Now Playing
             .onReceive(emby.syncPlay.sessions) { all in
                 guard live else { return }
                 ActivityBadge.publish(sessions: all, .socket)

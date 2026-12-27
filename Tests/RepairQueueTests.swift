@@ -31,7 +31,7 @@ private final class FakeWork: RepairWork {
 final class RepairQueueTests: XCTestCase {
     private func spin() async { for _ in 0..<20 { await Task.yield() } }
 
-    private func queue(_ events: @escaping (RepairJob) -> Void = { _ in }) -> RepairQueue {
+    private func queue(_ events: @escaping @MainActor (RepairJob) -> Void = { _ in }) -> RepairQueue {
         let q = RepairQueue()
         q.onEvent = events
         return q

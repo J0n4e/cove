@@ -93,6 +93,20 @@ enum WatchActivity {
         }
     }
 
+    /// The small count under a user's date. Emby: the server's own. Jellyfin raises its PlayCount at every start
+    /// (resumes, tests), so there only real viewings are shown (WatchGrouping), and nothing without one.
+    nonisolated static func countText(playCount: Int, watches: Int?, jellyfin: Bool) -> String? {
+        if jellyfin { return watches.flatMap { $0 > 0 ? "Watched \($0)×" : nil } }
+        return playCount > 0 ? (playCount == 1 ? "1 play" : "\(playCount) plays") : nil
+    }
+
+    /// Normalised user id → real viewings of one film or episode.
+    nonisolated static func watchesByUser(_ plays: [WatchHistoryEmbyPlay], runtime: TimeInterval?) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for w in WatchGrouping.watches(plays, runtime: { _ in runtime }) { out[StatsDecode.norm(w.userId), default: 0] += 1 }
+        return out
+    }
+
     /// Counts over users that are enabled (disabled ones are listed dimmed, not counted).
     nonisolated static func summary(_ entries: [WatchActivityEntry], folder: Bool) -> WatchActivitySummary {
         let counted = entries.filter { !$0.user.disabled }
@@ -203,8 +217,21 @@ final class WatchActivityStore: ObservableObject {
     static let shared = WatchActivityStore()
     @Published private(set) var data: [String: WatchActivityData] = [:]
     private var running: [String: Task<Void, Never>] = [:]
+    /// Jellyfin: item key → user → real viewings (loadWatches)
+    @Published private(set) var watches: [String: [String: Int]] = [:]
 
     func key(_ emby: Emby, _ itemId: String) -> String { emby.server.lowercased() + "|" + itemId }
+
+    /// Every user's real viewings of a film or episode, when the list opens. Read again each time (a play may have
+    /// ended since; the plays themselves are cached). Without Playback Reporting: no numbers.
+    func loadWatches(_ emby: Emby, item: Item) async {
+        guard emby.isJellyfin, !WatchActivity.isFolder(item.`Type`) else { return }
+        let k = key(emby, item.id)
+        guard let plays = await WatchHistoryStore.shared.playsOfEveryone(emby, itemId: item.id) else { return }
+        let w = WatchActivity.watchesByUser(plays, runtime: WatchGrouping.seconds(ticks: item.RunTimeTicks))
+        DebugLog.write("watch activity: \(plays.count) plays -> \(w.values.reduce(0, +)) watches")
+        if watches[k] != w { watches[k] = w }
+    }
 
     func load(_ emby: Emby, itemId: String, force: Bool = false) async {
         let k = key(emby, itemId)

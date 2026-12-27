@@ -4,31 +4,45 @@ import SwiftUI
 /// with a clear header ("Today", "Yesterday", "Mon 16 Nov") and a small summary ("3 plays · 2h 40m"),
 /// then the day's titles as poster cards (same title played twice that day → one card with "×2").
 struct StatsHistoryView: View {
+    @EnvironmentObject var emby: Emby
     @ObservedObject var model: StatsModel
+    @StateObject private var hist = StatsHistoryModel()
 
     var body: some View {
         StatsGate(model: model) {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.xl) {
-                if model.historyLoading && model.history.isEmpty { SkeletonShimmer().padding(.vertical, Glass3DTokens.Space.xxl).skeletonCrossfade() }
-                else if model.history.isEmpty {
-                    StatsStateCard(symbol: "clock.arrow.circlepath", title: "No plays in the last \(StatsModel.historyRange) days",
-                                   message: "Data is collected from now on: plays longer than a minute show here once the Playback Reporting plugin has recorded them.")
-                } else {
-                    LazyVStack(alignment: .leading, spacing: Glass3DTokens.Space.xl) {
-                        ForEach(StatsAggregate.groupByDay(model.history)) { StatsDayCard(group: $0) }
-                    }
-                    if model.hasMoreHistory {
-                        Button { Task { await model.loadMoreHistory() } } label: {
-                            Text(model.historyLoading ? "Loading…" : "Show more")
-                                .cvFont(Glass3DTokens.Text.meta + 1, weight: .semibold)
-                                .padding(.horizontal, Glass3DTokens.Space.xl).frame(height: 32).classicGlassPill(iconOnly: false)
-                        }
-                        .buttonStyle(.plainHand).disabled(model.historyLoading)
-                        .frame(maxWidth: .infinity)
-                    }
-                }
+                HistoryFilterBar(hist: hist, serverName: emby.currentServer?.name ?? emby.server)
+                StatsHistoryDays(hist: hist)
             }
-            .task(id: model.dataRevision) { await model.loadHistory() }
+            .task(id: "\(hist.loadKey)|\(model.dataRevision)|\(model.availability == .available)") { await hist.load(model, emby, force: true) }
+        }
+    }
+}
+
+/// The filtered plays as day cards (days without matching plays disappear; summaries count only those plays).
+private struct StatsHistoryDays: View {
+    @ObservedObject var hist: StatsHistoryModel
+    var body: some View {
+        let groups = StatsAggregate.groupByDay(hist.filtered)
+        if hist.loading && hist.plays.isEmpty { SkeletonShimmer().padding(.vertical, Glass3DTokens.Space.xxl).skeletonCrossfade() }
+        else if hist.plays.isEmpty {
+            StatsStateCard(symbol: "clock.arrow.circlepath", title: "No plays in this period",
+                           message: "Data is collected from now on: plays longer than a minute show here once the Playback Reporting plugin has recorded them.")
+        } else if groups.isEmpty {
+            HistoryNoMatch { hist.filter = hist.filter.cleared }
+        } else {
+            LazyVStack(alignment: .leading, spacing: Glass3DTokens.Space.xl) {
+                ForEach(groups.prefix(hist.shownDays)) { StatsDayCard(group: $0) }
+            }
+            if groups.count > hist.shownDays {
+                Button { hist.shownDays += StatsModel.historyPage } label: {
+                    Text("Show more")
+                        .cvFont(Glass3DTokens.Text.meta + 1, weight: .semibold)
+                        .padding(.horizontal, Glass3DTokens.Space.xl).frame(height: 32).classicGlassPill(iconOnly: false)
+                }
+                .buttonStyle(.plainHand)
+                .frame(maxWidth: .infinity)
+            }
         }
     }
 }
@@ -58,8 +72,8 @@ private struct StatsDayCard: View {
     }
 }
 
-/// One title played that day: a 2:3 poster (episodes show their series' poster) with the device + method in a
-/// corner, the title, and one grey line "S2:E4 · 20:15 · 45 min". Click opens the played item.
+/// One title played that day: a 2:3 poster (episodes show their series' poster) with the device + method at the top
+/// left (the bottom can hold a ratings strip that is part of the picture), ×N at the top right, the title, and one grey line "S2:E4 · 20:15 · 45 min". Click opens the played item.
 private struct StatsHistoryTile: View {
     @EnvironmentObject var emby: Emby
     let card: StatsHistoryCard
@@ -85,7 +99,7 @@ private struct StatsHistoryTile: View {
                                 .padding(.horizontal, Glass3DTokens.Space.s).frame(height: 20).background(Capsule().fill(.black.opacity(0.6))).padding(Glass3DTokens.Space.s)
                         }
                     }
-                    .overlay(alignment: .bottomTrailing) { StatsTileBadge(play: play).padding(Glass3DTokens.Space.s) }
+                    .overlay(alignment: .topLeading) { StatsTileBadge(play: play).padding(Glass3DTokens.Space.s) }
                     .g3Shadow(Glass3DTokens.shadowMedium)
                     .modifier(HoverLift(hover: hover))
                 Text(play.displayTitle).cvFont(Glass3DTokens.Text.meta + 1).lineLimit(2)
