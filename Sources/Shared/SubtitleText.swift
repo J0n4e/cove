@@ -12,13 +12,18 @@ enum SubtitleText {
         if let t = String(data: data, encoding: .utf8) { return t }
         let utf16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
         if utf16, let t = String(data: data, encoding: .utf16) { return t }
-        if language == "ro" { return RepairEncoding.decode(data).text }
+        if language == "ro" { return romanian(data) }
         if let language, centralEuropean.contains(language), let t = String(data: data, encoding: .windowsCP1250) { return t }
         if language == nil {
-            let t = RepairEncoding.decode(data).text
+            let t = romanian(data)
             if looksRomanian(t) { return t }
         }
         return String(data: data, encoding: .windowsCP1252) ?? String(data: data, encoding: .isoLatin1)
+    }
+
+    /// Old files write ş ţ (cedilla); shown as today's ș ț.
+    nonisolated private static func romanian(_ data: Data) -> String {
+        RepairEncoding.commaBelow(RepairEncoding.decode(data).text, tildeForBreve: false)
     }
 
     /// Common Romanian words that no other language writes this way.
