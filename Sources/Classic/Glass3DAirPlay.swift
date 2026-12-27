@@ -262,25 +262,34 @@ enum AirPlayMenu {
     }
 }
 
-/// "Playing on <device>": the film's backdrop dimmed, a dark glass card in the middle. Clicks pass through to the
-/// player (click to pause, controls), which keep driving the TV.
+/// "Playing on <device>": the film's backdrop dimmed, a dark glass card in the middle with Stop AirPlay. Other clicks
+/// pass through to the player (click to pause, controls), which keep driving the TV.
 struct AirPlayPlayingCard: View {
     @EnvironmentObject var emby: Emby
     let item: Item
     let device: String
+    let stop: () -> Void
 
     var body: some View {
         ZStack {
-            CachedImage(url: item.backdropId.flatMap { emby.image($0, "Backdrop", width: 1280) }) { phase in
+            // The picture sits in an overlay: on its own, filling, it was taller than the window, made the whole player that
+            // tall and pushed the control bar below the window's edge (owner)
+            Color.black.overlay { CachedImage(url: item.backdropId.flatMap { emby.image($0, "Backdrop", width: 1280) }) { phase in
                 if let img = phase.image { img.resizable().aspectRatio(contentMode: .fill) } else { Color.black }
-            }
+            } }
             .overlay(Color.black.opacity(0.62))
             .clipped()
             .ignoresSafeArea()
+            .allowsHitTesting(false)
             VStack(spacing: Glass3DTokens.Space.m) {
                 Image(systemName: "airplayvideo").cvFont(40, weight: .medium)
                 Text("Playing on \(device)").cvFont(18, weight: .semibold).multilineTextAlignment(.center)
                 Text(item.Name).cvFont(13).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                Button("Stop AirPlay", action: stop)
+                    .buttonStyle(GlassButtonStyle(.secondary))
+                    .focusable(false)   // Space stays play/pause
+                    .help("Continue on this Mac at the same position")
+                    .padding(.top, Glass3DTokens.Space.xs)
             }
             .foregroundColor(.white)
             .padding(.horizontal, 36).padding(.vertical, Glass3DTokens.Space.xxl)
@@ -291,7 +300,6 @@ struct AirPlayPlayingCard: View {
                 .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.75))
             .environment(\.colorScheme, .dark)
         }
-        .allowsHitTesting(false)
         .transition(.opacity)
     }
 }

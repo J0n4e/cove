@@ -1015,7 +1015,7 @@ extension ClassicPlayerView {
         switch PlayerStateOverlay.pick(error: model.error, pip: model.pipActive, airPlay: model.airPlayActive) {
         case .none: EmptyView()
         case .pictureInPicture: classicPipPlaceholder
-        case .airPlay: AirPlayPlayingCard(item: item, device: model.airPlayDevice)
+        case .airPlay: AirPlayPlayingCard(item: item, device: model.airPlayDevice) { model.stopAirPlay() }
         }
     }
 

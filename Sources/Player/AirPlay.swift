@@ -168,6 +168,17 @@ extension PlayerModel {
         }
     }
 
+    /// "Stop AirPlay": the film goes on on this Mac at the same position. No waiting for the route to stay off, since this
+    /// is no brief drop; the new stream gets an AVPlayer of its own, without the route.
+    func stopAirPlay() {
+        guard airPlayActive, let p = player else { return }
+        dlog("airplay: stopped by the user")
+        airPlayRestartInProgress = false; airPlayRestartToken += 1
+        airPlayOffSince = nil
+        p.allowsExternalPlayback = false
+        applyAirPlayRoute(false)
+    }
+
     private func applyAirPlayRoute(_ on: Bool) {
         legible?.setNative(on)
         AirPlaySleep.set(on)

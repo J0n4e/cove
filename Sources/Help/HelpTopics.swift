@@ -327,12 +327,12 @@ enum HelpTopics {
                         .place("Settings → Playback → Advanced → MKV files"),
                     ]),
                     HelpSection(heading: "AirPlay", blocks: [
-                        .text("While AirPlay is on, the picture is on the TV. The player shows \u{201C}Playing on\u{201D} with the device name."),
+                        .text("While AirPlay is on, the picture is on the TV. The player shows \u{201C}Playing on\u{201D} with the device name. Click Stop AirPlay there to continue on this Mac at the same position."),
                         .text("You can pick the AirPlay device before or during a film. A 4K HDR film loads again when you open the AirPlay menu, and once more if you close it without picking a device. Cove then opens the film again for the TV at the same position. 4K films go to the TV in 1080p without HDR, also when you chose 4K, because 4K is too heavy to play smoothly this way; other films keep their original quality. If the device refuses the original, the server converts the video once. If that fails too, Cove says so and offers Try again. Back on the Mac, the film plays in its normal quality again."),
                         .text("During AirPlay the video goes from the server through this Mac to the TV, so your sign-in never travels to the TV. Keep the Mac awake and on the same network as the TV while you watch."),
                         .text("For the best picture and sound, connect this Mac to your router with a network cable. Over Wi-Fi the film goes through the air to the Mac and again to the TV: the sound can break up."),
                         .text("Subtitles on the TV: text subtitles work during AirPlay, both external files and subtitles inside the video (SubRip, ASS/SSA, mov_text, WebVTT). You can change the subtitle while AirPlay runs; the video stays on the TV. Picture subtitles (PGS, DVD) aren't sent as text: the server has to burn them in."),
-                        .text("The subtitle look on the TV (font, size, background box) is set on the Apple TV, not in Cove."),
+                        .text("The subtitle look on the TV (font, size, background box) is set on the TV, not in Cove."),
                         .place("Apple TV: Settings → Accessibility → Subtitles and Captioning → Style"),
                     ]),
                     HelpSection(heading: "Shortcuts", blocks: [
