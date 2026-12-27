@@ -832,6 +832,13 @@ enum HelpTopics {
                                   "Repair… on a file under \"Other files on the server\" repairs the media server's own file without Bazarr: the same preview, ticks, progress and backup with Undo. Save uploads the repaired file as .srt and removes the old one only after the new one is listed."]),
                         .place("A movie's or episode's page → ⋯ → Subtitles (Bazarr)… → Not in Bazarr → Sync Bazarr now / Repair…"),
                     ]),
+                    HelpSection(heading: "Subtitles on Emby", blocks: [
+                        .text("Emby has no way to upload a subtitle, so Cove can't save one to an Emby server by itself."),
+                        .bullets(["Save as separate file isn't available on Emby. The row says \"Needs Jellyfin\".",
+                                  "Repair… on a file under \"Other files on the server\" isn't available either.",
+                                  "What works on Emby: seeing the subtitle files and the subtitles inside the video, and deleting files (admins).",
+                                  "With Bazarr connected, you can repair, sync, translate and download subtitles for the films and shows Bazarr knows, also on Emby."]),
+                    ]),
                     HelpSection(heading: "Limits of server Repair", blocks: [
                         .bullets(["Works only on Jellyfin (10.8 or newer). Emby has no way to upload a subtitle, so on Emby use Bazarr (the row says \"Needs Jellyfin\").",
                                   "Needs an admin account (or a user allowed to manage subtitles; deleting the old file needs an admin). Other accounts see \"Admins only\".",
