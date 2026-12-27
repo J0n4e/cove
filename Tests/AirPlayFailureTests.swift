@@ -167,4 +167,18 @@ final class AirPlayFailureTests: XCTestCase {
         XCTAssertEqual(F.bareMaster("#EXT-X-STREAM-INF:BANDWIDTH=1,VIDEO-RANGE=PQ,SUBTITLES=\"s\"", keepRange: false),
                        "#EXT-X-STREAM-INF:BANDWIDTH=15000000,SUBTITLES=\"s\"")
     }
+
+    func testHDRStaysForAnAirPlayDeviceWhateverTheMacsScreen() {
+        XCTAssertTrue(F.keepsHDR(screenIsHDR: false, airPlayActive: true))
+        XCTAssertTrue(F.keepsHDR(screenIsHDR: true, airPlayActive: false))
+        XCTAssertFalse(F.keepsHDR(screenIsHDR: false, airPlayActive: false))
+    }
+
+    func testAMacWithoutHDRStartsWithTheMasterThatDoesNotNameIt() {
+        XCTAssertEqual(F.firstBare(worked: nil, hdr: true, screenIsHDR: false, wide: true), 2)
+        XCTAssertEqual(F.nextBare(tried: 2, hdr: true), 0)
+        XCTAssertEqual(F.firstBare(worked: nil, hdr: true, screenIsHDR: true, wide: true), 0)
+        XCTAssertEqual(F.firstBare(worked: 1, hdr: false, screenIsHDR: false, wide: true), 1)
+        XCTAssertEqual(F.firstBare(worked: 1, hdr: false, screenIsHDR: false, wide: false), 0)
+    }
 }

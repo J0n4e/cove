@@ -90,6 +90,17 @@ enum AirPlayFailure {
         refused && relayed && !converted && !triedBare
     }
 
+    /// Whether an HDR video may stay as it is: the Mac's screen shows HDR, or the film goes to an AirPlay device and the
+    /// Mac's screen doesn't matter (a Mac with an SDR screen sent the TV a 1080p conversion, owner's log).
+    nonisolated static func keepsHDR(screenIsHDR: Bool, airPlayActive: Bool) -> Bool { screenIsHDR || airPlayActive }
+
+    /// The master form to start with. On a Mac without an HDR screen AVPlayer refuses a playlist that names nothing but
+    /// HDR (-11868) before the device sees it, so an HDR original starts with form 2, which doesn't name it.
+    nonisolated static func firstBare(worked: Int?, hdr: Bool, screenIsHDR: Bool, wide: Bool) -> Int {
+        if hdr, !screenIsHDR { return 2 }
+        return wide ? worked ?? 0 : 0
+    }
+
     /// How bare the next try is: 1 still names HDR, 2 doesn't (the TV took a bare SDR 4K film and refused a bare HDR one,
     /// owner's logs). 0: nothing left to try. `tried`: the step already tried since a device was picked.
     nonisolated static func nextBare(tried: Int, hdr: Bool) -> Int {

@@ -10,6 +10,10 @@ struct AirPlayReadAheadPlan {
     static let ahead = 5
     /// Downloads at the same time: the one asked for and the next. More would take the line away from the one asked for.
     static let parallel = 2
+    /// Seconds without a single byte after which a download is taken for stuck and asked again on a new connection (the
+    /// server had the segment ready, nothing came for 15 s and the TV gave up: owner's log), and how often.
+    static let stuckAfter: TimeInterval = 4
+    static let retries = 2
     /// No further segment is started while this much is held
     static let maxBytes = 160 << 20
 
@@ -65,6 +69,10 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         var length: Int?
         var body = Data()
         var done = false
+        var lastByte = Date()
+        var retries = 0
+        /// Bytes of a repeated answer that are there already
+        var skip = 0
         var readers: [(key: ObjectIdentifier, to: (Event) -> Void)] = []
         init(_ id: String) { self.id = id }
     }
@@ -76,7 +84,7 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
     private let redirects = SameHostRedirects()
     private var session: URLSession?
     private var loads: [String: Load] = [:]
-    private var byTask: [Int: Load] = [:]
+    private var byTask: [ObjectIdentifier: Load] = [:]
     private var window: [String] = []
     private var stopped = false
     // The server's speed, for the log: bytes and seconds while something was loading
@@ -88,6 +96,10 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
          request: @escaping (String) -> URLRequest?) {
         self.queue = queue; self.plan = plan; self.request = request; self.log = log
         super.init()
+        session = newSession()
+    }
+
+    private func newSession() -> URLSession {
         let q = OperationQueue()
         q.underlyingQueue = queue
         q.maxConcurrentOperationCount = 1
@@ -95,7 +107,35 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         cfg.urlCache = nil
         cfg.timeoutIntervalForRequest = 30
         cfg.httpMaximumConnectionsPerHost = AirPlayReadAheadPlan.parallel + 1
-        session = URLSession(configuration: cfg, delegate: self, delegateQueue: q)
+        return URLSession(configuration: cfg, delegate: self, delegateQueue: q)
+    }
+
+    /// Looks once a second whether a segment still gets bytes.
+    private func watch(_ id: String, _ task: ObjectIdentifier) {
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, !self.stopped, let l = self.byTask[task], l.id == id, !l.done else { return }
+            let quiet = Date().timeIntervalSince(l.lastByte)
+            guard quiet >= AirPlayReadAheadPlan.stuckAfter, l.retries < AirPlayReadAheadPlan.retries else { self.watch(id, task); return }
+            self.askAgain(l, quiet: quiet)
+        }
+    }
+
+    /// The same segment once more on a new connection; what already came is kept and skipped in the new answer.
+    private func askAgain(_ l: Load, quiet: TimeInterval) {
+        guard let r = request(l.id) else { return }
+        log("no data for \(String(format: "%.0f", quiet)) s (\(l.body.count) bytes there): asking again on a new connection")
+        if let t = l.task { byTask[ObjectIdentifier(t)] = nil; t.cancel() }
+        session?.finishTasksAndInvalidate()   // others still loading on it may finish
+        let fresh = newSession()
+        session = fresh
+        l.retries += 1
+        l.skip = l.body.count
+        l.lastByte = Date()
+        let t = fresh.dataTask(with: r)
+        l.task = t
+        byTask[ObjectIdentifier(t)] = l
+        t.resume()
+        watch(l.id, ObjectIdentifier(t))
     }
 
     func covers(_ id: String) -> Bool { !stopped && !plan.window(from: id).isEmpty }
@@ -119,12 +159,13 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
     func stop() {
         guard !stopped else { return }
         stopped = true
+        for l in loads.values where !l.done { l.task?.cancel() }
         session?.invalidateAndCancel(); session = nil
         loads = [:]; byTask = [:]; window = []
     }
 
     private func forget(_ l: Load) {
-        if let t = l.task { byTask[t.taskIdentifier] = nil; if !l.done { t.cancel() } }
+        if let t = l.task { byTask[ObjectIdentifier(t)] = nil; if !l.done { t.cancel() } }
         loads[l.id] = nil
         noteBusy()
     }
@@ -137,8 +178,9 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
             guard let r = request(id), let t = session?.dataTask(with: r) else { continue }
             let l = Load(id)
             l.task = t
-            loads[id] = l; byTask[t.taskIdentifier] = l
+            loads[id] = l; byTask[ObjectIdentifier(t)] = l
             t.resume()
+            watch(id, ObjectIdentifier(t))
         }
         noteBusy()
     }
@@ -166,7 +208,7 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let l = byTask[dataTask.taskIdentifier] else { completionHandler(.cancel); return }
+        guard let l = byTask[ObjectIdentifier(dataTask)] else { completionHandler(.cancel); return }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             completionHandler(.cancel); failed(l); return
         }
@@ -174,6 +216,9 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         for (k, v) in http.allHeaderFields { if let k = k as? String, let v = v as? String { h[k] = v } }
         // (a compressed body arrives decompressed: its length is unknown, the end of the connection ends it)
         let encoded = h.keys.contains { $0.lowercased() == "content-encoding" }
+        l.lastByte = Date()
+        // A repeated answer: the head went out already
+        if l.headers != nil { completionHandler(.allow); return }
         l.status = http.statusCode; l.headers = h
         l.length = http.expectedContentLength >= 0 && !encoded ? Int(http.expectedContentLength) : nil
         for x in l.readers { x.to(.head(status: l.status, headers: h, length: l.length)) }
@@ -181,17 +226,22 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let l = byTask[dataTask.taskIdentifier] else { return }
-        l.body.append(data)
+        guard let l = byTask[ObjectIdentifier(dataTask)] else { return }
+        l.lastByte = Date()
         speedBytes += data.count
-        for x in l.readers { x.to(.data(data)) }
+        let known = min(l.skip, data.count)
+        l.skip -= known
+        guard known < data.count else { return }
+        let new = Data(data.dropFirst(known))
+        l.body.append(new)
+        for x in l.readers { x.to(.data(new)) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard !stopped, let l = byTask[task.taskIdentifier] else { return }
+        guard !stopped, let l = byTask[ObjectIdentifier(task)] else { return }
         // After a failure nothing new is started here: the next request does (no retry loop)
         guard error == nil, l.headers != nil else { failed(l); return }
-        byTask[task.taskIdentifier] = nil
+        byTask[ObjectIdentifier(task)] = nil
         l.done = true
         let r = l.readers
         l.readers = []
