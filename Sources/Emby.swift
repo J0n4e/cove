@@ -121,6 +121,8 @@ struct MStream: Decodable, Identifiable {
     /// Subtitles: forced / hearing-impaired (SDH) flags (decoded when present)
     var IsForced: Bool? = nil
     var IsHearingImpaired: Bool? = nil
+    /// A separate subtitle file: where it lies on the server (decoded when present)
+    var Path: String? = nil
     var id: Int { Index }
 }
 
