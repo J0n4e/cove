@@ -2,7 +2,7 @@ import Foundation
 
 // ⋯ → Subtitles… / Subtitles (Bazarr)… → "Other subtitle files": a title's external subtitle files as the MEDIA
 // SERVER lists them (Emby and Jellyfin), each deletable with one confirmation, with or without Bazarr. Pure parts,
-// tested in Tests/SubtitleFilesTests.swift. Embedded tracks are never offered.
+// tested in Tests/SubtitleFilesTests.swift. Embedded tracks are listed apart (embedded) and never deleted.
 //
 // Delete: DELETE /Videos/{itemId}/Subtitles/{index} on both servers (admins):
 // - Jellyfin: SubtitleController.DeleteSubtitle, [HttpDelete("Videos/{itemId}/Subtitles/{index}")],
@@ -19,10 +19,17 @@ struct ServerSubtitleFile: Equatable, Identifiable, Sendable {
     let hi: Bool
     /// The server's codec name ("subrip", "ass", "PGSSUB"); nil when unknown
     var codec: String? = nil
-    /// Always true for the files listed today (externalFiles); the chip says so
+    /// False for a track inside the video (embedded): no path; the chip says so
     var external: Bool = true
     var id: Int { index }
     var fileName: String { SubtitleFilesAPI.fileName(path) }
+}
+
+/// A subtitle track inside the video. Its server index moves when files are added, so rows go by their place.
+struct EmbeddedSubtitle: Equatable, Identifiable, Sendable {
+    let place: Int
+    let track: ServerSubtitleFile
+    var id: Int { place }
 }
 
 enum SubtitleFilesAPI {
@@ -45,13 +52,38 @@ enum SubtitleFilesAPI {
         .init(method: "DELETE", path: "/Videos/\(ItemAdminAPI.p(itemId))/Subtitles/\(index)")
     }
 
-    /// The external subtitle files of the item's own media source (the one with the item's id, else the first;
-    /// the server deletes from that one), in index order. Embedded tracks and entries without a path are left out.
-    nonisolated static func externalFiles(_ record: [String: Any]) -> [ServerSubtitleFile] {
+    /// The streams of the item's own media source.
+    nonisolated static func ownStreams(_ record: [String: Any]) -> [[String: Any]] {
         let id = record["Id"] as? String
         let sources = record["MediaSources"] as? [[String: Any]] ?? []
         let source = sources.first { ($0["Id"] as? String) == id } ?? sources.first
-        let streams = (source?["MediaStreams"] as? [[String: Any]]) ?? (record["MediaStreams"] as? [[String: Any]]) ?? []
+        return (source?["MediaStreams"] as? [[String: Any]]) ?? (record["MediaStreams"] as? [[String: Any]]) ?? []
+    }
+
+    /// The subtitle tracks inside the video, in the file's order.
+    nonisolated static func embedded(_ record: [String: Any]) -> [EmbeddedSubtitle] {
+        let tracks = ownStreams(record).compactMap { s -> ServerSubtitleFile? in
+            guard (s["Type"] as? String) == "Subtitle", (s["IsExternal"] as? Bool) != true,
+                  let i = (s["Index"] as? Int) ?? (s["Index"] as? NSNumber)?.intValue else { return nil }
+            let title = (s["DisplayTitle"] as? String) ?? (s["Title"] as? String) ?? (s["Language"] as? String) ?? ""
+            return ServerSubtitleFile(index: i, path: "", language: s["Language"] as? String, title: title,
+                                      forced: (s["IsForced"] as? Bool) == true,
+                                      hi: (s["IsHearingImpaired"] as? Bool) == true, codec: s["Codec"] as? String, external: false)
+        }.sorted { $0.index < $1.index }
+        return tracks.enumerated().map { EmbeddedSubtitle(place: $0.offset, track: $0.element) }
+    }
+
+    /// A file of the same language and marks is there already (the server then numbers the new one).
+    nonisolated static func hasSame(_ t: ServerSubtitleFile, in files: [ServerSubtitleFile]) -> Bool {
+        files.contains {
+            languageName($0.language) == languageName(t.language) && $0.forced == t.forced && $0.hi == t.hi
+        }
+    }
+
+    /// The external subtitle files of the item's own media source (the one with the item's id, else the first;
+    /// the server deletes from that one), in index order. Embedded tracks and entries without a path are left out.
+    nonisolated static func externalFiles(_ record: [String: Any]) -> [ServerSubtitleFile] {
+        let streams = ownStreams(record)
         var seen = Set<Int>()
         return streams.compactMap { s -> ServerSubtitleFile? in
             guard (s["Type"] as? String) == "Subtitle", (s["IsExternal"] as? Bool) == true,

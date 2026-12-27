@@ -50,6 +50,13 @@ enum ServerRepairAPI {
         return nil
     }
 
+    /// Why an embedded track can't be saved as a file; nil = it can.
+    nonisolated static func saveBlock(isJellyfin: Bool, isAdmin: Bool?, codec: String?) -> Block? {
+        if !isJellyfin { return .emby }
+        if isAdmin != true { return .notAdmin }
+        return isText(codec: codec, path: "") ? nil : .picture
+    }
+
     /// Jellyfin names the file with the language as given: a 3-letter code ("rum", "eng"); 2-letter codes are
     /// mapped (ISO 639-2/B where it differs, as Jellyfin's own files use), unknown → "und".
     nonisolated static func language3(_ code: String?) -> String {

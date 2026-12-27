@@ -14,6 +14,11 @@ final class ServerSubtitleFilesModel: ObservableObject {
     let onChange: () -> Void
 
     @Published var files: [ServerSubtitleFile] = []
+    /// The tracks inside the video (Glass3DEmbeddedSubtitles.swift)
+    @Published var embedded: [EmbeddedSubtitle] = []
+    @Published var savingTrack: Int?
+    @Published var confirmTrack: Int?
+    @Published var trackError: [Int: String] = [:]
     @Published var loaded = false
     @Published var loadError: String?
     @Published var confirm: Int?
@@ -38,10 +43,10 @@ final class ServerSubtitleFilesModel: ObservableObject {
                                               emby: emby, action: "read the subtitles", timeout: 20) { d in
             rec = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
         }
-        if let rec { files = SubtitleFilesAPI.externalFiles(rec); loadError = nil } else { loadError = err }
+        if let rec { files = SubtitleFilesAPI.externalFiles(rec); embedded = SubtitleFilesAPI.embedded(rec); loadError = nil } else { loadError = err }
         loaded = true
         await loadServerRepairState()
-        DebugLog.write("subs: server lists \(files.count) external subtitle file(s) for \(item.id)")
+        DebugLog.write("subs: server lists \(files.count) external subtitle file(s) and \(embedded.count) inside the video for \(item.id)")
     }
 
     func delete(_ f: ServerSubtitleFile) {
@@ -97,6 +102,7 @@ struct ServerSubtitleFilesSection: View {
                 ServerSubtitleFileRow(files: files, file: f)
             }
         }
+        EmbeddedSubtitlesSection(files: files)
     }
 }
 
@@ -184,7 +190,8 @@ struct SubtitleFilesWindowView: View {
         }
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
-        .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil || files.repairOpen != nil || files.busyBackup != nil)
+        .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil || files.repairOpen != nil || files.busyBackup != nil
+                         || files.savingTrack != nil || files.confirmTrack != nil)
     }
 }
 

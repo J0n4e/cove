@@ -98,7 +98,7 @@ The **Activity** section shows a count of streams playing and has these pages:
 ### Integrations (Settings → Integrations)
 - **Trakt:** ratings, watch history and optional scrobbling of what you watch in Cove.
 - **Bazarr** (admins): a title's subtitles and missing languages, manual search, download, sync, translate and delete, with live updates. **Add .ro** (or another language code) fixes subtitle files without a language in the name.
-- **Subtitle Repair** (admins): fixes broken characters and missing Romanian diacritics (built-in word list or Gemini) in the background, with a review list and Undo. On Jellyfin it also works for films Bazarr doesn't know.
+- **Subtitle Repair** (admins): fixes broken characters and missing Romanian diacritics (built-in word list or Gemini) in the background, with a review list and Undo. On Jellyfin it also works for films Bazarr doesn't know, and **Save as separate file** turns a text subtitle inside the video into an .srt file you can repair.
 - **Ratings** (admins): a weekly refresh for films added in the last 60 days.
 - **nexcrate:** deleting media together with its downloads.
 
