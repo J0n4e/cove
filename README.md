@@ -36,7 +36,7 @@ Cove keeps itself up to date. It checks at launch and shows a **Software Update*
 ### Look and navigation
 - One look: 3D glass buttons, cards and lists, with Apple's **Liquid Glass** on macOS 26+. **Glass** follows macOS or goes from Clear to Tinted.
 - A **top bar** or a **sidebar** (Settings → General). Arrange either one by dragging; drag a tab down to hide it, right-click for Show Hidden and Reset Order. The order is saved per server.
-- Your **profile picture** sits top right. Its menu switches server or user, adds a server, changes your picture, and opens Settings, Help, updates and Sign out.
+- Your **profile picture** sits top right. Its menu switches server or user, adds a server, changes your picture, and opens Settings, Help, updates and Sign out. Drag the ≡ handle to reorder your servers.
 - **Search** with **⌘F**: movies, shows and people.
 - **Hover effects**, **fonts** (SF Pro, SF Rounded, SF Pro Expanded, Avenir Next, Futura, New York, Seravek), **text size** and an **accent colour**.
 - **Full screen:** F or ⌃⌘F; Esc leaves it.
@@ -47,15 +47,17 @@ Cove keeps itself up to date. It checks at launch and shows a **Software Update*
 - **Discover:** Tonight's pick, Continue the story, Because you watched…, More from people you like, with **New suggestions** and **✕ Not interested**.
 
 ### Libraries and pages
+- **Pages show at once:** Cove keeps the last list of Home and each library on your Mac, shows it right away and updates it in the background.
 - Grid or list, sort and filters with an A–Z bar, **Group by Collection**, and **saved views** (save a library's filters and sort as its own tab).
 - **Posters:** ♡ (favourite) and ✓ (watched) are buttons; with Trakt connected, ★ shows your rating. Watched posters can be dimmed.
-- **Film, series and collection pages:** info chips, a rating line, tagline, credits line, **Cast & Crew** grouped as Director, Writers and Cast, and a progress bar with the time left.
+- **Film, series and collection pages:** a plain info line (year, age rating, length, picture quality), one ratings line (IMDb or TMDB, 🍅 and your ★), and **Cast & Crew** in two rows: Director and Writers, then Cast.
 - **Series:** a season deck or dropdown, episode cards or a list, **Show all / Hide watched**. Play continues after the episode you watched last.
 - **Rewatch** a series or collection from **⋯ → Watch** (marks everything unwatched and starts from the beginning), or mark a whole series or collection watched or unwatched.
 - **Actor pages**, **Favorites** and **✓ Watched N×** history (Trakt or server).
 
 ### Player
 - **Direct play**, **Direct stream** (MKV remuxed, picture and sound copied) or transcode. Surround sound (AC3, EAC3/Atmos) passes through; DTS and TrueHD convert to EAC3 5.1. **Original** quality has no caps.
+- **On Jellyfin,** resuming a film or turning on a separate subtitle file keeps the original video, and far jumps land exactly on the right scene.
 - **Control bar:** Episodes/Collection · Chapters · Subtitles · Audio · Quality & speed · Watch together · Info · Picture in Picture · Full screen, plus Cast or AirPlay.
 - **Subtitles:** external SRT files first, embedded text tracks in the stream when the server provides them, picture subtitles burned in. Offset, size, colour and position in the Subtitles panel. Audio and subtitle choices are remembered per series and per collection.
 - **Skip intro**, **Up next** at the credits (or in the last 30 seconds), **Are you still watching?**, Cinema mode, thumbnail previews on the timeline, and a **Playback info** overlay with the play method and why anything is converted.
@@ -69,31 +71,35 @@ Cove keeps itself up to date. It checks at launch and shows a **Software Update*
 
 ### TV: Chromecast and AirPlay
 - **Settings → Playback → Play on a TV with:** Chromecast or AirPlay; one button shows on detail pages and in the player.
-- **Chromecast** (Google Cast TVs and devices): the TV streams through this Mac, so it never gets your sign-in. A glass remote controls play, seek, volume, subtitles and the next episode or film.
-- **AirPlay:** Cove keeps playing and sends picture and sound to the TV, with subtitles, next episode and Play collection unchanged. 4K films go to the TV in 1080p.
+- **Chromecast** (Google Cast TVs and devices): the TV streams through this Mac, so it never gets your sign-in. A glass remote controls play, seek, volume, subtitles and the next episode or film. Films too heavy for the TV are converted by the server.
+- **AirPlay:** Cove keeps playing and sends picture and sound to the TV, with subtitles, next episode and Play collection unchanged. 4K films go to the TV in 1080p. **Stop AirPlay** in the player continues the film on the Mac at the same position.
 - **Best over a network cable:** the film goes through this Mac to the TV, so connect the Mac by cable for smooth playback.
 
 ### Watch together (Jellyfin)
-- Create or join a group and play in sync: same start on every Mac, shared pause, play and seek, drift correction, waiting while someone buffers, and rejoin.
+- Start or join a group from a title's page or in the player, and choose **Resume** or **From the beginning**. A green dot on Activity shows a group you haven't joined.
+- Play in sync: same start on every Mac, shared pause, play and seek, drift correction and rejoin. The group waits for a slow Mac; **Start anyway** appears after a while.
 - Series and collections play on for the whole group with a shared countdown. **Play now** from the Jellyfin Dashboard starts an item for everyone.
 
 ### Activity
 The **Activity** section shows a count of streams playing and has these pages:
 - **Now Playing** (every stream as a card; admins can send a message, stop playback or sign out a device), **Notifications** and **Cleanup** (admins: find little-watched titles and delete them).
 - A statistics menu: **Overview**, **History**, **Users**, **Graphs**, **Libraries**, **Insights** and **Year in review** (saveable as an image). These need the **Playback Reporting** plugin and an admin account; others see their recently watched items.
+- **History** has search, filters (user, type, play method, device, period) and **Export CSV…**.
 
 ### Notifications
 - New movies and episodes on the server you are signed in to, per library, as macOS banners or an in-app toast, with pictures. Several episodes or movies arrive as one notification.
 - Admins can also get **server alerts**: restart needed, server offline and back, updates, failed tasks and failed sign-ins.
 
 ### Manage server (admins)
-- From the profile menu: Overview (update, restart, shut down), Users, Libraries, Tasks, Devices, Plugins, Logs and **Trash**.
+- From the profile menu or with **⌘.**: Overview (update, restart, shut down), Users, Libraries, Tasks, Devices, Plugins, Logs and **Trash**.
+- **Library options:** metadata and image sources, their order, and common settings per library.
 - On titles, the **⋯** menu has Refresh metadata, Identify, Edit images, **Edit metadata** and **Delete**. With [nexcrate](https://github.com/DerKezorm/nexcrate) connected, a delete also removes the download, and it can be undone for 7 days from Trash.
 
 ### Integrations (Settings → Integrations)
 - **Trakt:** ratings, watch history and optional scrobbling of what you watch in Cove.
-- **Bazarr** (admins): a title's subtitles and missing languages, manual search, download, sync, translate and delete, with live updates.
-- **Subtitle Repair:** fixes Romanian diacritics (built-in word list or Gemini) in the background, with a review list and Undo.
+- **Bazarr** (admins): a title's subtitles and missing languages, manual search, download, sync, translate and delete, with live updates. **Add .ro** (or another language code) fixes subtitle files without a language in the name.
+- **Subtitle Repair** (admins): fixes broken characters and missing Romanian diacritics (built-in word list or Gemini) in the background, with a review list and Undo. On Jellyfin it also works for films Bazarr doesn't know.
+- **Ratings** (admins): a weekly refresh for films added in the last 60 days.
 - **nexcrate:** deleting media together with its downloads.
 
 ### Settings (⌘,)
@@ -141,7 +147,7 @@ Requires macOS 14+ and Xcode 26 (Swift 6).
 swift run                         # run in development
 swift test                        # unit tests
 ./make-app.sh                     # build dist/Cove.app (Apple Silicon, ad-hoc signed)
-VERSION=v1.20.5 ./make-app.sh     # set the version shown in the app (default: latest git tag)
+VERSION=v1.21.0 ./make-app.sh     # set the version shown in the app (default: latest git tag)
 ```
 
 ## Development and releases
