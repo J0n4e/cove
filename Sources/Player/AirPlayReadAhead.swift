@@ -20,8 +20,10 @@ struct AirPlayReadAheadPlan {
     private var lists: [[String]] = []
     private var place: [String: (list: Int, index: Int)] = [:]
 
-    /// `ids`: a media playlist's relay ids in playing order. Playlists, subtitles and init files are left out.
-    mutating func add(_ ids: [String]) {
+    /// `ids`: a media playlist's relay ids in playing order. Playlists and subtitles are left out. `initFile`: the
+    /// playlist's EXT-X-MAP, known but with nothing loaded after it (it belongs to no place in the film).
+    mutating func add(_ ids: [String], initFile: String? = nil) {
+        if let initFile, place[initFile] == nil { place[initFile] = (lists.count, 0); lists.append([initFile]) }
         let seg = ids.filter { id in
             let e = id.lowercased().components(separatedBy: ".").last ?? ""
             return ["ts", "m4s", "mp4"].contains(e) && place[id] == nil
@@ -30,6 +32,9 @@ struct AirPlayReadAheadPlan {
         for (i, id) in seg.enumerated() { place[id] = (lists.count, i) }
         lists.append(seg)
     }
+
+    /// The segment's number in its playlist (0 for the init file); nil: not known.
+    func index(of id: String) -> Int? { place[id]?.index }
 
     /// The segment asked for and the ones after it; empty: not a known segment.
     func window(from id: String) -> [String] {
@@ -71,6 +76,8 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         var done = false
         var lastByte = Date()
         var retries = 0
+        /// The play session it was asked from (AirPlayServerJobs; nil: the stream's own)
+        var playSession: String?
         /// Bytes of a repeated answer that are there already
         var skip = 0
         var readers: [(key: ObjectIdentifier, to: (Event) -> Void)] = []
@@ -87,14 +94,19 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
     private var byTask: [ObjectIdentifier: Load] = [:]
     private var window: [String] = []
     private var stopped = false
+    private var jobs: AirPlayServerJobs?
+    private let ended: ([String]) -> Void
     // The server's speed, for the log: bytes and seconds while something was loading
     private var finishedCount = 0, speedBytes = 0, busySeconds = 0.0
     private var busySince: Date?
 
     /// `request(id)`: the server request behind a relay id.
-    init(queue: DispatchQueue, plan: AirPlayReadAheadPlan, log: @escaping (String) -> Void = { _ in },
+    /// `jobs`: every place in the film from its own encode (Jellyfin); `ended` gets the extra play sessions at the end.
+    init(queue: DispatchQueue, plan: AirPlayReadAheadPlan, jobs: AirPlayServerJobs? = nil,
+         ended: @escaping ([String]) -> Void = { _ in }, log: @escaping (String) -> Void = { _ in },
          request: @escaping (String) -> URLRequest?) {
         self.queue = queue; self.plan = plan; self.request = request; self.log = log
+        self.jobs = jobs; self.ended = ended
         super.init()
         session = newSession()
     }
@@ -122,8 +134,15 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
 
     /// The same segment once more on a new connection; what already came is kept and skipped in the new answer.
     private func askAgain(_ l: Load, quiet: TimeInterval) {
-        guard let r = request(l.id) else { return }
-        log("no data for \(String(format: "%.0f", quiet)) s (\(l.body.count) bytes there): asking again on a new connection")
+        guard var r = request(l.id) else { return }
+        // Nothing came at all: from another encode. A half segment is only continued from the same one.
+        var how = "on a new connection"
+        if l.body.isEmpty, l.headers == nil, let i = plan.index(of: l.id), let j = jobs?.replace(l.playSession, for: i) {
+            l.playSession = j.session
+            how = "from a new encode"
+        }
+        if let u = r.url { r.url = AirPlayServerJobs.link(u, session: l.playSession) }
+        log("no data for \(String(format: "%.0f", quiet)) s (\(l.body.count) bytes there): asking again \(how)")
         if let t = l.task { byTask[ObjectIdentifier(t)] = nil; t.cancel() }
         session?.finishTasksAndInvalidate()   // others still loading on it may finish
         let fresh = newSession()
@@ -162,6 +181,7 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         for l in loads.values where !l.done { l.task?.cancel() }
         session?.invalidateAndCancel(); session = nil
         loads = [:]; byTask = [:]; window = []
+        if let x = jobs?.extra, !x.isEmpty { ended(x) }
     }
 
     private func forget(_ l: Load) {
@@ -175,8 +195,14 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         let held = loads.values.reduce(0) { $0 + $1.body.count }
         let running = loads.values.filter { !$0.done }.count
         for id in AirPlayReadAheadPlan.toStart(window: window, known: Set(loads.keys), running: running, held: held) {
-            guard let r = request(id), let t = session?.dataTask(with: r) else { continue }
+            guard var r = request(id) else { continue }
+            let known = jobs?.jobs.count
+            let ps = plan.index(of: id).flatMap { jobs?.job(for: $0).session }
+            if let i = plan.index(of: id), let n = jobs?.jobs.count, n != known { log("segment \(i) of the film from an encode of its own") }
+            if let u = r.url { r.url = AirPlayServerJobs.link(u, session: ps) }
+            guard let t = session?.dataTask(with: r) else { continue }
             let l = Load(id)
+            l.playSession = ps
             l.task = t
             loads[id] = l; byTask[ObjectIdentifier(t)] = l
             t.resume()
