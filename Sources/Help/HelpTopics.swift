@@ -750,7 +750,10 @@ enum HelpTopics {
                     ]),
                     HelpSection(heading: "The Subtitles window", blocks: [
                         .bullets(["Subtitle files: the files Bazarr knows next to the video, with language, HI and Forced marks and the file name. Missing languages are listed under them.",
-                                  "Sync…: pick the Reference: an existing subtitle of the title (a subtitle inside the video, or another subtitle file next to it) is chosen for you when there is one; you can switch to the video's audio or another audio track. Then Max offset (Bazarr's default), Don't fix framerate and Golden-section search, then Sync.",
+                                  "Sync…: corrects the times of a subtitle that runs early or late. Choose who does it: Cove or Bazarr.",
+                                  "Sync with Cove compares the times with another text subtitle of the same video, a file or one inside the video. The language doesn't matter, but that subtitle must be timed right. It corrects a fixed shift and a subtitle that drifts during the film. You see the change and a few sample lines first; nothing is saved until you click Save. If parts of the film don't fit, Cove warns you: the subtitle is probably for another cut, and sync can't fix that.",
+                                  "Sync with Bazarr can also compare with the video's sound: pick the Reference (a subtitle, or an audio track), then Max offset (Bazarr's default), Don't fix framerate and Golden-section search, then Sync. Bazarr saves right away, without a preview.",
+                                  "Both ways keep the original on this Mac: Undo puts it back.",
                                   "Translate…: pick the language to translate to (the languages set up in Bazarr). The window shows which translator Bazarr uses. It can take a few minutes: under the file Cove shows \"Translating to Romanian…\" with a progress bar (lines done, when Bazarr's translator reports them; otherwise how long it has been running), and the Missing line says \"Romanian: translating…\". You can close the window: reopening it shows the same progress. When Bazarr is done Cove shows \"Romanian ready\" and the new subtitle appears in the list by itself; if Bazarr fails, its reason is shown in plain words. After 30 minutes Cove stops waiting (\"Still running in Bazarr — check later\"). Sync waits for Bazarr the same way.",
                                   "🗑: deletes that subtitle file through Bazarr, after a confirmation. Only the title's own files can be deleted: in the video's folder AND named after the video (the file name starts with the video's file name). Subtitles inside the video can't be deleted.",
                                   "Search missing and Scan disk: Bazarr looks for the missing languages, or reads the files on the disk again. On an episode both work on the whole show (Bazarr has no per-episode version).",
@@ -829,13 +832,13 @@ enum HelpTopics {
                     HelpSection(heading: "Films Bazarr doesn't know", blocks: [
                         .text("When the Subtitles window says \"Not in Bazarr\", you have two ways: Sync Bazarr now, or Repair the server file directly (Jellyfin)."),
                         .bullets(["Sync Bazarr now asks Bazarr to read its films (or shows) again and looks for the title every 5 seconds for up to a minute. It only helps once nexcrate has sent the film to Bazarr; otherwise the card says \"Still not in Bazarr\".",
-                                  "Repair… on a file under \"Other files on the server\" repairs the media server's own file without Bazarr: the same preview, ticks, progress and backup with Undo. Save uploads the repaired file as .srt and removes the old one only after the new one is listed."]),
+                                  "Repair… on a file under \"Other files on the server\" repairs the media server's own file without Bazarr: the same preview, ticks, progress and backup with Undo. Sync… next to it corrects the times with Cove. Save uploads the repaired file as .srt and removes the old one only after the new one is listed."]),
                         .place("A movie's or episode's page → ⋯ → Subtitles (Bazarr)… → Not in Bazarr → Sync Bazarr now / Repair…"),
                     ]),
                     HelpSection(heading: "Subtitles on Emby", blocks: [
                         .text("Emby has no way to upload a subtitle, so Cove can't save one to an Emby server by itself."),
                         .bullets(["Save as separate file isn't available on Emby. The row says \"Needs Jellyfin\".",
-                                  "Repair… on a file under \"Other files on the server\" isn't available either.",
+                                  "Repair… and Sync… on a file under \"Other files on the server\" aren't available either.",
                                   "What works on Emby: seeing the subtitle files and the subtitles inside the video, and deleting files (admins).",
                                   "With Bazarr connected, you can repair, sync, translate and download subtitles for the films and shows Bazarr knows, also on Emby."]),
                     ]),
