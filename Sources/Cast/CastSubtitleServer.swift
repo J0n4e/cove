@@ -300,7 +300,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// Starts (or reuses) the relay session: listener on the Mac's LAN address, a new code, an empty table.
     /// Returns the base "http://<ip>:<port>" (nil: no server / no LAN address).
     private func startRelay(server: URL?, auth: [String: String], host bind: String? = nil,
-                            owner: String = "airplay", start: Double = 0) async -> String? {
+                            owner: String = "airplay", startAt: Double = 0) async -> String? {
         // AirPlay doesn't say the receiver's address: the Mac's main LAN address (Wi-Fi / Ethernet), and only it.
         // Cast passes the address toward its device (`bind`).
         guard let host = bind ?? CastLAN.pick(tv: nil, CastLAN.interfaces()) else {
@@ -314,7 +314,7 @@ final class CastSubtitleServer: @unchecked Sendable {
             for s in relayStreams.values { s.cancel() }
             relayStreams = [:]
             relay = AirPlayRelay.Table(code: code); relayBase = base; relayServer = server; relayAuth = auth
-            relayCache = [:]; relayCounts = [:]; relayOwner = owner; relayStart = start
+            relayCache = [:]; relayCounts = [:]; relayOwner = owner; relayStart = startAt
             hlsToken = code; hlsMaster = ""; hlsSubs = ""; hlsCues = []
             fetchesLogged = []
         }
@@ -325,7 +325,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// returns its local link. nil: couldn't start.
     func serveRelay(_ upstream: URL, server: URL?, auth: [String: String], host: String? = nil,
                     owner: String = "airplay", originalOnly: Bool = false, bare: Int = 0, start: Double = 0) async -> URL? {
-        guard let base = await startRelay(server: server, auth: auth, host: host, owner: owner, start: start) else { return nil }
+        guard let base = await startRelay(server: server, auth: auth, host: host, owner: owner, startAt: start) else { return nil }
         let (link, code): (String?, String) = queue.sync { (relay?.link(upstream, base: base), relay?.code ?? "") }
         guard let link, let u = URL(string: link) else { return nil }
         // An HLS stream: its master and variants are fetched now, before the TV gets the link
@@ -394,7 +394,7 @@ final class CastSubtitleServer: @unchecked Sendable {
     /// (nil: no server / no address).
     func serveHLS(master: @Sendable (String, @escaping (URL) -> String) -> String?, cues: [Cue], duration: Double, offsetMs: Int,
                   mpegts: Int, start: Double = 0, server: URL?, auth: [String: String]) async -> URL? {
-        guard let root = await startRelay(server: server, auth: auth, start: start) else { return nil }
+        guard let root = await startRelay(server: server, auth: auth, startAt: start) else { return nil }
         let (code, base): (String, String) = queue.sync { (hlsToken, root + "/hls/\(hlsToken)/") }
         var table = AirPlayRelay.Table(code: code)
         guard let m = master(base + "subs.m3u8", { table.link($0, base: root) }) else { return nil }
