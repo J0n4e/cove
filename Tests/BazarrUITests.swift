@@ -89,7 +89,7 @@ final class BazarrUITests: XCTestCase {
         }
         let perform = s.components(separatedBy: "private func perform(").last?.components(separatedBy: "func toggle(").first ?? ""
         XCTAssertTrue(perform.contains("BazarrReload.run(item, emby: emby, deleted: deleted"))
-        XCTAssertTrue(perform.contains("if let err = await conn.run(req, action) { rowError[key] = err; return }"))
+        XCTAssertTrue(perform.contains("if let err = await conn.run(req, action) { rowError[key] = err; ended(false); return }"))
         let store = try source("Sources/Integrations/Bazarr/BazarrStore.swift")
         XCTAssertTrue(store.contains("ItemAdminService.scanSubtitles(item, emby: emby)"))
         XCTAssertTrue(store.contains("await p.setSub(emby, nil)"))   // a deleted subtitle on screen is switched off
