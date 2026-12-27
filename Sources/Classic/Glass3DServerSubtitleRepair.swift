@@ -52,11 +52,13 @@ extension ServerSubtitleFilesModel {
     }
 
     /// The text of a server subtitle as SRT (the server converts ASS / SSA / VTT), never a lossy UTF-8 read.
-    func serverText(index: Int) async -> Result<RepairEncoding.Decoded, SubtitleRepairModel.RepairFailure> {
-        guard let src = await emby.full(item.id)?.MediaSources?.first else { return .failure(.message("The media server didn't answer.")) }
+    func serverText(index: Int, timeout: TimeInterval = 120) async -> Result<RepairEncoding.Decoded, SubtitleRepairModel.RepairFailure> {
+        // The item's own version, as the list was read from (SubtitleFilesAPI.ownStreams)
+        let sources = await emby.full(item.id)?.MediaSources ?? []
+        guard let src = sources.first(where: { $0.Id == item.id }) ?? sources.first else { return .failure(.message("The media server didn't answer.")) }
         guard let u = URL(string: Emby.subtitleStreamPath(server: emby.server, itemId: item.id, sourceId: src.Id, index: index, upTo: nil))
         else { return .failure(.message("Bad address.")) }
-        var r = URLRequest(url: u, timeoutInterval: 120)
+        var r = URLRequest(url: u, timeoutInterval: timeout)
         emby.authorize(&r)
         r.cachePolicy = .reloadIgnoringLocalCacheData
         do {

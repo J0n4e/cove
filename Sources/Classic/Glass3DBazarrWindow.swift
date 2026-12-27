@@ -400,7 +400,8 @@ struct BazarrWindowView: View {
         .foregroundColor(.white)
         .dropdownLayer()
         .keepsWindowOpen(model.anyBusy || model.open != nil || !model.serverFiles.busy.isEmpty || model.serverFiles.confirm != nil
-                         || model.serverFiles.repairOpen != nil || model.serverFiles.busyBackup != nil)
+                         || model.serverFiles.repairOpen != nil || model.serverFiles.busyBackup != nil
+                         || model.serverFiles.savingTrack != nil || model.serverFiles.confirmTrack != nil)
         .modifier(BazarrWindowLifecycle(model: model))
     }
 }
