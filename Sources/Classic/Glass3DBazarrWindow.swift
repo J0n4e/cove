@@ -58,6 +58,9 @@ final class BazarrWindowModel: ObservableObject {
     // Sync / translate choices
     @Published var references: [BazarrSyncReference] = []
     @Published var syncRef = ""
+    /// Sync… with Cove (Glass3DCoveSync.swift) or with Bazarr
+    @Published var syncWithCove = true
+    @Published var coveSync: CoveSyncModel?
     @Published var syncOptions = BazarrAPI.SyncOptions()
     @Published var translateTo = ""
 
@@ -139,7 +142,8 @@ final class BazarrWindowModel: ObservableObject {
     /// Every action: busy row, Bazarr's call, plain error — or the reload pipeline + toast.
     /// `job` names the subtitle (and the languages for Translate) so the wait finds Bazarr's job for THIS file.
     private func perform(_ key: String, _ action: BazarrAPI.Action, _ req: BazarrAPI.Request?, deleted: BazarrSubtitle? = nil,
-                         job: (path: String?, from: String?, to: String?) = (nil, nil, nil)) {
+                         job: (path: String?, from: String?, to: String?) = (nil, nil, nil),
+                         ended: @escaping @MainActor (_ changed: Bool) -> Void = { _ in }) {
         guard let req else { rowError[key] = "This subtitle can't be changed from Cove."; return }
         busy.insert(key); rowError[key] = nil; notice = nil
         let toName = translateName
@@ -148,21 +152,23 @@ final class BazarrWindowModel: ObservableObject {
             // Translate / Sync run as a background job in Bazarr: note the queue first, then wait for that job
             let lastJob = BazarrJobs.waits(action) ? await conn.lastJobId() : 0
             if Task.isCancelled { return }
-            if let err = await conn.run(req, action) { rowError[key] = err; return }
-            if Task.isCancelled { return }
+            if let err = await conn.run(req, action) { rowError[key] = err; ended(false); return }
+            if Task.isCancelled { ended(true); return }
             open = nil
             if BazarrJobs.waits(action) {
                 emby.toast = Emby.Toast(text: BazarrReload.workingMessage(action, name: item.Name, to: toName),
                                         icon: "captions.bubble")
                 let err = await conn.waitForJobs(after: lastJob, action: action, subtitlePath: job.path, from: job.from, to: job.to)
                 // Window closed while waiting: stop quietly (no toast, no rescan)
-                if Task.isCancelled { return }
+                if Task.isCancelled { ended(true); return }
                 if let err {
                     rowError[key] = err
+                    ended(true)   // it may have changed the file
                     emby.toast = Emby.Toast(text: err, icon: "exclamationmark.triangle.fill")
                     return
                 }
             }
+            ended(true)
             await reloadTitle()
             await BazarrReload.run(item, emby: emby, deleted: deleted, toast: BazarrReload.message(action, name: item.Name),
                                    onChange: onChange)
@@ -170,9 +176,12 @@ final class BazarrWindowModel: ObservableObject {
     }
 
     func toggle(_ o: Open, sub: BazarrSubtitle) {
-        open = open == o ? nil : o
+        let was = open
+        if coveSync?.isSaving == true { return }
+        coveSync?.cancel()   // closes its panel, so what was open is read first
+        open = was == o ? nil : o
         rowError[sub.id] = nil
-        if case .sync = o, open == o { loadReferences(sub) }
+        if case .sync = o, open == o { loadReferences(sub); startCoveSync(sub) }
         if case .translate = o, open == o, translateTo.isEmpty {
             translateTo = languages.first { $0.code2 != sub.code2 }?.code2 ?? ""
         }
@@ -196,7 +205,25 @@ final class BazarrWindowModel: ObservableObject {
         guard let t = target else { return }
         var o = syncOptions
         o.reference = syncRef.isEmpty ? nil : syncRef
-        perform(s.id, .sync, BazarrAPI.sync(t, s, o), job: (s.path, nil, nil))
+        let key = s.id
+        guard let req = BazarrAPI.sync(t, s, o) else { rowError[key] = "This subtitle can't be changed from Cove."; return }
+        busy.insert(key); rowError[key] = nil
+        actionTasks[key] = Task { @MainActor in
+            // Bazarr changes the file in place: the original is kept first
+            guard case .success(let read) = await SubtitleRepairModel.text(of: s, item: item, emby: emby) else {
+                busy.remove(key); rowError[key] = "Couldn't read the original to keep it, so nothing was changed."; return
+            }
+            if Task.isCancelled { busy.remove(key); return }
+            let kept = keepOriginal(s, text: read.text)
+            guard kept.kept else {
+                busy.remove(key); rowError[key] = "The original couldn't be kept on this Mac, so nothing was changed."; return
+            }
+            perform(s.id, .sync, req, job: (s.path, nil, nil)) { [self] changed in
+                if changed { RepairBackupStore.shared.setMethod(backupKey(s), .synced) }
+                else if kept.created { RepairBackupStore.shared.delete(backupKey(s)) }
+                repair.loadBackups()
+            }
+        }
     }
 
     /// "Romanian" for the toast while Bazarr translates.
@@ -334,6 +361,7 @@ final class BazarrWindowModel: ObservableObject {
     func cancelActions() {
         resyncTask?.cancel()
         for t in actionTasks.values { t.cancel() }
+        coveSync?.cancel(); serverFiles.coveSync?.cancel()   // a running save goes on
         actionTasks = [:]
     }
 
@@ -568,7 +596,15 @@ private struct BazarrRowPanel: View {
     let sub: BazarrSubtitle
     var body: some View {
         switch model.open {
-        case .sync(let id)? where id == sub.id: BazarrSyncPanel(model: model, sub: sub)
+        case .sync(let id)? where id == sub.id:
+            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+                HStack(spacing: Glass3DTokens.Space.s) {
+                    Text("Sync with").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                    GlassPicker(selection: $model.syncWithCove, options: [(true, "Cove"), (false, "Bazarr")])
+                }
+                .disabled(model.coveSync.map { $0.phase != .choose } ?? false)
+                if model.syncWithCove, let s = model.coveSync { CoveSyncPanel(sync: s) } else { BazarrSyncPanel(model: model, sub: sub) }
+            }
         case .translate(let id)? where id == sub.id: BazarrTranslatePanel(model: model, sub: sub)
         case .delete(let id)? where id == sub.id: BazarrDeleteConfirm(model: model, sub: sub)
         case .repair(let id)? where id == sub.id: SubtitleRepairPanel(model: model, repair: model.repair, sub: sub)
@@ -595,6 +631,8 @@ private struct BazarrSyncPanel: View {
             }
             Toggle(isOn: $model.syncOptions.noFixFramerate) { Text("Don't fix framerate").cvFont(12) }.toggleStyle(.checkbox)
             Toggle(isOn: $model.syncOptions.gss) { Text("Golden-section search").cvFont(12) }.toggleStyle(.checkbox)
+            Text("Bazarr saves right away, without a preview. The original stays on this Mac for Undo.")
+                .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
             HStack {
                 Spacer()
                 Button("Cancel") { model.open = nil }.buttonStyle(GlassButtonStyle(.secondary))

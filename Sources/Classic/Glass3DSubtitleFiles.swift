@@ -17,6 +17,9 @@ final class ServerSubtitleFilesModel: ObservableObject {
     /// The tracks inside the video (Glass3DEmbeddedSubtitles.swift)
     @Published var embedded: [EmbeddedSubtitle] = []
     @Published var savingTrack: Int?
+    /// Sync… (Glass3DCoveSync.swift)
+    @Published var syncOpen: Int?
+    @Published var coveSync: CoveSyncModel?
     @Published var confirmTrack: Int?
     @Published var trackError: [Int: String] = [:]
     @Published var loaded = false
@@ -125,6 +128,7 @@ private struct ServerSubtitleFileRow: View {
                 }
                 Spacer(minLength: Glass3DTokens.Space.s)
                 if files.busy.contains(file.index) { Spinner().controlSize(.small) }
+                ServerSyncButton(files: files, file: file)
                 ServerRepairButton(files: files, file: file)   // Repair… or the one-line reason it's not offered
                 Button { files.confirm = files.confirm == file.index ? nil : file.index } label: { Image(systemName: "trash") }
                     .buttonStyle(GlassButtonStyle(.secondary))
@@ -132,6 +136,7 @@ private struct ServerSubtitleFileRow: View {
                     .disabled(files.busy.contains(file.index))
             }
             if files.confirm == file.index { ServerSubtitleDeleteConfirm(files: files, file: file) }
+            if files.syncOpen == file.index, let s = files.coveSync { CoveSyncPanel(sync: s) }
             if files.repairOpen == file.index { ServerSubtitleRepairPanel(files: files, file: file) }
             if let e = files.rowError[file.index] {
                 Text(e).cvFont(11).foregroundColor(Glass3DTokens.Status.warning).fixedSize(horizontal: false, vertical: true)
@@ -192,6 +197,7 @@ struct SubtitleFilesWindowView: View {
         .foregroundColor(.white)
         .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil || files.repairOpen != nil || files.busyBackup != nil
                          || files.savingTrack != nil || files.confirmTrack != nil)
+        .onDisappear { files.coveSync?.cancel() }
     }
 }
 

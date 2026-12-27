@@ -92,6 +92,8 @@ enum RepairMethod: String, Codable, Equatable, Sendable {
     case wordList
     /// Nothing repaired: only the language code was added to the file name ("Add .ro").
     case languageAdded
+    /// Only the times were corrected ("Sync…").
+    case synced
 
     /// "Repaired with Gemini" … ; nil (an older backup, or only Bazarr's fixes) = "Repaired".
     nonisolated static func label(_ m: RepairMethod?) -> String {
@@ -100,6 +102,7 @@ enum RepairMethod: String, Codable, Equatable, Sendable {
         case .geminiAndWordList?: return "Repaired with Gemini + word list"
         case .wordList?: return "Repaired with word list"
         case .languageAdded?: return "Language added"
+        case .synced?: return "Synced"
         case nil: return "Repaired"
         }
     }
