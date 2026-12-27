@@ -176,6 +176,25 @@ enum BazarrMatcher {
         external == true && sameLanguage(streamLanguage, s) && (forced ?? false) == s.forced && (hi ?? false) == s.hi
     }
 
+    /// The server's track IS this file: an external track with the same file name (Bazarr and the server may see
+    /// different mounts). nil: the server gives no path, so only the language can tell.
+    nonisolated static func isSameFile(_ s: BazarrSubtitle, streamPath: String?, external: Bool?) -> Bool? {
+        guard external == true else { return false }
+        guard let p = streamPath, !p.isEmpty, !s.fileName.isEmpty else { return nil }
+        return BazarrPaths.fileName(p).lowercased() == s.fileName.lowercased()
+    }
+
+    /// The server's tracks for this Bazarr file: by file name, which also finds a file without a language code in its
+    /// name (the server knows no language for it); by language and marks only when no name matches.
+    nonisolated static func tracks(of s: BazarrSubtitle, in streams: [MStream]) -> [MStream] {
+        let subs = streams.filter { $0.`Type` == "Subtitle" }
+        let named = subs.filter { isSameFile(s, streamPath: $0.Path, external: $0.IsExternal) == true }
+        if !named.isEmpty { return named }
+        return subs.filter {
+            isShowing(s, streamLanguage: $0.Language, external: $0.IsExternal, forced: $0.IsForced, hi: $0.IsHearingImpaired)
+        }
+    }
+
     /// "Romanian, English HI" (missing languages line).
     nonisolated static func missingLine(_ l: [BazarrLanguage]) -> String? {
         let names = l.map(\.label).filter { !$0.isEmpty }

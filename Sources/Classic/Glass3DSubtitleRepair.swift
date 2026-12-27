@@ -233,13 +233,10 @@ final class SubtitleRepairModel: ObservableObject {
 
     enum RepairFailure: Error { case message(String) }
 
-    /// The server's track for this Bazarr file: external, same language and marks; exactly one, or nil.
+    /// The text of the server's track for this Bazarr file (BazarrMatcher.tracks: by file name, else by language).
     static func text(of s: BazarrSubtitle, item: Item, emby: Emby) async -> Result<RepairEncoding.Decoded, RepairFailure> {
         guard let src = await emby.full(item.id)?.MediaSources?.first else { return .failure(.message("The media server didn't answer.")) }
-        let tracks = (src.MediaStreams ?? []).filter {
-            $0.`Type` == "Subtitle" && BazarrMatcher.isShowing(s, streamLanguage: $0.Language, external: $0.IsExternal,
-                                                             forced: $0.IsForced, hi: $0.IsHearingImpaired)
-        }
+        let tracks = BazarrMatcher.tracks(of: s, in: src.MediaStreams ?? [])
         guard tracks.count == 1, let track = tracks.first else {
             return .failure(.message(tracks.isEmpty ? "The media server doesn't list this subtitle file yet. Try again in a minute."
                                                     : "The media server lists several files of this language, so Cove can't tell which one to read."))

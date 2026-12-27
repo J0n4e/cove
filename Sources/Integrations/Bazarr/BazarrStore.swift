@@ -205,8 +205,10 @@ enum BazarrReload {
         for p in PlayerModel.live.allObjects {
             guard p.currentRequest?.item.id == itemId, let idx = p.sub,
                   let st = p.streams.first(where: { $0.Index == idx }) else { continue }
-            if BazarrMatcher.isShowing(s, streamLanguage: st.Language, external: st.IsExternal, forced: st.IsForced,
-                                       hi: st.IsHearingImpaired) {
+            // By file name where the server gives one: another file of the same language stays on
+            if BazarrMatcher.isSameFile(s, streamPath: st.Path, external: st.IsExternal)
+                ?? BazarrMatcher.isShowing(s, streamLanguage: st.Language, external: st.IsExternal, forced: st.IsForced,
+                                           hi: st.IsHearingImpaired) {
                 DebugLog.write("bazarr: deleted subtitle was showing, switched off")
                 await p.setSub(emby, nil)
             }
