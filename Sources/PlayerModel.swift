@@ -174,6 +174,9 @@ final class PlayerModel: ObservableObject {
     var airPlayBareAt: Date?
     /// A failure showed that a device was picked before AVPlayer reported the route: waiting for it since then
     var airPlayAdoptedAt: Date?
+    /// The running stream is a 4K video converted to 1080p for the device (AirPlayFailure.conversionWidth)
+    var airPlayDownsized = false
+    private var downsizedToastItem: String?
     /// The error on screen says the AirPlay device refused the film
     var airPlayRefused = false
     /// What is playing, for the log
@@ -395,16 +398,15 @@ final class PlayerModel: ObservableObject {
         let canPassHEVC = sourceIsHEVC && !forceTranscode && (!sourceIsHDR || keepsHDR)
         // A conversion for an AirPlay device: 1080p H.264, never 4K (AirPlayFailure.conversionWidth)
         let sourceWidth = (streams.first { $0.`Type` == "Video" })?.Width
-        let tvWidth = AirPlayFailure.conversionWidth(
-            airPlay: airPlayActive, converts: forceTranscode || (sourceIsHEVC && !canPassHEVC) || resumeReencode || req.sub != nil
-                || req.burnIn || (req.maxBitrate ?? 0) > 0, sourceWidth: sourceWidth)
+        let tvWidth = AirPlayFailure.conversionWidth(airPlay: airPlayActive, sourceWidth: sourceWidth)
+        airPlayDownsized = tvWidth != nil
         let passHEVC = canPassHEVC && tvWidth == nil
         if let w = tvWidth { dlog("airplay: converted for the device at \(w) wide, H.264") }
         let convertWidth = [Self.screenWidth, tvWidth].compactMap { $0 }.min()
         if sourceIsHEVC { dlog("HEVC source (\(sourceIsHDR ? "HDR" : "SDR"), screen \(Self.screenIsHDR ? "HDR" : "SDR")\(airPlayActive ? ", shown by the AirPlay device" : "")): \(passHEVC ? "fMP4 pass-through" : "converted")") }
         // The server must convert the video when HEVC can't pass through (HDR on an SDR screen) or after a
         // failure; the retry also goes back to stereo AAC, the proven audio (risk control for the audio copy).
-        let mustConvert = forceTranscode || (sourceIsHEVC && !passHEVC)
+        let mustConvert = forceTranscode || (sourceIsHEVC && !passHEVC) || tvWidth != nil
         videoConverted = mustConvert || resumeReencode || req.sub != nil || (req.maxBitrate ?? 0) > 0
         if forceTranscode { dlog("stream: retry after a playback error, forcing a conversion (video + stereo AAC)") }
         // Remote bitrate limit (Insight): cap from the start unless the user chose a lower quality
@@ -415,12 +417,12 @@ final class PlayerModel: ObservableObject {
             req.maxBitrate = c
         }
         // In a group every Mac loads at once: a video the server converts anyway takes less data (never a copied one)
-        let converts = (sourceIsHEVC && !passHEVC) || resumeReencode || req.sub != nil
+        let converts = (sourceIsHEVC && !passHEVC) || resumeReencode || req.sub != nil || tvWidth != nil
         let pictureWidth = [sourceWidth, Self.screenWidth].compactMap { $0 }.min()
         let groupLimit = Emby.groupConversionLimit(
             inGroup: emby.syncPlay.group.isActive, converts: converts, userQuality: userQuality, width: pictureWidth)
         if let g = groupLimit { dlog("SyncPlay: the server converts the video, at most \(g / 1_000_000) Mbps in a group") }
-        var resolved = await emby.resolveStream(req, direct: direct && !forceTranscode, reencode: resumeReencode,
+        var resolved = await emby.resolveStream(req, direct: direct && !forceTranscode && tvWidth == nil, reencode: resumeReencode,
                                                 hevc: passHEVC, maxWidth: convertWidth,
                                                 convert: mustConvert, safeAudio: forceTranscode,
                                                 groupLimit: [groupLimit, tvWidth.map { _ in AirPlayFailure.conversionBitrate }].compactMap { $0 }.min())
@@ -454,17 +456,22 @@ final class PlayerModel: ObservableObject {
             insightExpected = InsightPlan.expected(method: method, capped: insightCap)
             // The account may not convert and Cove can't play this file as it is: say so instead of hanging
             if InsightPlan.permissionBlocked(insight: i, expectedMethod: method) {
-                let why = sourceIsHDR && !keepsHDR ? "HDR video on a screen without HDR"
+                let why = tvWidth != nil ? "4K video goes to the TV in 1080p"
+                    : sourceIsHDR && !keepsHDR ? "HDR video on a screen without HDR"
                     : method == PlayMethod.directStream ? "the file has to be repackaged" : "Cove can't play this file as it is"
                 dlog("insight: noTranscodePermission and the stream needs \(method): not starting (\(why))")
                 error = "Your server account isn't allowed to convert this video.\n(\(why))"
                 return
             }
-            if InsightPlan.hdrToast(insight: i, screenIsHDR: keepsHDR, expectedMethod: method,
+            if InsightPlan.hdrToast(insight: i, screenIsHDR: keepsHDR && tvWidth == nil, expectedMethod: method,
                                     alreadyShown: hdrToastItem == req.item.id) {
                 hdrToastItem = req.item.id
                 showInsightToast("The server can't convert HDR — colours may look washed out")
             }
+        }
+        if tvWidth != nil, downsizedToastItem != req.item.id {
+            downsizedToastItem = req.item.id
+            showInsightToast("Playing in 1080p on the TV")
         }
         streamContainer = emby.lastStreamContainer
         var playURL = u

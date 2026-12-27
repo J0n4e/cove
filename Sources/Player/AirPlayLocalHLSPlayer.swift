@@ -143,7 +143,7 @@ extension PlayerModel {
     static var airPlayBareWorked: [String: Int] = [:]
     var airPlayBareKey: String { sourceIsHDR ? "hdr" : "sdr" }
     var airPlayBareNow: Int {
-        if airPlayBare > 0 || forceTranscode { return airPlayBare }
+        if airPlayBare > 0 || forceTranscode || airPlayDownsized { return airPlayBare }
         let w = streams.first { $0.`Type` == "Video" }?.Width ?? 0
         return AirPlayFailure.firstBare(worked: Self.airPlayBareWorked[airPlayBareKey], hdr: sourceIsHDR,
                                         screenIsHDR: Self.screenIsHDR, wide: w > 1920)
