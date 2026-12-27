@@ -39,7 +39,8 @@ extension PlayerModel {
         }
         guard gen == startGen else { return nil }
         // HDR: only the original, not the conversion Jellyfin offers next to it with a label no 4K video can have
-        let only = (OriginalVariant.usable ? OriginalVariant.filter(served, base: u) : nil) ?? served
+        // (always for a device: `usable` is about this Mac's own player)
+        let only = OriginalVariant.filter(served, base: u) ?? served
         let text = airPlayBareNow > 0 ? AirPlayFailure.bareMaster(only, keepRange: airPlayBareNow == 1) : only
         dlog("airplay: offered to the TV: \(AirPlayFailure.offered(text))")
         var dur = Double(req.item.RunTimeTicks ?? 0) / 10_000_000
@@ -134,7 +135,7 @@ extension PlayerModel {
     /// The server stream `u` relayed through this Mac (nil: the relay couldn't start).
     func airPlayRelayURL(_ emby: Emby, server u: URL) async -> URL? {
         await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby),
-                                                   originalOnly: OriginalVariant.usable, bare: airPlayBareNow)
+                                                   originalOnly: true, bare: airPlayBareNow)
     }
 
     /// The master form (AirPlayFailure.nextBare) the device took for 4K originals, SDR and HDR apart: the next one starts
@@ -144,7 +145,8 @@ extension PlayerModel {
     var airPlayBareNow: Int {
         if airPlayBare > 0 || forceTranscode { return airPlayBare }
         let w = streams.first { $0.`Type` == "Video" }?.Width ?? 0
-        return w > 1920 ? Self.airPlayBareWorked[airPlayBareKey] ?? 0 : 0
+        return AirPlayFailure.firstBare(worked: Self.airPlayBareWorked[airPlayBareKey], hdr: sourceIsHDR,
+                                        screenIsHDR: Self.screenIsHDR, wide: w > 1920)
     }
 
     func noteAirPlayAccepted() {

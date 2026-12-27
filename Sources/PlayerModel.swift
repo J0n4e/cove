@@ -197,6 +197,7 @@ final class PlayerModel: ObservableObject {
     static var screenIsHDR: Bool {
         (NSScreen.main?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1
     }
+    var keepsHDR: Bool { AirPlayFailure.keepsHDR(screenIsHDR: Self.screenIsHDR, airPlayActive: airPlayActive) }
     /// The screen's width in pixels: a converted video doesn't need to be wider.
     static var screenWidth: Int? {
         guard let s = NSScreen.main else { return nil }
@@ -390,7 +391,8 @@ final class PlayerModel: ObservableObject {
             dlog("resume: \(ResumeStrategy.logLine(reencode: resumeReencode, forceTranscode: forceTranscode, coveDrawnSub: coveDrawn && !emby.isJellyfin)), seek in whole-file playlist to \(fmt(pendingSeek)), start offset 0 s (strategy: \(ResumeStrategy.name))")
         }
         // A 4K HEVC video passes through unchanged when the screen can show it (HDR needs an HDR screen)
-        let canPassHEVC = sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR)
+        // (with AirPlay the film is shown by the device: the Mac's screen doesn't count)
+        let canPassHEVC = sourceIsHEVC && !forceTranscode && (!sourceIsHDR || keepsHDR)
         // A conversion for an AirPlay device: 1080p H.264, never 4K (AirPlayFailure.conversionWidth)
         let sourceWidth = (streams.first { $0.`Type` == "Video" })?.Width
         let tvWidth = AirPlayFailure.conversionWidth(
@@ -399,7 +401,7 @@ final class PlayerModel: ObservableObject {
         let passHEVC = canPassHEVC && tvWidth == nil
         if let w = tvWidth { dlog("airplay: converted for the device at \(w) wide, H.264") }
         let convertWidth = [Self.screenWidth, tvWidth].compactMap { $0 }.min()
-        if sourceIsHEVC { dlog("HEVC source (\(sourceIsHDR ? "HDR" : "SDR"), screen \(Self.screenIsHDR ? "HDR" : "SDR")): \(passHEVC ? "fMP4 pass-through" : "converted")") }
+        if sourceIsHEVC { dlog("HEVC source (\(sourceIsHDR ? "HDR" : "SDR"), screen \(Self.screenIsHDR ? "HDR" : "SDR")\(airPlayActive ? ", shown by the AirPlay device" : "")): \(passHEVC ? "fMP4 pass-through" : "converted")") }
         // The server must convert the video when HEVC can't pass through (HDR on an SDR screen) or after a
         // failure; the retry also goes back to stereo AAC, the proven audio (risk control for the audio copy).
         let mustConvert = forceTranscode || (sourceIsHEVC && !passHEVC)
@@ -452,13 +454,13 @@ final class PlayerModel: ObservableObject {
             insightExpected = InsightPlan.expected(method: method, capped: insightCap)
             // The account may not convert and Cove can't play this file as it is: say so instead of hanging
             if InsightPlan.permissionBlocked(insight: i, expectedMethod: method) {
-                let why = sourceIsHDR && !Self.screenIsHDR ? "HDR video on a screen without HDR"
+                let why = sourceIsHDR && !keepsHDR ? "HDR video on a screen without HDR"
                     : method == PlayMethod.directStream ? "the file has to be repackaged" : "Cove can't play this file as it is"
                 dlog("insight: noTranscodePermission and the stream needs \(method): not starting (\(why))")
                 error = "Your server account isn't allowed to convert this video.\n(\(why))"
                 return
             }
-            if InsightPlan.hdrToast(insight: i, screenIsHDR: Self.screenIsHDR, expectedMethod: method,
+            if InsightPlan.hdrToast(insight: i, screenIsHDR: keepsHDR, expectedMethod: method,
                                     alreadyShown: hdrToastItem == req.item.id) {
                 hdrToastItem = req.item.id
                 showInsightToast("The server can't convert HDR — colours may look washed out")
@@ -689,7 +691,7 @@ final class PlayerModel: ObservableObject {
         if let ev = player?.currentItem?.errorLog()?.events.last {   // (its URI holds the token: not logged)
             info += "; log: \(ev.errorDomain) \(ev.errorStatusCode) \(AirPlayFailure.safeComment(ev.errorComment))"
         }
-        let how = "\(session?.method ?? "?")\(sourceIsHEVC && !forceTranscode && (!sourceIsHDR || Self.screenIsHDR) ? ", HEVC fMP4" : "")"
+        let how = "\(session?.method ?? "?")\(sourceIsHEVC && !forceTranscode && (!sourceIsHDR || keepsHDR) ? ", HEVC fMP4" : "")"
         dlog("playback failed (\(how)): \(info)")
         coveLog.error("Playback failed (\(how, privacy: .public)): \(info, privacy: .public)")
         // Before a subtitle is burned in or anything converted: the same original with a bare master
