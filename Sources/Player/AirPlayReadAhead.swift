@@ -3,19 +3,23 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Which video segments the AirPlay relay loads before the TV asks for them. One at a time over a fresh connection
-/// was slower than the film with 4K originals (owner's log: 198 s of film delivered in 234 s).
+/// Which video segments the AirPlay relay loads before the TV asks for them, one after the other over connections that
+/// stay open. Two at once halved the speed of the one the TV was waiting for (owner's log: 39 of 77 Mbps, film 64 Mbps).
 struct AirPlayReadAheadPlan {
     /// Segments loaded beyond the one asked for. Well inside the distance at which Jellyfin starts a new encode.
     static let ahead = 5
-    /// Downloads at the same time: the one asked for and the next. More would take the line away from the one asked for.
-    static let parallel = 2
+    /// Downloads at the same time. One with no more than `nearlyDone` bytes left doesn't count: the next starts then, so
+    /// the line is never idle in between.
+    static let parallel = 1
+    static let nearlyDone = 3 << 20
+    /// Seconds after which a segment gets a log line
+    static let slow: TimeInterval = 4
     /// Seconds without a single byte after which a download is taken for stuck and asked again on a new connection (the
     /// server had the segment ready, nothing came for 15 s and the TV gave up: owner's log), and how often.
     static let stuckAfter: TimeInterval = 4
     static let retries = 2
     /// No further segment is started while this much is held
-    static let maxBytes = 160 << 20
+    static let maxBytes = 256 << 20
 
     private var lists: [[String]] = []
     private var place: [String: (list: Int, index: Int)] = [:]
@@ -75,6 +79,8 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         var body = Data()
         var done = false
         var lastByte = Date()
+        let started = Date()
+        var nearlyDone = false
         var retries = 0
         /// The play session it was asked from (AirPlayServerJobs; nil: the stream's own)
         var playSession: String?
@@ -94,6 +100,8 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
     private var byTask: [ObjectIdentifier: Load] = [:]
     private var window: [String] = []
     private var stopped = false
+    /// The TV has asked for a segment at the start position (before that it may look at the film's beginning)
+    private var reached = false
     private var jobs: AirPlayServerJobs?
     private let ended: ([String]) -> Void
     // The server's speed, for the log: bytes and seconds while something was loading
@@ -118,7 +126,7 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         let cfg = URLSessionConfiguration.ephemeral
         cfg.urlCache = nil
         cfg.timeoutIntervalForRequest = 30
-        cfg.httpMaximumConnectionsPerHost = AirPlayReadAheadPlan.parallel + 1
+        cfg.httpMaximumConnectionsPerHost = 3
         return URLSession(configuration: cfg, delegate: self, delegateQueue: q)
     }
 
@@ -161,11 +169,22 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
 
     /// Everything of the segment that is there already, then the rest as it arrives.
     func get(_ id: String, key: ObjectIdentifier, to: @escaping (Event) -> Void) {
+        if !reached, let s = jobs?.jobs.first?.start, let i = plan.index(of: id), i < s {
+            // A look at the beginning before playback starts: only this one, and what is loaded for the start stays
+            if loads[id] == nil { begin(id); noteBusy() }
+            answer(id, key, to)
+            return
+        }
+        reached = true
         window = plan.window(from: id)
         let keep = Set(window)
         // Far from what is asked now (a jump): dropped, unless somebody still reads it
         for (k, l) in loads where !keep.contains(k) && l.readers.isEmpty { forget(l) }
         fill()
+        answer(id, key, to)
+    }
+
+    private func answer(_ id: String, _ key: ObjectIdentifier, _ to: @escaping (Event) -> Void) {
         guard let l = loads[id] else { to(.failed(started: false)); return }
         if let h = l.headers { to(.head(status: l.status, headers: h, length: l.length)) }
         if !l.body.isEmpty { to(.data(l.body)) }
@@ -173,7 +192,19 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     /// The TV gave up on this request. The download goes on: it asks for the same segment again.
-    func drop(_ key: ObjectIdentifier) { for l in loads.values { l.readers.removeAll { $0.key == key } } }
+    /// Except a look at the beginning: it would only take the line away.
+    func drop(_ key: ObjectIdentifier) {
+        for l in loads.values where l.readers.contains(where: { $0.key == key }) {
+            l.readers.removeAll { $0.key == key }
+            if l.readers.isEmpty, !l.done, !window.contains(l.id) { forget(l); fill() }
+        }
+    }
+
+    /// Loads from the start position on before the TV asks.
+    func warm(_ id: String) { window = plan.window(from: id); fill() }
+
+    /// Segments from the start position on that are complete, in a row.
+    var ready: Int { window.prefix { loads[$0]?.done == true }.count }
 
     func stop() {
         guard !stopped else { return }
@@ -193,22 +224,24 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
     private func fill() {
         guard !stopped else { return }
         let held = loads.values.reduce(0) { $0 + $1.body.count }
-        let running = loads.values.filter { !$0.done }.count
-        for id in AirPlayReadAheadPlan.toStart(window: window, known: Set(loads.keys), running: running, held: held) {
-            guard var r = request(id) else { continue }
-            let known = jobs?.jobs.count
-            let ps = plan.index(of: id).flatMap { jobs?.job(for: $0).session }
-            if let i = plan.index(of: id), let n = jobs?.jobs.count, n != known { log("segment \(i) of the film from an encode of its own") }
-            if let u = r.url { r.url = AirPlayServerJobs.link(u, session: ps) }
-            guard let t = session?.dataTask(with: r) else { continue }
-            let l = Load(id)
-            l.playSession = ps
-            l.task = t
-            loads[id] = l; byTask[ObjectIdentifier(t)] = l
-            t.resume()
-            watch(id, ObjectIdentifier(t))
-        }
+        let running = loads.values.filter { !$0.done && !$0.nearlyDone }.count
+        for id in AirPlayReadAheadPlan.toStart(window: window, known: Set(loads.keys), running: running, held: held) { begin(id) }
         noteBusy()
+    }
+
+    private func begin(_ id: String) {
+        guard var r = request(id) else { return }
+        let known = jobs?.jobs.count
+        let ps = plan.index(of: id).flatMap { jobs?.job(for: $0).session }
+        if let i = plan.index(of: id), let n = jobs?.jobs.count, n != known { log("segment \(i) of the film from an encode of its own") }
+        if let u = r.url { r.url = AirPlayServerJobs.link(u, session: ps) }
+        guard let t = session?.dataTask(with: r) else { return }
+        let l = Load(id)
+        l.playSession = ps
+        l.task = t
+        loads[id] = l; byTask[ObjectIdentifier(t)] = l
+        t.resume()
+        watch(id, ObjectIdentifier(t))
     }
 
     private func noteBusy() {
@@ -261,6 +294,7 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         let new = Data(data.dropFirst(known))
         l.body.append(new)
         for x in l.readers { x.to(.data(new)) }
+        if !l.nearlyDone, let n = l.length, n - l.body.count <= AirPlayReadAheadPlan.nearlyDone { l.nearlyDone = true; fill() }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -269,6 +303,11 @@ final class AirPlayReadAhead: NSObject, URLSessionDataDelegate, @unchecked Senda
         guard error == nil, l.headers != nil else { failed(l); return }
         byTask[ObjectIdentifier(task)] = nil
         l.done = true
+        let took = Date().timeIntervalSince(l.started)
+        if took > AirPlayReadAheadPlan.slow, let i = plan.index(of: l.id) {
+            log("segment \(i) of the film: \(l.body.count / 1_000_000) MB from the server in \(String(format: "%.1f", took)) s "
+                + "(\(String(format: "%.0f", Double(l.body.count) * 8 / took / 1_000_000)) Mbps), \(l.readers.isEmpty ? "ahead of the TV" : "the TV was waiting")")
+        }
         let r = l.readers
         l.readers = []
         for x in r { x.to(.end) }

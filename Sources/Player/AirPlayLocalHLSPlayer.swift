@@ -58,7 +58,7 @@ extension PlayerModel {
         guard let url = await CastSubtitleServer.shared.serveHLS(
             master: { AirPlayHLS.master(text, serverURL: u, subsURI: $0, name: name, lang: lang, link: $1) },
             cues: cues ?? [], duration: dur, offsetMs: subOffset, mpegts: ts, start: startAt,
-            server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby)) else {
+            server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby), warm: airPlayBareNow > 0) else {
             dlog("airplay: local HLS couldn't be served (no server, LAN address or master)"); return nil
         }
         guard gen == startGen else { return nil }
@@ -135,7 +135,7 @@ extension PlayerModel {
     /// The server stream `u` relayed through this Mac (nil: the relay couldn't start).
     func airPlayRelayURL(_ emby: Emby, server u: URL, start startAt: Double = 0) async -> URL? {
         await CastSubtitleServer.shared.serveRelay(u, server: URL(string: emby.server), auth: Self.airPlayRelayAuth(emby),
-                                                   originalOnly: true, bare: airPlayBareNow, start: startAt)
+                                                   originalOnly: true, bare: airPlayBareNow, start: startAt, warm: airPlayBareNow > 0)
     }
 
     /// The master form (AirPlayFailure.nextBare) the device took for 4K originals, SDR and HDR apart: the next one starts

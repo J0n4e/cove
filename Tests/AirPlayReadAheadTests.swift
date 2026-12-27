@@ -18,11 +18,11 @@ final class AirPlayReadAheadTests: XCTestCase {
         XCTAssertEqual(p.window(from: "a.vtt"), [])
     }
 
-    func testAtMostTwoAtOnceInOrder() {
+    func testOneAfterTheOther() {
         let w = ["a", "b", "c", "d", "e"]
-        XCTAssertEqual(P.toStart(window: w, known: [], running: 0, held: 0), ["a", "b"])
-        XCTAssertEqual(P.toStart(window: w, known: ["a", "b"], running: 1, held: 0), ["c"])
-        XCTAssertEqual(P.toStart(window: w, known: ["a", "b"], running: 2, held: 0), [])
+        XCTAssertEqual(P.toStart(window: w, known: [], running: 0, held: 0), ["a"])
+        XCTAssertEqual(P.toStart(window: w, known: ["a", "b"], running: 0, held: 0), ["c"])
+        XCTAssertEqual(P.toStart(window: w, known: ["a", "b"], running: 1, held: 0), [])
     }
 
     func testTheOneAskedForAlwaysStarts() {
