@@ -74,7 +74,7 @@ final class ManageServerRedesignTests: XCTestCase {
 
     func testEveryCardAnchorExistsInTheViews() throws {
         let views = try ["Sources/Classic/Glass3DServerTabs.swift", "Sources/Classic/Glass3DServerCoveHelper.swift",
-                         "Sources/Classic/Glass3DCoveHelperCard.swift"].map(src).joined(separator: "\n")
+                         "Sources/Classic/Glass3DCoveHelperCard.swift", "Sources/Classic/Glass3DSubtitleCheck.swift"].map(src).joined(separator: "\n")
         for e in ServerAdminIndex.all {
             guard let a = e.anchor else { continue }
             let title = String(a.dropFirst("srv.".count))
