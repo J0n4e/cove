@@ -91,7 +91,7 @@ The **Activity** section shows a count of streams playing and has these pages:
 - Admins can also get **server alerts**: restart needed, server offline and back, updates, failed tasks and failed sign-ins.
 
 ### Manage server (admins)
-- From the profile menu or with **⌘.**: Overview (update, restart, shut down), Users, Libraries, Tasks, Devices, Plugins, Logs and **Trash**.
+- From the profile menu or with **⌘.**: Overview (update, restart, shut down), Users, Libraries, **Subtitles** (finds Romanian subtitle files that need a repair), Tasks, Devices, Plugins, Logs and **Trash**.
 - **Library options:** metadata and image sources, their order, and common settings per library.
 - On titles, the **⋯** menu has Refresh metadata, Identify, Edit images, **Edit metadata** and **Delete**. With [nexcrate](https://github.com/DerKezorm/nexcrate) connected, a delete also removes the download, and it can be undone for 7 days from Trash.
 

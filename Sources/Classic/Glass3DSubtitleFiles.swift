@@ -16,6 +16,8 @@ final class ServerSubtitleFilesModel: ObservableObject {
     @Published var files: [ServerSubtitleFile] = []
     /// The tracks inside the video (Glass3DEmbeddedSubtitles.swift)
     @Published var embedded: [EmbeddedSubtitle] = []
+    /// Bazarr's languages, shown first after the one from Settings
+    @Published var languages: [String] = []
     @Published var savingTrack: Int?
     /// Sync… (Glass3DCoveSync.swift)
     @Published var syncOpen: Int?

@@ -42,12 +42,13 @@ extension ServerSubtitleFilesModel {
 struct EmbeddedSubtitlesSection: View {
     @ObservedObject var files: ServerSubtitleFilesModel
     @State private var showAll = false
+    @AppStorage("subLang") private var subLang = "english"
     /// Some films carry 30 tracks and more
     private static let short = 5
 
     var body: some View {
         if files.loaded, files.loadError == nil {
-            let all = files.embedded
+            let all = SubtitleFilesAPI.mineFirst(files.embedded, languages: [subLang] + files.languages)
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                 Text("INSIDE THE VIDEO")
                     .cvFont(11, weight: .semibold).kerning(Glass3DTokens.DetailText.chipKerning * 2)

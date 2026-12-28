@@ -107,7 +107,7 @@ final class BazarrWindowModel: ObservableObject {
         let (sc, sd) = await s
         let (lc, ld) = await l
         if (200..<300).contains(sc) { defaults = BazarrDecode.syncDefaults(sd) }
-        if (200..<300).contains(lc) { languages = BazarrDecode.enabledLanguages(ld) }
+        if (200..<300).contains(lc) { languages = BazarrDecode.enabledLanguages(ld); serverFiles.languages = languages.map(\.name) }
         syncOptions = .init(reference: nil, maxOffsetSeconds: defaults.maxOffsetSeconds,
                             noFixFramerate: defaults.noFixFramerate, gss: defaults.gss)
     }

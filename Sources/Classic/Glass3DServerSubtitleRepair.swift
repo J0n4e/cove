@@ -78,7 +78,8 @@ extension ServerSubtitleFilesModel {
                          uploaded: (ServerSubtitleFile?) -> Void = { _ in }) async -> (String?, ServerSubtitleFile?) {
         await load()
         let before = files
-        if let err = await ItemAdminService.send(ServerRepairAPI.upload(itemId: item.id, language: language, forced: forced, hi: hi, text: text),
+        if let err = await ItemAdminService.send(ServerRepairAPI.upload(itemId: item.id, language: language, forced: forced, hi: hi, text: text,
+                                                                        existing: before.map(\.path)),
                                                  emby: emby, action: "upload the subtitle", timeout: 120) {
             DebugLog.write(ServerRepairAPI.logLine(ServerRepairAPI.steps(uploadOK: false, oldPath: oldPath ?? "", before: before, after: before)))
             return (err, nil)
