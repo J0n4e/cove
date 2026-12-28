@@ -40,7 +40,7 @@ final class ServerSubtitleRepairTests: XCTestCase {
         XCTAssertEqual(r.path, "/Videos/abc/Subtitles")
         XCTAssertEqual(r.contentType, "application/json")
         let b = try JSONDecoder().decode(ServerRepairAPI.UploadBody.self, from: XCTUnwrap(r.body))
-        XCTAssertEqual(b.Language, "rum")
+        XCTAssertEqual(b.Language, "ro")
         XCTAssertEqual(b.Format, "srt")
         XCTAssertTrue(b.IsForced)
         XCTAssertFalse(b.IsHearingImpaired)
@@ -51,6 +51,12 @@ final class ServerSubtitleRepairTests: XCTestCase {
     func testLanguageCodes() {
         XCTAssertEqual(ServerRepairAPI.language3("ron"), "ron")
         XCTAssertEqual(ServerRepairAPI.language3("RUM"), "rum")
+        for c in ["ron", "rum", "ro"] { XCTAssertEqual(ServerRepairAPI.language2(c), "ro") }
+        XCTAssertEqual(ServerRepairAPI.language2("eng"), "en")
+        XCTAssertEqual(ServerRepairAPI.language2(nil), "und")
+        XCTAssertEqual(ServerRepairAPI.uploadLanguage("ron", forced: false, hi: false, existing: ["/m/F.ron.srt"]), "ro")
+        XCTAssertEqual(ServerRepairAPI.uploadLanguage("ron", forced: false, hi: false, existing: ["/m/F.RO.srt"]), "ron")
+        XCTAssertEqual(ServerRepairAPI.uploadLanguage("ron", forced: true, hi: false, existing: ["/m/F.ro.srt"]), "ro")
         XCTAssertEqual(ServerRepairAPI.language3("ro"), "rum")
         XCTAssertEqual(ServerRepairAPI.language3("en"), "eng")
         XCTAssertEqual(ServerRepairAPI.language3(nil), "und")

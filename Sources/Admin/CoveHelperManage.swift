@@ -435,7 +435,10 @@ extension ServerAdmin.Tab {
         let helperTab = kind == .emby && isAdmin && helper?.canManage == true
         var tabs: [ServerAdmin.Tab] = [.overview]
         if helperTab { tabs.append(.coveHelper) }
-        tabs += allCases.filter { $0 != .overview && $0 != .coveHelper }
+        for t in allCases where t != .overview && t != .coveHelper && t != .subtitles {
+            tabs.append(t)
+            if t == .libraries { tabs.append(.subtitles) }
+        }
         return tabs
     }
 }

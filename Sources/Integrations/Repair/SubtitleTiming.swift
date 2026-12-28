@@ -202,10 +202,15 @@ enum SubtitleTimingText {
         for (i, c) in new.enumerated() where abs(gaps[i]) <= SubtitleTiming.near {
             guard let t = SubtitleTiming.parse(c.timing)?.start, let o = SubtitleTiming.parse(old[i].timing)?.start,
                   let r = ref.min(by: { abs($0.0 - t) < abs($1.0 - t) }) else { continue }
-            hits.append(Line(id: i, old: short(o), new: short(t), text: c.lines.joined(separator: " / "), reference: r.1))
+            hits.append(Line(id: i, old: short(o), new: short(t), text: plain(c.lines.joined(separator: " / ")), reference: plain(r.1)))
         }
         guard hits.count > count, count > 1 else { return hits }
         return (0..<count).map { hits[$0 * (hits.count - 1) / (count - 1)] }
+    }
+
+    /// Without <i> and {\\an8}: only for showing.
+    nonisolated static func plain(_ s: String) -> String {
+        s.replacingOccurrences(of: "<[^>]+>|\\{\\\\[^}]*\\}", with: "", options: .regularExpression)
     }
 
     /// "0:12:05.3"

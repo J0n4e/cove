@@ -73,6 +73,13 @@ enum SubtitleFilesAPI {
         return tracks.enumerated().map { EmbeddedSubtitle(place: $0.offset, track: $0.element) }
     }
 
+    /// The user's languages (English names) first, the rest in the file's order.
+    nonisolated static func mineFirst(_ t: [EmbeddedSubtitle], languages: [String]) -> [EmbeddedSubtitle] {
+        let want = languages.map { $0.lowercased() }
+        func rank(_ e: EmbeddedSubtitle) -> Int { languageName(e.track.language).flatMap { want.firstIndex(of: $0.lowercased()) } ?? want.count }
+        return t.sorted { (rank($0), $0.place) < (rank($1), $1.place) }
+    }
+
     /// A file of the same language and marks is there already (the server then numbers the new one).
     nonisolated static func hasSame(_ t: ServerSubtitleFile, in files: [ServerSubtitleFile]) -> Bool {
         files.contains {

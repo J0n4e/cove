@@ -15,6 +15,7 @@ extension ServerAdmin.Tab {
         case .plugins: return "puzzlepiece.extension.fill"
         case .logs: return "doc.text.fill"
         case .trash: return "trash.fill"
+        case .subtitles: return "captions.bubble.fill"
         }
     }
 
@@ -29,6 +30,7 @@ extension ServerAdmin.Tab {
         case .plugins: return Color(red: 0.93, green: 0.28, blue: 0.60)
         case .logs: return Color(red: 0.42, green: 0.45, blue: 0.50)
         case .trash: return Glass3DTokens.Status.danger
+        case .subtitles: return Color(red: 0.39, green: 0.40, blue: 0.95)
         }
     }
 
@@ -43,6 +45,7 @@ extension ServerAdmin.Tab {
         case .plugins: return "Installed plugins and their updates"
         case .logs: return "The server's log files"
         case .trash: return "Titles deleted in the last 7 days, with Undo"
+        case .subtitles: return "Find Romanian subtitles that need a repair"
         }
     }
 
@@ -97,6 +100,7 @@ enum ServerAdminIndex {
                                     keywords: ["password", "library access", "last active", "admin", "account"]))
         out.append(ServerAdminEntry(tab: .libraries, title: "Scan, add or remove a library",
                                     keywords: ["folder", "rename", "scan library", "media"]))
+        e(.subtitles, "Check subtitles", card: "Romanian subtitle files", ["romanian", "diacritics", "broken", "encoding", "repair"])
         e(.tasks, "Common tasks", card: "Common", ["run now", "stop", "scheduled", "scan media library"])
         out.append(ServerAdminEntry(tab: .devices, title: "Rename or remove a device", keywords: ["sign out", "client"]))
         out.append(ServerAdminEntry(tab: .plugins, title: "Update or uninstall plugins", keywords: ["install", "catalog"]))

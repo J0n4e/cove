@@ -177,6 +177,7 @@ private struct ServerAdminSectionBody: View {
         case .plugins: ServerPluginsTab(admin: model)
         case .logs: ServerLogsTab(admin: model)
         case .trash: ServerTrashTab()
+        case .subtitles: ServerSubtitlesTab()
         case .coveHelper: ServerCoveHelperTab(admin: model, pluginId: emby.coveHelper?.configPluginId ?? CoveHelperInfo.defaultPluginId)
         }
     }

@@ -44,7 +44,7 @@ final class ManageServerRedesignTests: XCTestCase {
 
     @MainActor func testSectionOrderTrashLastCoveHelperConditional() {
         let plain = ServerAdmin.Tab.visible(kind: .jellyfin, isAdmin: true, helper: nil)
-        XCTAssertEqual(ServerAdminSidebar.order(plain), [.overview, .users, .libraries, .tasks, .devices, .plugins, .logs, .trash])
+        XCTAssertEqual(ServerAdminSidebar.order(plain), [.overview, .users, .libraries, .subtitles, .tasks, .devices, .plugins, .logs, .trash])
         XCTAssertEqual(ServerAdminSidebar.groups(plain).bottom, [.trash])
         XCTAssertFalse(ServerAdminSidebar.groups(plain).main.contains(.trash))
         XCTAssertFalse(plain.contains(.coveHelper))

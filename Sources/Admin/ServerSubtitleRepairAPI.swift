@@ -57,7 +57,7 @@ enum ServerRepairAPI {
         return isText(codec: codec, path: "") ? nil : .picture
     }
 
-    /// Jellyfin names the file with the language as given: a 3-letter code ("rum", "eng"); 2-letter codes are
+    /// The three-letter code, for backups and comparing ("rum", "eng"); 2-letter codes are
     /// mapped (ISO 639-2/B where it differs, as Jellyfin's own files use), unknown → "und".
     nonisolated static func language3(_ code: String?) -> String {
         let c = (code ?? "").trimmingCharacters(in: .whitespaces).lowercased()
@@ -72,6 +72,24 @@ enum ServerRepairAPI {
         return "und"
     }
 
+    /// "ron" / "rum" / "ro" -> "ro"; codes without a two-letter form as language3 gives them.
+    nonisolated static func language2(_ code: String?) -> String {
+        let c3 = language3(code)
+        let bib = ["rum": "ro", "ger": "de", "fre": "fr", "dut": "nl", "gre": "el", "chi": "zh", "cze": "cs", "slo": "sk", "arm": "hy",
+                   "geo": "ka", "ice": "is", "mac": "mk", "alb": "sq", "per": "fa", "may": "ms", "bur": "my", "baq": "eu", "wel": "cy", "tib": "bo"]
+        if let b = bib[c3] { return b }
+        if c3 != "und", let a2 = Locale.Language(identifier: c3).languageCode?.identifier(.alpha2) { return a2.lowercased() }
+        return c3
+    }
+
+    /// The code for the new file's name: ".ro.srt", as Bazarr names them. When that name is taken Jellyfin would write
+    /// ".ro.0.srt", so the three-letter code is used then.
+    nonisolated static func uploadLanguage(_ code: String?, forced: Bool, hi: Bool, existing: [String]) -> String {
+        let c = language2(code)
+        let end = "." + c + (forced ? ".forced" : "") + (hi ? ".sdh" : "") + ".srt"
+        return existing.contains { $0.lowercased().hasSuffix(end) } ? language3(code) : c
+    }
+
     struct UploadBody: Codable, Equatable {
         let Language: String
         let Format: String
@@ -81,8 +99,9 @@ enum ServerRepairAPI {
     }
 
     /// POST /Videos/{itemId}/Subtitles with the UTF-8 text as base64 (always .srt: the text was read as SRT).
-    nonisolated static func upload(itemId: String, language: String?, forced: Bool, hi: Bool, text: String) -> ItemAdminAPI.Request {
-        let body = UploadBody(Language: language3(language), Format: "srt", IsForced: forced, IsHearingImpaired: hi,
+    nonisolated static func upload(itemId: String, language: String?, forced: Bool, hi: Bool, text: String,
+                                   existing: [String] = []) -> ItemAdminAPI.Request {
+        let body = UploadBody(Language: uploadLanguage(language, forced: forced, hi: hi, existing: existing), Format: "srt", IsForced: forced, IsHearingImpaired: hi,
                               Data: Foundation.Data(text.utf8).base64EncodedString())
         let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
         return .init(method: "POST", path: "/Videos/\(ItemAdminAPI.p(itemId))/Subtitles", contentType: "application/json",
