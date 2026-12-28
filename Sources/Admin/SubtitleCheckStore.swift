@@ -64,7 +64,10 @@ final class SubtitleCheckStore: ObservableObject {
         server = address
         running = true; waiting = false; error = nil; found = []; done = 0; total = 0
         task = Task { @MainActor in
-            func live() -> Bool { !Task.isCancelled && run == mine && emby.server == address }
+            @MainActor func live() -> Bool {
+                guard !Task.isCancelled, run == mine else { return false }
+                return emby.server == address
+            }
             var files: [SubtitleCheckFile] = [], start = 0
             while true {
                 let (d, st) = await emby.adminCall("GET", SubtitleCheck.listPath(userId: emby.userId, start: start))
