@@ -128,6 +128,32 @@ struct ClassicProgressCircle: View {
     }
 }
 
+/// Year and ratings under a poster card (PosterCaption.swift); the library grid draws the same line itself.
+struct PosterCaptionText: View {
+    let item: Item
+    let showYear: Bool
+    let showRatings: Bool
+
+    var body: some View {
+        line.cvFont(10, weight: .regular).foregroundColor(.secondary).lineLimit(1)
+    }
+
+    private var line: Text {
+        let parts = PosterCaption.parts(item, showYear: showYear, showRatings: showRatings)
+        guard !parts.isEmpty else { return Text(" ") }   // keeps the line's height: the cards of a row stay level
+        var out = Text("")
+        for p in parts {
+            switch p {
+            case .text(let s): out = out + Text(s)
+            case .source(let s):
+                let tint = s == .imdb ? Glass3DTokens.DetailText.imdb : Glass3DTokens.DetailText.tmdb
+                out = out + Text(s.title).fontWeight(.bold).foregroundColor(tint)
+            }
+        }
+        return out
+    }
+}
+
 struct ClassicPosterCard: View {
     @EnvironmentObject var emby: Emby
     @AppStorage("accent") private var accentName = "red"
@@ -135,6 +161,7 @@ struct ClassicPosterCard: View {
     // Settings → Home & Libraries → Poster labels
     @AppStorage("posterShowTitle") private var showTitle = true
     @AppStorage("posterShowYear") private var showYear = true
+    @AppStorage(PosterCaption.ratingsKey) private var showRatings = true
     @AppStorage("posterLabelAlign") private var labelAlign = "center"
     // Settings → General → Poster hover: Standard (default) or Living card
     @AppStorage(PosterHoverStyle.key) private var posterHoverStyle = PosterHoverStyle.defaultValue.rawValue
@@ -144,7 +171,7 @@ struct ClassicPosterCard: View {
             ClassicPosterCardFace(item: item, played: emby.isPlayed(item),
                                   imageURL: emby.image(item.posterId, width: 360),
                                   resume: emby.showsResume(item) ? emby.progressFraction(item) : nil,
-                                  accent: Theme.accent(accentName), showTitle: showTitle, showYear: showYear,
+                                  accent: Theme.accent(accentName), showTitle: showTitle, showYear: showYear, showRatings: showRatings,
                                   centered: labelAlign == "center",
                                   living: PosterHoverStyle.resolve(posterHoverStyle) == .living)
         }.buttonStyle(.plainHand)
@@ -161,6 +188,7 @@ struct ClassicPosterCardFace: View {
     let accent: Color
     let showTitle: Bool
     let showYear: Bool
+    let showRatings: Bool
     let centered: Bool
     /// Settings → General → Poster hover is Living card (false: Standard, the body below unchanged)
     var living = false
@@ -195,10 +223,10 @@ struct ClassicPosterCardFace: View {
                 // and the lit hover edge / sheen never wash over their dark glass (the grid masks them out too)
                 .overlay { PosterBadgesOverlay(item: item, hover: hover).environment(\.posterBadgeHalo, hover) }
                 .modifier(HoverLift(hover: hover))
-                if showTitle || showYear {
+                if showTitle || showYear || showRatings {
                     VStack(alignment: centered ? .center : .leading, spacing: 2) {
                         if showTitle { Text(item.Name).cvFont(12, weight: .regular).lineLimit(1) }
-                        if showYear { Text(item.yearText).cvFont(10, weight: .regular).foregroundColor(.secondary) }
+                        if showYear || showRatings { PosterCaptionText(item: item, showYear: showYear, showRatings: showRatings) }
                     }
                     .multilineTextAlignment(centered ? .center : .leading)
                     .frame(width: 150, alignment: centered ? .center : .leading)
@@ -232,10 +260,10 @@ struct ClassicPosterCardFace: View {
                 .posterShine(hover: hover, radius: Glass3DTokens.Radius.field)
                 .overlay { PosterBadgesOverlay(item: item, hover: hover).environment(\.posterBadgeHalo, hover) }
                 .modifier(LivingLift(hover: hover))
-                if showTitle || showYear {
+                if showTitle || showYear || showRatings {
                     VStack(alignment: centered ? .center : .leading, spacing: 2) {
                         if showTitle { Text(item.Name).cvFont(12, weight: .regular).lineLimit(1) }
-                        if showYear { Text(item.yearText).cvFont(10, weight: .regular).foregroundColor(.secondary) }
+                        if showYear || showRatings { PosterCaptionText(item: item, showYear: showYear, showRatings: showRatings) }
                     }
                     .multilineTextAlignment(centered ? .center : .leading)
                     .frame(width: 150, alignment: centered ? .center : .leading)

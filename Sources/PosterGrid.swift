@@ -219,7 +219,7 @@ struct PosterGrid: NSViewRepresentable {
 
         private static var currentLooks: String {
             let d = UserDefaults.standard
-            return ["posterShowTitle", "posterShowYear", "posterLabelAlign", "classicFont", "accent", WatchedDim.key,
+            return ["posterShowTitle", "posterShowYear", PosterCaption.ratingsKey, "posterLabelAlign", "classicFont", "accent", WatchedDim.key,
                     PosterHoverStyle.key]
                 .map { "\(d.object(forKey: $0) ?? "")" }.joined(separator: "|")
         }
@@ -236,7 +236,8 @@ struct PosterGrid: NSViewRepresentable {
         func applyLayout() {
             let d = UserDefaults.standard
             let showTitle = d.object(forKey: "posterShowTitle") as? Bool ?? true
-            let showYear = d.object(forKey: "posterShowYear") as? Bool ?? true
+            let showYear = (d.object(forKey: "posterShowYear") as? Bool ?? true)
+                || (d.object(forKey: PosterCaption.ratingsKey) as? Bool ?? true)
             let labelH: CGFloat = (showTitle || showYear)
                 ? 6 + (showTitle ? PosterLook.titleH : 0) + (showYear ? PosterLook.yearH : 0) : 0
             guard let cv, let layout = cv.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
@@ -695,23 +696,25 @@ final class PosterGridCell: NSCollectionViewItem {
         let d = UserDefaults.standard
         let showTitle = d.object(forKey: "posterShowTitle") as? Bool ?? true
         let showYear = d.object(forKey: "posterShowYear") as? Bool ?? true
+        let showRatings = d.object(forKey: PosterCaption.ratingsKey) as? Bool ?? true
+        let caption = PosterCaption.parts(item, showYear: showYear, showRatings: showRatings)
         let align: NSTextAlignment = (d.string(forKey: "posterLabelAlign") ?? "center") == "center" ? .center : .left
         CATransaction.begin(); CATransaction.setDisableActions(true)
         // Labels are drawn into pictures on another core (CATextLayer loses the chosen font)
         labelToken += 1
         let token = labelToken
-        for (t, text, font, color, h) in [(nameLabel, item.Name, look.titleFont, NSColor.white, PosterLook.titleH),
-                                          (year, item.yearText, look.yearFont,
+        for (t, parts, font, color, h) in [(nameLabel, [PosterCaption.Part.text(item.Name)], look.titleFont, NSColor.white, PosterLook.titleH),
+                                          (year, caption, look.yearFont,
                                            NSColor.white.withAlphaComponent(0.55), PosterLook.yearH)] {
             t.contentsScale = scale
-            if let img = LabelPicture.cached(text, font, align, scale) { t.contents = img; continue }
+            if let img = LabelPicture.cached(parts, font, align, scale) { t.contents = img; continue }
             t.contents = nil
-            LabelPicture.draw(text, font, color, align, CGSize(width: look.size.width, height: h), scale) { [weak self, weak t] img in
+            LabelPicture.draw(parts, font, color, align, CGSize(width: look.size.width, height: h), scale) { [weak self, weak t] img in
                 guard let self, self.labelToken == token else { return }
                 t?.contents = img
             }
         }
-        nameLabel.isHidden = !showTitle; year.isHidden = !showYear
+        nameLabel.isHidden = !showTitle; year.isHidden = !(showYear || showRatings)
         CATransaction.commit()
         view.needsLayout = true
 
@@ -894,17 +897,18 @@ enum LabelPicture {
     }()
     private static let queue = DispatchQueue(label: "cove.labels", qos: .userInitiated, attributes: .concurrent)
 
-    private static func key(_ text: String, _ font: NSFont, _ align: NSTextAlignment, _ scale: CGFloat) -> NSString {
-        "\(text)|\(font.fontName)|\(font.pointSize)|\(align.rawValue)|\(scale)" as NSString
+    private static func key(_ parts: [PosterCaption.Part], _ font: NSFont, _ align: NSTextAlignment, _ scale: CGFloat) -> NSString {
+        "\(PosterCaption.plain(parts))|\(font.fontName)|\(font.pointSize)|\(align.rawValue)|\(scale)" as NSString
     }
 
-    static func cached(_ text: String, _ font: NSFont, _ align: NSTextAlignment, _ scale: CGFloat) -> CGImage? {
-        cache.object(forKey: key(text, font, align, scale))
+    static func cached(_ parts: [PosterCaption.Part], _ font: NSFont, _ align: NSTextAlignment, _ scale: CGFloat) -> CGImage? {
+        cache.object(forKey: key(parts, font, align, scale))
     }
 
-    static func draw(_ text: String, _ font: NSFont, _ color: NSColor, _ align: NSTextAlignment, _ size: CGSize,
+    static func draw(_ parts: [PosterCaption.Part], _ font: NSFont, _ color: NSColor, _ align: NSTextAlignment, _ size: CGSize,
                      _ scale: CGFloat, done: @escaping @MainActor (CGImage?) -> Void) {
-        let k = key(text, font, align, scale)
+        let k = key(parts, font, align, scale)
+        let bold = ClassicFont.nsFont(font.pointSize, .bold)
         queue.async {
             let w = Int(size.width * scale), h = Int(size.height * scale)
             guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -915,8 +919,17 @@ enum LabelPicture {
             p.alignment = align; p.lineBreakMode = .byTruncatingTail
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: p])
-                .draw(with: CGRect(origin: .zero, size: size), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            let line = NSMutableAttributedString()
+            for part in parts {
+                switch part {
+                case .text(let s):
+                    line.append(NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: p]))
+                case .source(let s):
+                    let tint = NSColor(s == .imdb ? Glass3DTokens.DetailText.imdb : Glass3DTokens.DetailText.tmdb)
+                    line.append(NSAttributedString(string: s.title, attributes: [.font: bold, .foregroundColor: tint, .paragraphStyle: p]))
+                }
+            }
+            line.draw(with: CGRect(origin: .zero, size: size), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             NSGraphicsContext.restoreGraphicsState()
             let img = ctx.makeImage()
             if let img { cache.setObject(img, forKey: k, cost: img.bytesPerRow * img.height) }

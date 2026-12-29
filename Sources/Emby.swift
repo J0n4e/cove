@@ -41,6 +41,8 @@ struct Item: Identifiable, Codable, Hashable {
     var UserData: UD?
     let RunTimeTicks: Int64?
     let CommunityRating: Double?
+    /// 0…100 (the 🍅 score), for the line under posters (PosterCaption.swift)
+    var CriticRating: Double? = nil
     let Genres: [String]?
     let EndDate: String?
     let Status: String?
@@ -561,8 +563,9 @@ final class Emby: ObservableObject {
         var q = q
         // The server leaves the year out unless asked; posters show it under the title
         // ProviderIds: posters show your Trakt rating, matched by IMDb / TMDB / TVDB id
+        // CommunityRating, CriticRating: the ratings under posters (Jellyfin always sends them, Emby only when asked)
         var fields = q["Fields"].map { $0.split(separator: ",").map(String.init) } ?? []
-        for extra in ["ProductionYear", "ProviderIds", "ChildCount", "PrimaryImageAspectRatio"] where !fields.contains(extra) { fields.append(extra) }
+        for extra in ["ProductionYear", "ProviderIds", "ChildCount", "PrimaryImageAspectRatio", "CommunityRating", "CriticRating"] where !fields.contains(extra) { fields.append(extra) }
         q["Fields"] = fields.joined(separator: ",")
         guard var c = URLComponents(string: server + path) else { throw URLError(.badURL) }
         c.queryItems = q.map { URLQueryItem(name: $0.key, value: $0.value) }

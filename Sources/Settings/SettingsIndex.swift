@@ -60,6 +60,7 @@ enum SettingsIndex {
         e(15, .homeLibraries, "Posters", "Show title under poster", "Poster caption", ["caption", "label", "name"], anchor: "posterLabels"),
         e(16, .homeLibraries, "Posters", "Show year under poster", "Poster caption", ["caption", "label"], anchor: "posterLabels"),
         e(17, .homeLibraries, "Home extras", "Caption alignment", "Centred or left", ["poster", "align"], anchor: "labelAlign", adv: true),
+        e(109, .homeLibraries, "Posters", "Show ratings under poster", "IMDb or TMDB and 🍅 next to the year", ["imdb", "tmdb", "rotten tomatoes", "rating", "caption"], anchor: "posterLabels"),
         e(18, .homeLibraries, "Posters", "Dim watched posters", "Watched items shown darker", ["watched", "dark", "seen"], anchor: "dimWatched"),
         e(19, .homeLibraries, "Home", "Banner style", "Cinematic, Glass panel or Framed card", ["hero", "banner"], anchor: "bannerStyle"),
         e(20, .homeLibraries, "Home extras", "Banner navigation", "How you step through the banner", ["hero", "arrows"], anchor: "bannerNav", adv: true),

@@ -30,14 +30,14 @@ final class SettingsRedesignTests: XCTestCase {
 
     func testEveryInventorySettingIsIndexedOnce() {
         let ns = SettingsIndex.all.map(\.n)
-        XCTAssertEqual(ns.count, 108)   // + Weekly rating refresh (beta 4), Clear saved lists (1.20.6 beta 13)
-        XCTAssertEqual(Set(ns), Set(1...108))
+        XCTAssertEqual(ns.count, 109)   // + Weekly rating refresh (beta 4), Clear saved lists (1.20.6 beta 13)
+        XCTAssertEqual(Set(ns), Set(1...109))
     }
 
     func testPerTabCounts() {
         func count(_ t: SettingsTab) -> Int { SettingsIndex.all.filter { $0.tab == t && !$0.aboutWindow }.count }
         XCTAssertEqual(count(.general), 19)
-        XCTAssertEqual(count(.homeLibraries), 31)
+        XCTAssertEqual(count(.homeLibraries), 32)
         XCTAssertEqual(count(.playback), 12)
         XCTAssertEqual(count(.subtitles), 10)
         XCTAssertEqual(count(.servers), 6)
