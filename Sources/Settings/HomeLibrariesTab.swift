@@ -43,10 +43,11 @@ private struct HomeCard: View {
     }
 }
 
-/// Title / year under posters and Dim watched posters.
+/// Title / year / ratings under posters and Dim watched posters.
 private struct PostersCard: View {
     @AppStorage("posterShowTitle") private var showTitle = true
     @AppStorage("posterShowYear") private var showYear = true
+    @AppStorage(PosterCaption.ratingsKey) private var showRatings = true
     @AppStorage(WatchedDim.key) private var dimWatched = true
 
     var body: some View {
@@ -55,6 +56,7 @@ private struct PostersCard: View {
                 HStack(spacing: Glass3DTokens.Space.m) {
                     Toggle("Title", isOn: $showTitle)
                     Toggle("Year", isOn: $showYear)
+                    Toggle("Ratings", isOn: $showRatings)
                 }
             }.settingsAnchor("posterLabels")
             PrefRow(label: "Watched", hint: "The ✓ shows it either way") { Toggle("Dim watched posters", isOn: $dimWatched) }
@@ -83,6 +85,7 @@ private struct HomeExtrasCard: View {
     @AppStorage("posterLabelAlign") private var labelAlign = "center"
     @AppStorage("posterShowTitle") private var showTitle = true
     @AppStorage("posterShowYear") private var showYear = true
+    @AppStorage(PosterCaption.ratingsKey) private var showRatings = true
 
     var body: some View {
         PrefSection(title: "Home extras") {
@@ -92,8 +95,8 @@ private struct HomeExtrasCard: View {
                 .settingsAnchor("bannerRefresh")
             PrefRow(label: "Other sections", hint: "The Home rows after Continue Watching") { menuPicker($homeLayout, [("row", "Rows"), ("grid", "Grid")]) }
                 .settingsAnchor("homeLayout")
-            PrefRow(label: "Caption alignment", hint: "Title and year under posters") { menuPicker($labelAlign, [("center", "Centered"), ("left", "Left")]) }
-                .disabled(!showTitle && !showYear).settingsAnchor("labelAlign")
+            PrefRow(label: "Caption alignment", hint: "Title, year and ratings under posters") { menuPicker($labelAlign, [("center", "Centered"), ("left", "Left")]) }
+                .disabled(!showTitle && !showYear && !showRatings).settingsAnchor("labelAlign")
         }
     }
 }

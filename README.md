@@ -49,7 +49,7 @@ Cove keeps itself up to date. It checks at launch and shows a **Software Update*
 ### Libraries and pages
 - **Pages show at once:** Cove keeps the last list of Home and each library on your Mac, shows it right away and updates it in the background.
 - Grid or list, sort and filters with an A–Z bar, **Group by Collection**, and **saved views** (save a library's filters and sort as its own tab).
-- **Posters:** ♡ (favourite) and ✓ (watched) are buttons; with Trakt connected, ★ shows your rating. Watched posters can be dimmed.
+- **Posters:** ♡ (favourite) and ✓ (watched) are buttons; with Trakt connected, ★ shows your rating. The IMDb or TMDB rating and the 🍅 score stand next to the year. Watched posters can be dimmed.
 - **Film, series and collection pages:** a plain info line (year, age rating, length, picture quality), one ratings line (IMDb or TMDB, 🍅 and your ★), and **Cast & Crew** in two rows: Director and Writers, then Cast.
 - **Series:** a season deck or dropdown, episode cards or a list, **Show all / Hide watched**. Play continues after the episode you watched last.
 - **Rewatch** a series or collection from **⋯ → Watch** (marks everything unwatched and starts from the beginning), or mark a whole series or collection watched or unwatched.
