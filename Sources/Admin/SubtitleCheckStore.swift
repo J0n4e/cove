@@ -16,6 +16,12 @@ final class SubtitleCheckStore: ObservableObject {
         var seen: [String]? = nil
         var total: Int? = nil
         var stopped: Bool { seen != nil }
+        /// Rows of the check before that this one hasn't read again
+        var older: Int {
+            guard let seen else { return 0 }
+            let read = Set(seen)
+            return rows.filter { !read.contains($0.id) }.count
+        }
     }
 
     @Published private(set) var saved: Saved?

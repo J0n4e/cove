@@ -40,7 +40,7 @@ final class V11814Tests: XCTestCase {
 
     func testSubtitleSourceLabels() {
         XCTAssertEqual(Glass3DTrackLabel.sourcedSubtitles([sub(6, "srt", ext: true)]), ["Romanian · SRT (file)"])
-        XCTAssertEqual(Glass3DTrackLabel.sourcedSubtitles([sub(4, "subrip", ext: false)]), ["Romanian · SubRip (embedded)"])
+        XCTAssertEqual(Glass3DTrackLabel.sourcedSubtitles([sub(4, "subrip", ext: false)]), ["Romanian · SRT (embedded)"])
         XCTAssertEqual(Glass3DTrackLabel.sourcedSubtitles([sub(3, "PGSSUB", ext: false, display: "English (PGSSUB)")]),
                        ["English · PGS (embedded)"])
         XCTAssertEqual(Glass3DTrackLabel.sourcedSubtitles([sub(2, "subrip", ext: true, display: "Romanian External (SUBRIP)")]),

@@ -430,7 +430,7 @@ struct ClassicResumeCard: View {
         .reportsThumbnailInnerHover()
     }
 
-    /// The picture with Play, the Resume ring and its ✕. In parts: as one expression it was too much for the compiler.
+    /// The picture with Play, and the Resume ring. In parts: as one expression it was too much for the compiler.
     private var picture: some View {
         Color.clear.frame(minWidth: 0, maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
@@ -441,7 +441,7 @@ struct ClassicResumeCard: View {
             }
             .clipped()
             // How far you got: glow line along the bottom, Resume ring bottom-right
-            .overlay { ThumbnailProgress(fraction: progress, resumeAt: emby.resumeAt(item), onResume: resume, onClear: clearResume) }
+            .overlay { ThumbnailProgress(fraction: progress, resumeAt: emby.resumeAt(item), onResume: resume) }
             // Play button: from the beginning when partly watched; clicking anywhere else on the card opens the page
             .overlay { if hover { centrePlay } }
             .clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card, style: .continuous))
@@ -454,8 +454,11 @@ struct ClassicResumeCard: View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
             Text(item.heroTitle).cvFont(14, weight: .semibold).foregroundColor(Glass3DTokens.Grey.primary)
                 .lineLimit(1).truncationMode(.tail)
-            Text(subtitle.isEmpty ? " " : subtitle).cvFont(12, weight: .regular).foregroundColor(Glass3DTokens.Grey.secondary)
-                .lineLimit(1).truncationMode(.tail)
+            HStack(spacing: Glass3DTokens.Space.s) {
+                Text(subtitle.isEmpty ? " " : subtitle).cvFont(12, weight: .regular).foregroundColor(Glass3DTokens.Grey.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+                if hasProgress { ClearResumeSlot(shown: hover, action: clearResume) }   // right after "27m left" (owner)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 

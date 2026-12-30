@@ -49,7 +49,8 @@ struct ServerSubtitlesTab: View {
                 }
             } else {
                 HStack {
-                    if let s = store.saved { Text(summary(s)).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary) }
+                    if let s = store.saved { Text(summary(s)).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
+                        .fixedSize(horizontal: false, vertical: true) }
                     Spacer()
                     if store.saved?.stopped == true {
                         Button("Start over") { store.start(emby) }.buttonStyle(GlassButtonStyle(.secondary))
@@ -73,8 +74,9 @@ struct ServerSubtitlesTab: View {
 
     private func summary(_ s: SubtitleCheckStore.Saved) -> String {
         (s.stopped ? "Stopped at \(s.checked) of \(s.total ?? s.checked) files" : "\(s.checked) files checked")
-            + " on \(s.date.formatted(date: .abbreviated, time: .shortened)), \(s.rows.count) to look at"
-            + (s.unread > 0 ? ", \(s.unread) couldn't be read" : "")
+            + " on \(s.date.formatted(date: .abbreviated, time: .shortened))"
+            + (s.unread > 0 ? ", \(s.unread) couldn't be read" : "") + ". \(s.rows.count) to look at"
+            + (s.older > 0 ? ", including older results not checked again yet." : ".")
     }
 
     private var filters: some View {
