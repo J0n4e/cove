@@ -47,7 +47,8 @@ final class ShowSubtitlesTests: XCTestCase {
     func testMenuShowsItsFirstHeader() {
         // A show's ⋯ menu: Watch (3), Admin (7), Danger zone (1) with their headers
         let h = DropdownHeight.list(rows: 14, headers: [0, 4, 12], window: 900)
-        XCTAssertEqual(h, 11 * 30 + 22 + 28 + 28 + 12, accuracy: 0.01)
+        // 11 rows of 30, headers 22 + 28 + 28, 12 around
+        XCTAssertEqual(h, 420, accuracy: 0.01)
         XCTAssertLessThanOrEqual(DropdownHeight.list(rows: 14, headers: [0, 4, 12], window: 380), 380)
         XCTAssertEqual(DropdownHeight.list(rows: 40, headers: [], window: 900), 372, "plain long lists scroll")
         XCTAssertEqual(DropdownHeight.list(rows: 3, headers: [], window: 900), 102, accuracy: 0.01)
