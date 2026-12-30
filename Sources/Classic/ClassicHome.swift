@@ -418,42 +418,54 @@ struct ClassicResumeCard: View {
     /// The card keeps its old outer width (260); the picture sits inside the glass panel (padding s + 2 pt room)
     static let cardWidth: CGFloat = 260
 
+    func clearResume() { emby.clearResume(item) }
+
+    private var centrePlay: some View {
+        let tip: String? = ProgressStyle.centreTip(hasProgress: hasProgress)
+        return Button(action: playCentre) {
+            Label("Play", systemImage: "play.fill").classicGlassPill(size: 46)
+        }.buttonStyle(.plainHand)
+        .tip(tip ?? "")
+        .accessibilityLabel(tip ?? "Play")
+        .reportsThumbnailInnerHover()
+    }
+
+    /// The picture with Play, the Resume ring and its ✕. In parts: as one expression it was too much for the compiler.
+    private var picture: some View {
+        Color.clear.frame(minWidth: 0, maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                CachedImage(url: imageURL) { p in
+                    p.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: { Color(white: 0.15) }
+                .modifier(ZoomInsideOnHover())   // zooms inside its frame on hover, the card keeps its size
+            }
+            .clipped()
+            // How far you got: glow line along the bottom, Resume ring bottom-right
+            .overlay { ThumbnailProgress(fraction: progress, resumeAt: emby.resumeAt(item), onResume: resume, onClear: clearResume) }
+            // Play button: from the beginning when partly watched; clicking anywhere else on the card opens the page
+            .overlay { if hover { centrePlay } }
+            .clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card, style: .continuous))
+            .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.card, accent: Theme.accent(accentName)))   // the card's edge lights instead
+            .classicHoverLift(lift: false)   // no lift out of the card; passes the hover down for the zoom
+    }
+
+    private var caption: some View {
+        // Under the picture: bold title, then one grey line
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+            Text(item.heroTitle).cvFont(14, weight: .semibold).foregroundColor(Glass3DTokens.Grey.primary)
+                .lineLimit(1).truncationMode(.tail)
+            Text(subtitle.isEmpty ? " " : subtitle).cvFont(12, weight: .regular).foregroundColor(Glass3DTokens.Grey.secondary)
+                .lineLimit(1).truncationMode(.tail)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         Group {
             // Same card as the series page's episode grid (owner): glass panel with big corners, the picture with its
             // own rounded corners, and ALL text under the picture. On the picture: only Play (hover) and the Resume ring.
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                Color.clear.frame(minWidth: 0, maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay {
-                        CachedImage(url: imageURL) { p in
-                            p.resizable().aspectRatio(contentMode: .fill)
-                        } placeholder: { Color(white: 0.15) }
-                        .modifier(ZoomInsideOnHover())   // zooms inside its frame on hover, the card keeps its size
-                    }
-                    .clipped()
-                    // How far you got: glow line along the bottom, Resume ring bottom-right
-                    .overlay { ThumbnailProgress(fraction: progress, resumeAt: emby.resumeAt(item), onResume: resume, onClear: { emby.clearResume(item) }) }
-                    // Play button: from the beginning when partly watched; clicking anywhere else on the card opens the page
-                    .overlay {
-                        if hover {
-                            Button(action: playCentre) {
-                                Label("Play", systemImage: "play.fill").classicGlassPill(size: 46)
-                            }.buttonStyle(.plainHand)
-                            .tip(ProgressStyle.centreTip(hasProgress: hasProgress) ?? "")
-                            .accessibilityLabel(ProgressStyle.centreTip(hasProgress: hasProgress) ?? "Play")
-                            .reportsThumbnailInnerHover()
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card, style: .continuous))
-                    .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.card, accent: Theme.accent(accentName)))   // the card's edge lights instead
-                    .classicHoverLift(lift: false)   // no lift out of the card; passes the hover down for the zoom
-                // Under the picture: bold title, then one grey line
-                VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
-                    Text(item.heroTitle).cvFont(14, weight: .semibold).foregroundColor(Glass3DTokens.Grey.primary)
-                        .lineLimit(1).truncationMode(.tail)
-                    Text(subtitle.isEmpty ? " " : subtitle).cvFont(12, weight: .regular).foregroundColor(Glass3DTokens.Grey.secondary)
-                        .lineLimit(1).truncationMode(.tail)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                picture
+                caption
             }
             .modifier(EpisodeGridPanel(active: true))
             .frame(width: Self.cardWidth, alignment: .leading)
@@ -473,7 +485,7 @@ struct ClassicResumeCard: View {
             .accessibilityValue(subtitle)
             .accessibilityAction { openPage() }
             .accessibilityAction(named: "Resume") { resume() }
-            .accessibilityAction(named: "Clear resume point") { emby.clearResume(item) }
+            .accessibilityAction(named: "Clear resume point") { clearResume() }
             .accessibilityAction(named: "Play from the beginning") { playCentre() }
             .accessibilityLabel(item.isEpisode ? "\(item.heroTitle) — \(item.Name)" : item.Name)   // no tooltip on these cards
         }
