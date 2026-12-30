@@ -105,6 +105,8 @@ final class RepairQueue: ObservableObject {
 
     func job(_ id: UUID) -> RepairJob? { jobs.first { $0.id == id } }
     func job(key: String) -> RepairJob? { jobs.last { $0.key == key } }
+    /// A repair of this title is running or waits for Save.
+    func unsaved(server: String, itemId: String) -> Bool { jobs(server: server, itemId: itemId).contains { $0.isRunning || $0.isReady } }
     func jobs(server: String, itemId: String) -> [RepairJob] {
         jobs.filter { $0.server.lowercased() == server.lowercased() && $0.itemId == itemId }
     }

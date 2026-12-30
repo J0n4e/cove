@@ -266,6 +266,7 @@ enum HelpTopics {
                   sections: [
                     HelpSection(heading: "Buttons", blocks: [
                         .bullets(["Play starts from the beginning. Resume (↻ with a time) goes on where you stopped.",
+                                  "✕ after the remaining time clears the resume point, for example after a short test. It is also above the Resume ring on Continue Watching and episode pictures, while the mouse is on them. Watched, your rating, Favorites and the history stay; Undo brings the resume point back.",
                                   "On a show's page, Play picks the episode you're in the middle of (also when you're re-watching one you'd already watched), otherwise the episode after the one you watched most recently (not the furthest one), otherwise the next episode to watch.",
                                   "⋯ on a show or collection → Rewatch series… / Rewatch collection… (point at it to see the full name) marks every episode or film as unwatched (after you confirm) and starts again from the first episode or film. Mark whole series as unwatched / watched is there too. Your watch history, statistics and Trakt stay unchanged.",
                                   "Trailer plays the trailer, when the server has one.",
@@ -604,13 +605,13 @@ enum HelpTopics {
                         .place("Manage server… → Libraries → Options… / Scan library / Refresh metadata…"),
                     ]),
                     HelpSection(heading: "Subtitle check", blocks: [
-                        .text("Check reads the Romanian text subtitles next to your films and episodes and lists the ones that need attention. It changes nothing: Open… shows the title's Subtitles window, where you decide. After a repair or delete there, that title is checked again."),
+                        .text("Check reads the Romanian text subtitles next to your films and episodes and lists the ones that need attention. It changes nothing: Open… shows the title's Subtitles window, where you decide. After a repair or delete there, that title is checked again. You can do this while the check is still running."),
                         .bullets(["Wrong letters: some characters are damaged.",
                                   "Maybe another film: the subtitle goes on after the video ends, or its times and names don't fit another subtitle file of the same video. The other file can be the wrong one, so check both before you delete one.",
                                   "Not Romanian: the file is marked as Romanian, but the text isn't.",
                                   "No diacritics: ă, â, î, ș and ț are missing.",
                                   "Old encoding: the letters are right, but the file isn't UTF-8."]),
-                        .text("A big library takes a few minutes. You can close the window; the check waits while someone is watching. Subtitles inside a video aren't checked, because the server would have to read every film completely. A subtitle of another film can only be noticed when it is too long, or when the video has a second subtitle file to compare with."),
+                        .text("A big library takes a few minutes. You can close the window; the check waits while someone is watching. Stop keeps what was found so far: Continue goes on from there, Start over reads every file again. Subtitles inside a video aren't checked, because the server would have to read every film completely. A subtitle of another film can only be noticed when it is too long, or when the video has a second subtitle file to compare with."),
                         .place("Manage server… → Subtitles → Check"),
                     ]),
                     HelpSection(heading: "Weekly rating refresh", blocks: [

@@ -182,6 +182,7 @@ final class SubtitleRepairModel: ObservableObject {
     }
 
     var busy: Bool { busyBackup != nil }
+    var unsaved: Bool { host.map { RepairQueue.shared.unsaved(server: server, itemId: $0.item.id) } ?? false }
 
     private var server: String { host?.emby.server ?? "" }
 
@@ -650,7 +651,7 @@ struct SubtitleRepairRowBadges: View {
                           : "Almost no ă â î ș ț in this Romanian subtitle. Repair can add them.")
             }
             if let b = repair.backup(for: sub) {
-                Text(RepairMethod.badge(b.method)).cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
+                Text(RepairMethod.badge(b.method, unsaved: repair.unsaved)).cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
             }
             // A repair runs while its panel is closed: a small ring with its progress
             if let j = repair.job(for: sub), j.isRunning, repair.host?.open != .repair(sub.id) {
@@ -887,7 +888,7 @@ private struct SubtitleRepairBackupRow: View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
             HStack(spacing: Glass3DTokens.Space.s) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(RepairMethod.badge(backup.method) + ": " + backup.label(model.languageName(backup.code2))).cvFont(12)
+                    Text(RepairMethod.badge(backup.method, unsaved: repair.unsaved) + ": " + backup.label(model.languageName(backup.code2))).cvFont(12)
                     Text(backup.fileName + " \u{00B7} " + backup.created.formatted(date: .abbreviated, time: .shortened))
                         .cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
                 }

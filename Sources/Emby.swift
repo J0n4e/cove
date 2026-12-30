@@ -472,7 +472,14 @@ final class Emby: ObservableObject {
     /// Goes up once the server has taken a favorite change, so the Favorites page can reload what it shows
     @Published var favRevision = 0
     /// Short confirmation shown at the bottom of the window ("Added … to Favorites")
-    struct Toast: Equatable { let id = UUID(); let text: String; let icon: String }
+    struct Toast: Equatable { let id = UUID(); let text: String; let icon: String; var undo: ToastUndo? = nil }
+    /// The message's Undo button
+    struct ToastUndo: Equatable {
+        let id = UUID()
+        let action: @MainActor () -> Void
+        init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+        nonisolated static func == (a: ToastUndo, b: ToastUndo) -> Bool { a.id == b.id }
+    }
     var toast: Toast? {
         get { toasts.toast }
         set { toasts.toast = newValue }

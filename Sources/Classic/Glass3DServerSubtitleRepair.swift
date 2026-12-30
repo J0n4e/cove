@@ -325,7 +325,7 @@ struct ServerSubtitleRepairBackupsSection: View {
                 ForEach(files.backups, id: \.key) { b in
                     HStack(spacing: Glass3DTokens.Space.s) {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(RepairMethod.badge(b.method) + ": " + (SubtitleFilesAPI.languageName(b.code2) ?? b.code2.uppercased())).cvFont(12)
+                            Text(RepairMethod.badge(b.method, unsaved: RepairQueue.shared.unsaved(server: files.emby.server, itemId: files.item.id)) + ": " + (SubtitleFilesAPI.languageName(b.code2) ?? b.code2.uppercased())).cvFont(12)
                             Text(b.fileName + " \u{00B7} " + b.created.formatted(date: .abbreviated, time: .shortened))
                                 .cvFont(11).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1).truncationMode(.middle)
                         }

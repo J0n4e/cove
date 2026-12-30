@@ -418,64 +418,98 @@ struct ClassicResumeCard: View {
     /// The card keeps its old outer width (260); the picture sits inside the glass panel (padding s + 2 pt room)
     static let cardWidth: CGFloat = 260
 
-    var body: some View {
-        Group {
-            // Same card as the series page's episode grid (owner): glass panel with big corners, the picture with its
-            // own rounded corners, and ALL text under the picture. On the picture: only Play (hover) and the Resume ring.
-            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                Color.clear.frame(minWidth: 0, maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay {
-                        CachedImage(url: imageURL) { p in
-                            p.resizable().aspectRatio(contentMode: .fill)
-                        } placeholder: { Color(white: 0.15) }
-                        .modifier(ZoomInsideOnHover())   // zooms inside its frame on hover, the card keeps its size
-                    }
-                    .clipped()
-                    // How far you got: glow line along the bottom, Resume ring bottom-right
-                    .overlay { ThumbnailProgress(fraction: progress, resumeAt: emby.resumeAt(item), onResume: resume) }
-                    // Play button: from the beginning when partly watched; clicking anywhere else on the card opens the page
-                    .overlay {
-                        if hover {
-                            Button(action: playCentre) {
-                                Label("Play", systemImage: "play.fill").classicGlassPill(size: 46)
-                            }.buttonStyle(.plainHand)
-                            .tip(ProgressStyle.centreTip(hasProgress: hasProgress) ?? "")
-                            .accessibilityLabel(ProgressStyle.centreTip(hasProgress: hasProgress) ?? "Play")
-                            .reportsThumbnailInnerHover()
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card, style: .continuous))
-                    .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.card, accent: Theme.accent(accentName)))   // the card's edge lights instead
-                    .classicHoverLift(lift: false)   // no lift out of the card; passes the hover down for the zoom
-                // Under the picture: bold title, then one grey line
-                VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
-                    Text(item.heroTitle).cvFont(14, weight: .semibold).foregroundColor(Glass3DTokens.Grey.primary)
-                        .lineLimit(1).truncationMode(.tail)
-                    Text(subtitle.isEmpty ? " " : subtitle).cvFont(12, weight: .regular).foregroundColor(Glass3DTokens.Grey.secondary)
-                        .lineLimit(1).truncationMode(.tail)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+    func clearResume() { emby.clearResume(item) }
+
+    private var centrePlay: some View {
+        let tip: String? = ProgressStyle.centreTip(hasProgress: hasProgress)
+        return Button(action: playCentre) {
+            Label("Play", systemImage: "play.fill").classicGlassPill(size: 46)
+        }.buttonStyle(.plainHand)
+        .tip(tip ?? "")
+        .accessibilityLabel(tip ?? "Play")
+        .reportsThumbnailInnerHover()
+    }
+
+    /// The picture with Play, the Resume ring and its ✕. In parts: as one expression it was too much for the compiler.
+    private var picture: some View {
+        Color.clear.frame(minWidth: 0, maxWidth: .infinity).aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                CachedImage(url: imageURL) { p in
+                    p.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: { Color(white: 0.15) }
+                .modifier(ZoomInsideOnHover())   // zooms inside its frame on hover, the card keeps its size
             }
-            .modifier(EpisodeGridPanel(active: true))
-            .frame(width: Self.cardWidth, alignment: .leading)
-            .contentShape(Rectangle())
-            .scrollHover($hover)
-            .onChange(of: hover) { _, h in onPlay = ThumbnailHover.innerAfterCardHover(h, inner: onPlay) }   // the controls go with the hover
-            // Play and the Resume ring share one flag: on either, only that control glows, not the card
-            .modifier(ThumbnailInnerHoverScope(flag: $onPlay, value: onPlay))
-            .onTapGesture { openPage() }.handCursor()
-            // Keyboard and VoiceOver: one element that opens the page (Return), with Resume as an action; the
-            // Resume button itself only shows under the pointer
+            .clipped()
+            // How far you got: glow line along the bottom, Resume ring bottom-right
+            .overlay { ThumbnailProgress(fraction: progress, resumeAt: emby.resumeAt(item), onResume: resume, onClear: clearResume) }
+            // Play button: from the beginning when partly watched; clicking anywhere else on the card opens the page
+            .overlay { if hover { centrePlay } }
+            .clipShape(RoundedRectangle(cornerRadius: Glass3DTokens.Radius.card, style: .continuous))
+            .modifier(ClassicLightCard(radius: Glass3DTokens.Radius.card, accent: Theme.accent(accentName)))   // the card's edge lights instead
+            .classicHoverLift(lift: false)   // no lift out of the card; passes the hover down for the zoom
+    }
+
+    private var caption: some View {
+        // Under the picture: bold title, then one grey line
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
+            Text(item.heroTitle).cvFont(14, weight: .semibold).foregroundColor(Glass3DTokens.Grey.primary)
+                .lineLimit(1).truncationMode(.tail)
+            Text(subtitle.isEmpty ? " " : subtitle).cvFont(12, weight: .regular).foregroundColor(Glass3DTokens.Grey.secondary)
+                .lineLimit(1).truncationMode(.tail)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The glass card with its hover and click
+    private var card: some View {
+        // Same card as the series page's episode grid (owner): glass panel with big corners, the picture with its
+        // own rounded corners, and ALL text under the picture. On the picture: only Play (hover) and the Resume ring.
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            picture
+            caption
+        }
+        .modifier(EpisodeGridPanel(active: true))
+        .frame(width: Self.cardWidth, alignment: .leading)
+        .contentShape(Rectangle())
+        .scrollHover($hover)
+        .onChange(of: hover) { _, h in onPlay = ThumbnailHover.innerAfterCardHover(h, inner: onPlay) }   // the controls go with the hover
+        // Play and the Resume ring share one flag: on either, only that control glows, not the card
+        .modifier(ThumbnailInnerHoverScope(flag: $onPlay, value: onPlay))
+        .onTapGesture { openPage() }.handCursor()
+    }
+
+    /// Keyboard: Return opens the page
+    private var keyCard: some View {
+        card
             .focusable()
             .focusEffectDisabled()   // no blue macOS focus ring after a click
             .onKeyPress(.return) { openPage(); return .handled }
+    }
+
+    private var spokenName: String { item.isEpisode ? item.heroTitle + " \u{2014} " + item.Name : item.Name }
+
+    // VoiceOver: one element that opens the page, with Resume as an action; the Resume button itself only shows
+    // under the pointer
+    var body: some View {
+        keyCard
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(spokenName)   // no tooltip on these cards
             .accessibilityValue(subtitle)
             .accessibilityAction { openPage() }
-            .accessibilityAction(named: "Resume") { resume() }
-            .accessibilityAction(named: "Play from the beginning") { playCentre() }
-            .accessibilityLabel(item.isEpisode ? "\(item.heroTitle) — \(item.Name)" : item.Name)   // no tooltip on these cards
-        }
+            .modifier(ResumeCardActions(resume: resume, clear: clearResume, fromStart: playCentre))
+    }
+}
+
+/// The card's named VoiceOver actions.
+private struct ResumeCardActions: ViewModifier {
+    let resume: () -> Void
+    let clear: () -> Void
+    let fromStart: () -> Void
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: Text("Resume"), resume)
+            .accessibilityAction(named: Text("Clear resume point"), clear)
+            .accessibilityAction(named: Text("Play from the beginning"), fromStart)
     }
 }
 

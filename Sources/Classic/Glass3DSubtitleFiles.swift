@@ -121,7 +121,7 @@ private struct ServerSubtitleFileRow: View {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
                     Text(file.fileName).cvFont(13, weight: .semibold).lineLimit(1).truncationMode(.middle).help(file.path)
                     if let b = RepairBackupStore.serverBackup(for: file.path, in: files.backups) {
-                        Text(RepairMethod.badge(b.method)).cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
+                        Text(RepairMethod.badge(b.method, unsaved: RepairQueue.shared.unsaved(server: files.emby.server, itemId: files.item.id))).cvFont(10, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
                     }
                     // LANGUAGE · FORMAT · EXTERNAL (+ HI / FORCED) as chips (owner, beta 6)
                     HStack(spacing: Glass3DTokens.Space.xs) {

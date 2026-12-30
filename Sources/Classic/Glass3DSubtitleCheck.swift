@@ -25,7 +25,7 @@ struct ServerSubtitlesTab: View {
                 if !store.rows.isEmpty { filters }
                 if let e = openError { Text(e).cvFont(12).foregroundColor(Glass3DTokens.Status.warning) }
                 ForEach(shown) { row($0) }
-                if store.rows.isEmpty, !store.running, store.saved != nil {
+                if store.rows.isEmpty, !store.running, let s = store.saved, !s.stopped {
                     EmptyState(symbol: "checkmark.circle", title: "No problems found.")
                 } else if shown.isEmpty, !store.rows.isEmpty {
                     EmptyState(symbol: "line.3.horizontal.decrease.circle", title: "Nothing matches.")
@@ -51,7 +51,14 @@ struct ServerSubtitlesTab: View {
                 HStack {
                     if let s = store.saved { Text(summary(s)).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary) }
                     Spacer()
-                    Button(store.saved == nil ? "Check" : "Check again") { store.start(emby) }.buttonStyle(GlassButtonStyle(.primary))
+                    if store.saved?.stopped == true {
+                        Button("Start over") { store.start(emby) }.buttonStyle(GlassButtonStyle(.secondary))
+                            .help("Read every file again")
+                        Button("Continue") { store.start(emby, resume: true) }.buttonStyle(GlassButtonStyle(.primary))
+                            .help("Go on where the check stopped")
+                    } else {
+                        Button(store.saved == nil ? "Check" : "Check again") { store.start(emby) }.buttonStyle(GlassButtonStyle(.primary))
+                    }
                 }
             }
             if let e = store.error { Text(e).cvFont(12).foregroundColor(Glass3DTokens.Status.warning) }
@@ -61,11 +68,12 @@ struct ServerSubtitlesTab: View {
 
     private var progress: String {
         if store.waiting { return "Waiting: someone is watching. \(store.done) of \(store.total) checked." }
-        return store.total == 0 ? "Reading the list of titles\u{2026}" : "\(store.done) of \(store.total) checked, \(store.found.count) found"
+        return store.total == 0 ? "Reading the list of titles\u{2026}" : "\(store.done) of \(store.total) checked, \(store.found.count) to look at"
     }
 
     private func summary(_ s: SubtitleCheckStore.Saved) -> String {
-        "\(s.checked) files checked on \(s.date.formatted(date: .abbreviated, time: .shortened)), \(s.rows.count) to look at"
+        (s.stopped ? "Stopped at \(s.checked) of \(s.total ?? s.checked) files" : "\(s.checked) files checked")
+            + " on \(s.date.formatted(date: .abbreviated, time: .shortened)), \(s.rows.count) to look at"
             + (s.unread > 0 ? ", \(s.unread) couldn't be read" : "")
     }
 
