@@ -195,8 +195,15 @@ struct ClassicPosterCardFace: View {
     @State private var hover = false
     /// Living card: the poster's own colour for the glow (nil: the accent until it's sampled)
     @State private var glowColour: Color?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var lift: CaptionLift {
+        CaptionLift(zoom: PosterHoverStyle.zoom(living ? .living : .standard, hover: hover, reduceMotion: reduceMotion), living: living)
+    }
     var body: some View {
-        if living { livingBody } else { standardBody }
+        Group {
+            if living { livingBody } else { standardBody }
+        }
+        .modifier(ReportsCaptionLift(lift: lift))   // Discover's reason line under the card
     }
 
     /// Standard poster hover: exactly the look from before the Poster hover setting.
@@ -230,6 +237,7 @@ struct ClassicPosterCardFace: View {
                     }
                     .multilineTextAlignment(centered ? .center : .leading)
                     .frame(width: 150, alignment: centered ? .center : .leading)
+                    .modifier(CaptionDrop(lift: lift, height: 225))   // keeps clear of the raised poster
                 }
             }
             .frame(width: 150, alignment: .leading)
@@ -267,6 +275,7 @@ struct ClassicPosterCardFace: View {
                     }
                     .multilineTextAlignment(centered ? .center : .leading)
                     .frame(width: 150, alignment: centered ? .center : .leading)
+                    .modifier(CaptionDrop(lift: lift, height: 225))   // keeps clear of the raised poster
                 }
             }
             .frame(width: 150, alignment: .leading)

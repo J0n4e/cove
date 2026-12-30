@@ -467,7 +467,7 @@ final class PosterGridFooter: NSView, NSCollectionViewElement {
 /// (`card`) zooms 6 %, its edge brightens and the watched/favorite buttons fade in.
 final class PosterGridCell: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("PosterGridCell")
-    /// The poster part, zoomed on hover: picture, badges and edge (the labels under it stay put)
+    /// The poster part, zoomed on hover: picture, badges and edge (the labels under it move down with its edge)
     private let card = CALayer()
     private let poster = CALayer()
     private let decor = CALayer()
@@ -557,8 +557,8 @@ final class PosterGridCell: NSCollectionViewItem {
             l.mask = hole
         }
         var y = h - ps.height - 6
-        if !nameLabel.isHidden { y -= PosterLook.titleH; nameLabel.frame = CGRect(x: 0, y: y, width: ps.width, height: PosterLook.titleH) }
-        if !year.isHidden { y -= PosterLook.yearH; year.frame = CGRect(x: 0, y: y, width: ps.width, height: PosterLook.yearH) }
+        if !nameLabel.isHidden { y -= PosterLook.titleH; place(nameLabel, CGRect(x: 0, y: y, width: ps.width, height: PosterLook.titleH)) }
+        if !year.isHidden { y -= PosterLook.yearH; place(year, CGRect(x: 0, y: y, width: ps.width, height: PosterLook.yearH)) }
         CATransaction.commit()
         placeBadges()
     }
@@ -759,6 +759,30 @@ final class PosterGridCell: NSCollectionViewItem {
     /// The ambient shadow: always on in Standard; in Living card the hovered poster's colour glow replaces it.
     static func ambientOpacity(living: Bool, hovered: Bool) -> Float { living && hovered ? 0 : 1 }
 
+    /// bounds and position, not frame: the label may be moved down (moveCaption)
+    private func place(_ l: CALayer, _ r: CGRect) {
+        l.bounds = CGRect(origin: .zero, size: r.size)
+        l.position = CGPoint(x: r.midX, y: r.midY)
+    }
+
+    /// The title and the year / ratings line move down with the raised poster's lower edge, with its motion (`like`;
+    /// nil: at once), so it never covers them (CaptionLift.swift).
+    private func moveCaption(zoom: CGFloat, like: CABasicAnimation?) {
+        let to = CATransform3DMakeTranslation(0, -CaptionLift.drop(height: look.size.height, zoom: zoom), 0)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for l in [nameLabel, year] {
+            if let a = like?.copy() as? CABasicAnimation {
+                a.fromValue = NSValue(caTransform3D: l.presentation()?.transform ?? l.transform)
+                a.toValue = NSValue(caTransform3D: to)
+                l.add(a, forKey: "drop")
+            } else {
+                l.removeAnimation(forKey: "drop")
+            }
+            l.transform = to
+        }
+        CATransaction.commit()
+    }
+
     /// Zooms the poster in or out over 0.2 s; going the other way mid-way continues from where it is.
     func setHover(_ on: Bool, animated: Bool = true) {
         if !on { card.sublayers?.first { $0 is PosterShineLayer }?.removeFromSuperlayer() }   // a reused cell keeps no shine
@@ -780,8 +804,10 @@ final class PosterGridCell: NSCollectionViewItem {
             let g = o.copy() as! CABasicAnimation
             g.fromValue = NSNumber(value: glow.presentation()?.opacity ?? glow.opacity)
             card.add(z, forKey: "zoom"); edgeLit.add(o, forKey: "lit"); glow.add(g, forKey: "lit")
+            moveCaption(zoom: zoomNow, like: z)
         } else {
             card.removeAnimation(forKey: "zoom"); edgeLit.removeAnimation(forKey: "lit"); glow.removeAnimation(forKey: "lit")
+            moveCaption(zoom: zoomNow, like: nil)
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         card.transform = zoom; edgeLit.opacity = lit; glow.opacity = lit
@@ -818,9 +844,11 @@ final class PosterGridCell: NSCollectionViewItem {
             a.fromValue = NSNumber(value: ambientShadow.presentation()?.opacity ?? ambientShadow.opacity)
             a.toValue = NSNumber(value: PosterGridCell.ambientOpacity(living: true, hovered: on))
             card.add(z, forKey: "zoom"); edgeLit.add(o, forKey: "lit"); glow.add(g, forKey: "lit")
+            moveCaption(zoom: s, like: z)
             ambientShadow.add(a, forKey: "lit")
         } else {
             card.removeAnimation(forKey: "zoom"); edgeLit.removeAnimation(forKey: "lit"); glow.removeAnimation(forKey: "lit")
+            moveCaption(zoom: s, like: nil)
             ambientShadow.removeAnimation(forKey: "lit")
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)

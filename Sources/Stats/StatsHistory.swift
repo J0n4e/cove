@@ -79,6 +79,9 @@ private struct StatsHistoryTile: View {
     let card: StatsHistoryCard
     @State private var posterId: String?
     @State private var hover = false
+    /// The tiles are 150 to 180 pt wide, 2:3; the middle is close enough for the few points the text moves
+    private static let posterHeight: CGFloat = 247
+    private var lift: CaptionLift { CaptionLift(zoom: hover ? PosterBadgeHit.zoom : 1) }
 
     var body: some View {
         let play = card.play
@@ -104,8 +107,10 @@ private struct StatsHistoryTile: View {
                     .modifier(HoverLift(hover: hover))
                 Text(play.displayTitle).cvFont(Glass3DTokens.Text.meta + 1).lineLimit(2)
                     .modifier(Glass3DReadableText())
+                    .modifier(CaptionDrop(lift: lift, height: Self.posterHeight))
                 Text(StatsHistoryText.caption(card)).cvFont(Glass3DTokens.Text.meta - 1) { $0.monospacedDigit() }
                     .foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
+                    .modifier(CaptionDrop(lift: lift, height: Self.posterHeight))
             }
             .contentShape(Rectangle())
         }

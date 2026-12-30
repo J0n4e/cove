@@ -609,7 +609,8 @@ struct ClassicDetailView: View {
                 // v1.19.0: ♡ / ✓ badge buttons as on posters (✓ marks the whole season; shows the unwatched count)
                 .itemBadges(sItem, .season, children: model.episodes(inSeason: n), unwatched: model.unwatched(n) ?? 0)
                 Text(title).cvFont(13, weight: .regular).foregroundColor(selected ? .primary : .secondary)
-            }.contentShape(Rectangle())
+                    .modifier(CaptionFollowsLift(height: 255))
+            }.modifier(CaptionLiftScope()).contentShape(Rectangle())
         }.buttonStyle(.plainHand)
     }
 
@@ -804,8 +805,10 @@ struct ClassicDetailView: View {
                     episodeGridText(ep)
                 } else if showEpDesc {
                     Text(ep.Overview ?? "").cvFont(10, weight: .regular).foregroundColor(.secondary).lineLimit(2)
+                        .modifier(CaptionFollowsLift(height: 169))   // 300 pt wide, 16:9
                 }
             }
+            .modifier(CaptionLiftScope())
             .modifier(EpisodeGridPanel(active: grid))
             .contentShape(Rectangle())
         }.handCursor()

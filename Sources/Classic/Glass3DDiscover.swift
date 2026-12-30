@@ -252,7 +252,9 @@ struct DiscoverPosterCard: View {
             Text(reason).cvFont(10, weight: .regular).foregroundColor(Glass3DTokens.Grey.secondary).lineLimit(1)
                 .frame(width: DiscoverCardLayout.posterWidth, alignment: labelAlign == "center" ? .center : .leading)
                 .help(reason)
+                .modifier(CaptionFollowsLift(height: 225))
         }
+        .modifier(CaptionLiftScope())
         .scrollHover($hover)
         .animation(Glass3DTokens.Motion.fast, value: hover)
     }
