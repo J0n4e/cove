@@ -151,8 +151,8 @@ struct ClassicFavPersonCard: View {
                                            tracksHover: true))   // the posters' light glass edge, and their glow
                 .modifier(HoverPersonHeart(id: p.id, name: p.Name))
                 .classicHoverLift()
-                Text(p.Name).cvFont(12, weight: .semibold).lineLimit(1)
-            }.frame(width: 150)
+                Text(p.Name).cvFont(12, weight: .semibold).lineLimit(1).modifier(CaptionFollowsLift(height: 225))
+            }.frame(width: 150).modifier(CaptionLiftScope())
         }.buttonStyle(.plainHand)
     }
 }

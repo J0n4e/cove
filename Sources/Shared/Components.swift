@@ -698,7 +698,9 @@ struct SelfHoverLift: ViewModifier {
                     } else { icon }
                 }
             }
-            .modifier(HoverLift(hover: lift && hover)).environment(\.cardHover, hover).scrollHover($hover)
+            .modifier(HoverLift(hover: lift && hover))
+            .modifier(ReportsCaptionLift(lift: CaptionLift(zoom: lift && hover ? PosterBadgeHit.zoom : 1)))
+            .environment(\.cardHover, hover).scrollHover($hover)
             .onChange(of: hover) { _, h in inner = ThumbnailHover.innerAfterCardHover(h, inner: inner) }
         // Only cards with a play button own the flag (a plain lift inside another card keeps that card's flag)
         if play > 0 { lifted.modifier(ThumbnailInnerHoverScope(flag: $inner, value: inner)) } else { lifted }

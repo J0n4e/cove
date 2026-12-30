@@ -38,6 +38,30 @@ final class LivingCardHoverTests: XCTestCase {
         XCTAssertEqual(PosterHoverStyle.zoom(.living, hover: false, reduceMotion: false), 1)
     }
 
+    // MARK: The text under a raised card
+
+    func testCaptionMovesDownWithTheCardsEdge() {
+        XCTAssertEqual(CaptionLift.drop(height: 225, zoom: 1), 0)
+        XCTAssertEqual(CaptionLift.drop(height: 225, zoom: 1.06), 6.75, accuracy: 0.001)
+        XCTAssertEqual(CaptionLift.drop(height: 225, zoom: 1.08), 9, accuracy: 0.001)
+        XCTAssertEqual(CaptionLift.drop(height: 225, zoom: 0.9), 0)
+        // The library's next row starts a gutter below the text
+        XCTAssertLessThan(CaptionLift.drop(height: 225, zoom: Glass3DTokens.LivingCard.scale), Glass3DTokens.Space.posterGutter)
+    }
+
+    func testEveryRaisedCardWithTextBelowMovesIt() throws {
+        let grid = try source("Sources/PosterGrid.swift")
+        for call in ["moveCaption(zoom: zoomNow, like: z)", "moveCaption(zoom: zoomNow, like: nil)",
+                     "moveCaption(zoom: s, like: z)", "moveCaption(zoom: s, like: nil)"] {
+            XCTAssertTrue(grid.contains(call), call)
+        }
+        for f in ["ClassicComponents", "Glass3DDiscover", "ClassicSearch", "ClassicFavorites", "ClassicDetail"] {
+            let s = try source("Sources/Classic/\(f).swift")
+            XCTAssertTrue(s.contains("CaptionDrop(") || s.contains("CaptionFollowsLift("), f)
+        }
+        XCTAssertTrue(try source("Sources/Stats/StatsHistory.swift").contains("CaptionDrop("))
+    }
+
     // MARK: Neighbour dimming
 
     func testDimOnlyOnNonHoveredCards() {

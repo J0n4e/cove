@@ -106,7 +106,8 @@ struct ClassicSearchView: View {
                                 .modifier(HoverPersonHeart(id: p.Id, name: p.Name))
                                 .classicHoverLift()
                                 Text(p.Name).cvFont(12, weight: .semibold).lineLimit(2).multilineTextAlignment(.center)
-                            }.frame(width: 150)
+                                    .modifier(CaptionFollowsLift(height: 225))
+                            }.frame(width: 150).modifier(CaptionLiftScope())
                         }
                         .buttonStyle(.plainHand).accessibilityLabel("Show everything with \(p.Name)")   // no tooltip on actors
                     }
