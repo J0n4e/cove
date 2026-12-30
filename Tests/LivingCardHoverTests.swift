@@ -51,7 +51,10 @@ final class LivingCardHoverTests: XCTestCase {
 
     func testEveryRaisedCardWithTextBelowMovesIt() throws {
         let grid = try source("Sources/PosterGrid.swift")
-        XCTAssertEqual(grid.components(separatedBy: "moveCaption(zoom: ").count - 1, 4, "both styles, animated and at once")
+        for call in ["moveCaption(zoom: zoomNow, like: z)", "moveCaption(zoom: zoomNow, like: nil)",
+                     "moveCaption(zoom: s, like: z)", "moveCaption(zoom: s, like: nil)"] {
+            XCTAssertTrue(grid.contains(call), call)
+        }
         for f in ["ClassicComponents", "Glass3DDiscover", "ClassicSearch", "ClassicFavorites", "ClassicDetail"] {
             let s = try source("Sources/Classic/\(f).swift")
             XCTAssertTrue(s.contains("CaptionDrop(") || s.contains("CaptionFollowsLift("), f)
