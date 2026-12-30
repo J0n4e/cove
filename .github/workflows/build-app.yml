@@ -1,6 +1,7 @@
 name: Build Cove.app
 
-# Pull requests (to Development or main) and pushes to Development/main: unit tests + build check, no secrets.
+# GitHub has few Macs, so each one counts. Pull requests to main (official releases): unit tests + build check, no
+# secrets. Pull requests to Development and pushes to branches run nothing: a beta's tag tests and builds it once.
 # Run workflow (Actions tab): builds an ad-hoc signed test app as a downloadable artifact. No secrets.
 # Push a version tag (git tag v1.16.0 && git push origin v1.16.0): "build-release" tests and builds the app WITHOUT
 # secrets and hands it over as an artifact; "sign" signs it, signs the update zip, attests it and creates a DRAFT
@@ -11,7 +12,7 @@ name: Build Cove.app
 # uses that environment, and it never checks out or runs repository code (the build job lints this). See RELEASING.md.
 on:
   pull_request:
-    branches: [Development, main]
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -19,7 +20,6 @@ on:
         required: false
         default: ''
   push:
-    branches: [main, Development]
     tags: ['v*']
 
 permissions:
@@ -32,7 +32,7 @@ concurrency:
 jobs:
   # Build check and test artifact: never touches a secret.
   build:
-    # Branch pushes run here too; tag pushes are handled by the release job
+    # Tag pushes are handled by the release job
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')
     runs-on: macos-15
     steps:
@@ -104,6 +104,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The job that holds the signing secrets must never run repository code (audit A1)
+      - name: Lint (sign job runs no repo code)
+        run: |
+          JOB=$(awk '/^  sign:/{f=1} f' .github/workflows/build-app.yml)
+          [ -n "$JOB" ] || { echo "::error::sign job not found"; exit 1; }
+          if printf '%s\n' "$JOB" | grep -nE 'swift |make-app\.sh|\./scripts/'; then
+            echo "::error::The sign job must not run swift, make-app.sh or ./scripts/ (it holds the signing secrets)"; exit 1
+          fi
+
       # The Glass3D theme uses the macOS 26 glass and scroll-edge APIs, which need the Xcode 26 SDK
       - name: Select Xcode 26
         run: |
@@ -156,7 +165,7 @@ jobs:
   sign:
     needs: build-release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-15
+    runs-on: ubuntu-24.04   # no Mac needed: rcodesign signs like codesign (checked on macOS, see RELEASING.md)
     environment: release
     permissions:
       contents: write        # create the draft release
@@ -192,44 +201,49 @@ jobs:
 
       - name: Unpack and check version
         run: |
-          mkdir dist
-          ditto -x -k in/Cove-unsigned.zip dist
-          P=dist/Cove.app/Contents/Info.plist
-          ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$P")
-          V=$(/usr/libexec/PlistBuddy -c 'Print :CoveVersion' "$P")
+          mkdir unsigned dist
+          unzip -q in/Cove-unsigned.zip -d unsigned
+          [ "$(ls -A unsigned)" = Cove.app ] || { echo "::error::Unexpected files in the artifact"; ls -A unsigned; exit 1; }
+          plist() { python3 -I -c 'import plistlib,sys; print(plistlib.load(open("unsigned/Cove.app/Contents/Info.plist","rb"))[sys.argv[1]])' "$1"; }
+          ID=$(plist CFBundleIdentifier)
+          V=$(plist CoveVersion)
           [ "$ID" = eu.jonae.cove ] || { echo "::error::Bundle id is '$ID', expected eu.jonae.cove"; exit 1; }
           [ "$V" = "$TAG" ] || { echo "::error::CoveVersion '$V' != tag '$TAG'"; exit 1; }
 
-      # Same as the former scripts/ci-import-cert.sh, inline
-      - name: Import signing certificate
+      # Pinned by checksum: this program gets to see the certificate
+      - name: Get rcodesign
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 -o rc.tgz https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          echo "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002  rc.tgz" | sha256sum -c -
+          mkdir rc; tar -xzf rc.tgz -C rc --strip-components=1
+
+      # As codesign does it in the local build script: hardened runtime, no entitlements. The designated requirement
+      # must name the certificate as "leaf"; rcodesign's own default says "root", which macOS treats as another app.
+      - name: Sign app
         env:
           CODESIGN_P12: ${{ secrets.CODESIGN_P12 }}
           CODESIGN_P12_PASSWORD: ${{ secrets.CODESIGN_P12_PASSWORD }}
         run: |
           set -euo pipefail
-          KC="$RUNNER_TEMP/cove-signing.keychain-db"
-          KP=$(uuidgen)
-          printf '%s' "$CODESIGN_P12" | base64 --decode > "$RUNNER_TEMP/cove.p12"
-          security create-keychain -p "$KP" "$KC"
-          security set-keychain-settings -lut 3600 "$KC"
-          security unlock-keychain -p "$KP" "$KC"
-          security import "$RUNNER_TEMP/cove.p12" -k "$KC" -P "$CODESIGN_P12_PASSWORD" -T /usr/bin/codesign >/dev/null
-          rm -f "$RUNNER_TEMP/cove.p12"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" >/dev/null
-          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          ID=$(security find-identity -p codesigning "$KC" | awk '/^ *[0-9]+\)/ {print $2; exit}')
-          [ -n "$ID" ] || { echo "::error::No code-signing identity found in CODESIGN_P12"; exit 1; }
-          echo "CODESIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
-
-      # Exactly the codesign flags of the local build script (hardened runtime, no entitlements)
-      - name: Sign app
-        run: |
-          codesign --force --deep --options runtime --sign "$CODESIGN_IDENTITY" dist/Cove.app
-          codesign --verify --strict dist/Cove.app
-          codesign -dv dist/Cove.app 2>&1 | grep -E 'Identifier|Authority|Signature|flags'
+          # mktemp makes a folder only this user can read
+          W=$(mktemp -d "$RUNNER_TEMP/c.XXXXXX")
+          trap 'rm -rf "$W"' EXIT
+          printf '%s' "$CODESIGN_P12" | base64 --decode > "$W/cove.p12"
+          printf '%s' "$CODESIGN_P12_PASSWORD" > "$W/pass"
+          LEAF=$(openssl pkcs12 -legacy -in "$W/cove.p12" -passin "file:$W/pass" -nokeys -clcerts | openssl x509 -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':' | tr A-F a-f)
+          [ "${#LEAF}" -eq 40 ] || { echo "::error::No certificate found in CODESIGN_P12"; exit 1; }
+          # Compiled form of: identifier "eu.jonae.cove" and certificate leaf = H"<LEAF>"
+          python3 -I -c 'import struct,sys; i=b"eu.jonae.cove"; b=struct.pack(">IIII",1,6,2,len(i))+i+b"\0"*(-len(i)%4)+struct.pack(">IiI",4,0,20)+bytes.fromhex(sys.argv[1]); open(sys.argv[2],"wb").write(struct.pack(">II",0xfade0c00,len(b)+8)+b)' "$LEAF" "$W/req.bin"
+          rc/rcodesign sign --p12-file "$W/cove.p12" --p12-password-file "$W/pass" --code-signature-flags runtime \
+            --timestamp-url none --code-requirements-file "$W/req.bin" unsigned/Cove.app dist/Cove.app
+          rc/rcodesign print-signature-info dist/Cove.app/Contents/MacOS/Cove > "$W/info"
+          for WANT in "(identifier \"eu.jonae.cove\") and (certificate leaf = H\"$LEAF\")" "flags: CodeSignatureFlags(RUNTIME)" "signature_verifies: true"; do
+            grep -F "$WANT" "$W/info" || { echo "::error::Signature check failed: $WANT"; exit 1; }
+          done
 
       - name: Zip app
-        run: cd dist && ditto -c -k --keepParent Cove.app Cove.zip
+        run: cd dist && zip -qry -X Cove.zip Cove.app
 
       - name: Sign update
         # The signature must verify with the key that INSTALLED apps trust, i.e. the public key in the latest
@@ -241,7 +255,7 @@ jobs:
           COVE_UPDATE_KEY: ${{ secrets.COVE_UPDATE_KEY }}
         run: |
           set -euo pipefail
-          OSSL="$(brew --prefix openssl@3)/bin/openssl"
+          OSSL=openssl
           "$OSSL" version
           key() { sed -n 's/.*static let publicKey = "\(.*\)".*/\1/p'; }
           src() { gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/Sources/Updater.swift?ref=$1"; }

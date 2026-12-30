@@ -7,18 +7,19 @@ zip whose app has a different bundle id, a `CoveVersion` other than the tag, or 
 always release with `VERSION` equal to the tag.
 
 The signing secrets live in the GitHub **Environment `release`**, which only `v*` tags may use, and a **tag
-ruleset** lets only the repository owner create `v*` tags. Pull requests, pushes to `main`/`Development` and
-*Run workflow* run the unit tests and build without any secrets (ad-hoc signature).
+ruleset** lets only the repository owner create `v*` tags. Pull requests to `main` and
+*Run workflow* run the unit tests and build without any secrets (ad-hoc signature). Pull requests to `Development`
+and pushes to branches run nothing: GitHub has few Macs, so a beta is tested and built once, by its tag.
 
 A tag run has two jobs:
 - **`build-release`** checks out the tag and runs the unit tests, `make-app.sh` and the smoke test with **no
   secrets** and a read-only token. It uploads the ad-hoc signed `Cove.app` as an artifact.
 - **`sign`** is the only job in the `release` environment. It does **not** check out or run any repository code
   (no `swift`, no `make-app.sh`, no `scripts/`): it refuses tags whose commit isn't on an allowed branch (below),
-  checks the artifact's bundle id and `CoveVersion` = tag, re-signs the app with the certificate (same `codesign`
-  flags as `make-app.sh`), zips it, signs `Cove.zip` with `openssl` (raw 64-byte Ed25519 signature, the format the
+  checks the artifact's bundle id and `CoveVersion` = tag, re-signs the app with the certificate (same
+  flags as `make-app.sh`; on Linux with `rcodesign`, pinned by checksum, so it needs no Mac), zips it, signs `Cove.zip` with `openssl` (raw 64-byte Ed25519 signature, the format the
   updater checks), checks the key against the one installed apps trust (read as text through the API), attests
-  it and creates the draft. A lint step in the `build` job fails CI if the `sign` job mentions `swift `,
+  it and creates the draft. A lint step in both build jobs fails CI if the `sign` job mentions `swift `,
   `make-app.sh` or `./scripts/`.
 
 What this does **not** do: whatever is merged into `Development` (betas) or `main` (releases) is what gets built
@@ -66,12 +67,13 @@ Only the repository owner can add environments, secrets and rulesets.
 
 ## Each release
 
-1. All changes go into `Development` through pull requests (CI must be green).
+1. All changes go into `Development` through pull requests. They are tested by the next beta tag, or before that with
+   *Run workflow* on the branch.
 2. **Test build:** Actions → *Build Cove.app* → *Run workflow* on `Development`, with a version **one below** the
    coming release (for example `v1.18.4` when releasing `v1.18.5`), so the test app can still update to the real
    release. This builds an ad-hoc signed artifact without secrets and without creating a release.
 3. The **owner** tests that build and gives the OK.
-4. Open a PR `Development` → `main` and merge it.
+4. Open a PR `Development` → `main` and merge it when CI is green.
 5. The **owner** tags the merge commit on `main` as `vX.Y.Z` (other accounts are blocked by the tag ruleset),
    either with git or through the GitHub API:
    ```sh
@@ -102,7 +104,8 @@ Betas let testers (Settings → About → Updates → *Get beta versions*) get t
    ```sh
    git fetch origin && git tag v1.19.9-beta.1 origin/Development && git push origin v1.19.9-beta.1
    ```
-3. `build-release` and `sign` run exactly as for a release (tests, signing, update signature) and builds with
+3. This is the only test run a beta gets; if it fails, nothing is signed: fix it on `Development` and tag the next
+   number. `build-release` and `sign` run exactly as for a release (tests, signing, update signature) and builds with
    `CoveVersion` = the tag. For a `-beta.` tag it creates the draft as a **pre-release** titled
    `Cove vX.Y.Z-beta.N (beta)`.
 4. Write the notes and publish it **as a pre-release; never tick "Set as the latest release"**. GitHub's
