@@ -37,6 +37,19 @@ extension EnvironmentValues {
     }
 }
 
+/// How tall an open list is: exactly its rows, so nothing is cut at the edges; longer ones scroll. Tested.
+enum DropdownHeight {
+    static let row: CGFloat = 30
+    static func header(first: Bool) -> CGFloat { first ? 22 : 28 }
+
+    /// Menus in sections (⋯) show all their rows when the window has room; plain lists stay short.
+    static func list(rows: Int, headers: Set<Int>, window: CGFloat) -> CGFloat {
+        let titles = headers.filter { (0..<rows).contains($0) }
+        let full = CGFloat(rows - titles.count) * row + titles.reduce(CGFloat(0)) { $0 + header(first: $1 == 0) } + 2 * Glass3DTokens.Space.s
+        return min(full, titles.isEmpty ? 372 : max(200, min(560, window - 2 * Glass3DTokens.Space.s)))
+    }
+}
+
 /// The open list: a dark glass panel under its pill; the chosen line carries a check, the line under the pointer
 /// lights up in the accent color. Clicking outside (or Esc) closes it.
 private struct DropdownLayer: View {
@@ -54,10 +67,10 @@ private struct DropdownLayer: View {
                     // As wide as the longest choice (at least the pill), so names are not cut
                     let longest = l.options.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width }.max() ?? 0
                     let width = min(max(l.anchor.width, longest + 84), 560)
-                    let rowH: CGFloat = 30
-                    let h = min(CGFloat(l.options.count) * rowH + 12, 372)   // as tall as the list, at most (it scrolls)
+                    let rowH = DropdownHeight.row
+                    let h = DropdownHeight.list(rows: l.options.count, headers: l.headers, window: g.size.height)
                     let below = l.anchor.maxY + 6 + h <= g.size.height
-                    list(l, width: width, rowH: rowH)
+                    list(l, width: width, rowH: rowH, height: h)
                         .frame(width: width)
                         .offset(x: min(l.anchor.minX, g.size.width - width - 8),
                                 y: below ? l.anchor.maxY + 6 : max(8, l.anchor.minY - 6 - h))
@@ -69,7 +82,7 @@ private struct DropdownLayer: View {
         .onExitCommand { center.close() }
     }
 
-    func list(_ l: DropdownCenter.List, width: CGFloat, rowH: CGFloat) -> some View {
+    func list(_ l: DropdownCenter.List, width: CGFloat, rowH: CGFloat, height: CGFloat) -> some View {
         let accent = Theme.accent(accentName)
         return ScrollView {
             VStack(spacing: 0) {
@@ -77,7 +90,8 @@ private struct DropdownLayer: View {
                     if l.headers.contains(i) {
                         Text(l.options[i].uppercased()).cvFont(10, weight: .semibold).kerning(0.6)
                             .foregroundColor(Glass3DTokens.Grey.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Glass3DTokens.Space.m).padding(.top, i == 0 ? 4 : 10).padding(.bottom, 2)
+                            .padding(.horizontal, Glass3DTokens.Space.m).padding(.bottom, 2)
+                            .frame(height: DropdownHeight.header(first: i == 0), alignment: .bottom)
                     } else {
                     Button { l.pick(i); center.close() } label: {
                         HStack(spacing: Glass3DTokens.Space.s) {
@@ -101,7 +115,7 @@ private struct DropdownLayer: View {
             }
             .padding(Glass3DTokens.Space.s)
         }
-        .frame(maxHeight: min(CGFloat(l.options.count) * rowH + 12, 372))
+        .frame(maxHeight: height)
         .scrollIndicators(.never)
         .glassMenuSurface()   // the shared pop-up menu look (elevation 3, Radius.window)
         .onHover { inside in if !inside && l.closeOnLeave { center.close() } }

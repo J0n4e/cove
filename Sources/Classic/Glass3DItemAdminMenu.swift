@@ -185,6 +185,7 @@ enum ItemAdminWindows {
         case .bazarr:   // Subtitles (Bazarr)… / Subtitles… (no Bazarr: only the server's files, Glass3DSubtitleFiles.swift)
             if BazarrConnection.shared.configured { BazarrWindow.open(item, emby: emby, onChange: onChange) }   // Glass3DBazarrWindow.swift
             else { SubtitleFilesWindow.open(item, emby: emby, onChange: onChange) }
+        case .episodeSubtitles: ShowSubtitlesWindow.open(item, emby: emby, onChange: onChange)
         case .identify: identify(item, emby: emby, onChange: onChange)
         case .images: images(item, emby: emby, onChange: onChange)
         case .web: ItemAdminService.openWeb(item.id, emby: emby)
