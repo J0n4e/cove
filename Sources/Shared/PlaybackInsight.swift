@@ -274,10 +274,10 @@ enum InsightPlan {
         return SubPrompt(textAlternative: alt?.index, textAlternativeName: alt.map(Self.subName), noPermission: noPerm)
     }
 
-    /// "English (SubRip)" / "the SubRip subtitle"
+    /// "English (SRT)" / "the SRT subtitle"
     static func subName(_ s: PlaybackInsight.Subtitle) -> String {
         let codec = (s.codec ?? "").lowercased()
-        let c = codec == "subrip" || codec == "srt" ? "SubRip" : codec == "ass" || codec == "ssa" ? "ASS" : codec.uppercased()
+        let c = codec == "subrip" || codec == "srt" ? "SRT" : codec == "ass" || codec == "ssa" ? "ASS" : codec.uppercased()
         let code = s.language ?? ""
         let lang: String? = code.isEmpty ? nil : (Locale.current.localizedString(forLanguageCode: code) ?? code)
         if let l = lang { return c.isEmpty ? l : "\(l) (\(c))" }

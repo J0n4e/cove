@@ -659,6 +659,14 @@ struct ClassicDetailView: View {
         }.padding(.horizontal, Glass3DTokens.Space.pageWide).padding(.top, Glass3DTokens.Space.m)
     }
 
+    /// The list row's "42m left" with its ✕
+    func episodeLeft(_ ep: Item, _ left: String) -> some View {
+        HStack(spacing: Glass3DTokens.Space.s) {
+            Text(left).foregroundColor(.secondary)
+            ClearResumeSlot(shown: true) { emby.clearResume(ep) }
+        }
+    }
+
     /// Netflix-style episode row: big number, clean 16:9 still with progress, title + length, summary.
     func episodeRow(_ ep: Item) -> some View {
         let played: Bool = emby.isPlayed(ep)
@@ -684,6 +692,7 @@ struct ClassicDetailView: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(ep.Name).cvFont(16, weight: .semibold).lineLimit(1)
                         Spacer()
+                        if hasProgress, let left = episodeTimeLeft(ep) { episodeLeft(ep, left) }
                         if let t = ep.RunTimeTicks, t > 0 { Text(runtimeText(t)).foregroundColor(.secondary) }
                     }
                     if showEpDesc { Text(ep.Overview ?? "").lineLimit(3).cvFont(12, weight: .regular).foregroundColor(.secondary) }
@@ -742,18 +751,21 @@ struct ClassicDetailView: View {
     /// "S3·E3" plus " · 42m left" when the episode is partly watched.
     func episodeInfo(_ ep: Item, hasProgress: Bool) -> String {
         var t = "S\(ep.ParentIndexNumber ?? 0)·E\(ep.IndexNumber ?? 0)"
-        if hasProgress, let total = ep.RunTimeTicks, total > 0 {
-            let left = max(0, total - emby.positionTicks(ep))
-            t += " · " + runtimeText(left) + " left"
-        }
+        if hasProgress, let left = episodeTimeLeft(ep) { t += " · " + left }
         return t
+    }
+
+    /// "42m left"
+    func episodeTimeLeft(_ ep: Item) -> String? {
+        guard let total = ep.RunTimeTicks, total > 0 else { return nil }
+        return runtimeText(max(0, total - emby.positionTicks(ep))) + " left"
     }
 
     /// The bottom glow line and the Resume ring (resumes from the saved position).
     func epProgress(_ ep: Item, _ pct: Double) -> some View {
         ThumbnailProgress(fraction: pct / 100, resumeAt: emby.resumeAt(ep), onResume: {
             model.playEpisode(ep, from: ProgressStyle.ringStart(resumeAt: emby.resumeAt(ep)))
-        }, onClear: { emby.clearResume(ep) })
+        })
     }
 
     /// `grid`: the series page grid's Netflix-style card — a dark level-2 glass panel holding the rounded 16:9 still,
@@ -791,8 +803,8 @@ struct ClassicDetailView: View {
                 } }
                 // Episode number in the top-left corner
                 .overlay(alignment: .topLeading) {
-                    Text(episodeInfo(ep, hasProgress: hasProgress)).cvFont(10, weight: .semibold).foregroundColor(.white)
-                        .classicBlackOutline()
+                    EpisodeInfoLine(text: episodeInfo(ep, hasProgress: hasProgress),
+                                    onClear: hasProgress ? { emby.clearResume(ep) } : nil)
                         .padding(Glass3DTokens.Space.m)
                 }
                 // How far you got: glow line along the bottom, Resume ring bottom-right

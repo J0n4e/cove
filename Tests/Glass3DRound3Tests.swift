@@ -38,8 +38,8 @@ final class Glass3DRound3Tests: XCTestCase {
     }
 
     func testCodecNames() {
-        XCTAssertEqual(Glass3DTrackLabel.codecName("SUBRIP"), "SubRip")
-        XCTAssertEqual(Glass3DTrackLabel.codecName("subrip"), "SubRip")
+        XCTAssertEqual(Glass3DTrackLabel.codecName("SUBRIP"), "SRT")
+        XCTAssertEqual(Glass3DTrackLabel.codecName("subrip"), "SRT")
         XCTAssertEqual(Glass3DTrackLabel.codecName("ASS"), "ASS")
         XCTAssertEqual(Glass3DTrackLabel.codecName("PGSSUB"), "PGS")
         XCTAssertEqual(Glass3DTrackLabel.codecName("DVDSUB"), "VobSub")
@@ -52,10 +52,10 @@ final class Glass3DRound3Tests: XCTestCase {
 
     func testUnnamedSubtitleReadsTrackAndCodec() {
         let l = Glass3DTrackLabel.subtitle(position: 2, title: nil, displayTitle: "(SUBRIP)", codec: "subrip", sameNameElsewhere: false)
-        XCTAssertEqual(l.title, "Track 2 · SubRip")
+        XCTAssertEqual(l.title, "Track 2 · SRT")
         XCTAssertNil(l.detail)
         XCTAssertEqual(Glass3DTrackLabel.subtitle(position: 1, title: nil, displayTitle: "Und - SUBRIP", codec: "subrip",
-                                                  sameNameElsewhere: false).title, "Track 1 · SubRip")
+                                                  sameNameElsewhere: false).title, "Track 1 · SRT")
         XCTAssertEqual(Glass3DTrackLabel.subtitle(position: 3, title: nil, displayTitle: nil, codec: "PGSSUB",
                                                   sameNameElsewhere: false).title, "Track 3 · PGS")
         XCTAssertEqual(Glass3DTrackLabel.subtitle(position: 4, title: nil, displayTitle: nil, codec: nil,
@@ -67,6 +67,7 @@ final class Glass3DRound3Tests: XCTestCase {
         XCTAssertEqual(Glass3DTrackLabel.name(title: nil, displayTitle: "English - Default - SUBRIP", codec: "subrip"), "English")
         XCTAssertEqual(Glass3DTrackLabel.name(title: "Commentary", displayTitle: "English (SUBRIP)", codec: "subrip"), "Commentary")
         XCTAssertEqual(Glass3DTrackLabel.name(title: nil, displayTitle: "English (Forced)", codec: "subrip"), "English (Forced)")
+        XCTAssertEqual(Glass3DTrackLabel.name(title: nil, displayTitle: "English (SUBRIP)", codec: "srt"), "English")
         let l = Glass3DTrackLabel.subtitle(position: 1, title: nil, displayTitle: "English (SUBRIP)", codec: "subrip", sameNameElsewhere: false)
         XCTAssertEqual(l.title, "English")
         XCTAssertNil(l.detail)   // the codec only when it tells two tracks apart
@@ -78,8 +79,8 @@ final class Glass3DRound3Tests: XCTestCase {
             stream(4, display: "English (PGSSUB)", codec: "PGSSUB"),
             stream(5, display: "(SUBRIP)", codec: "subrip"),
         ])
-        XCTAssertEqual(labels.map(\.title), ["English", "English", "Track 3 · SubRip"])
-        XCTAssertEqual(labels.map(\.detail), ["SubRip", "PGS", nil])
+        XCTAssertEqual(labels.map(\.title), ["English", "English", "Track 3 · SRT"])
+        XCTAssertEqual(labels.map(\.detail), ["SRT", "PGS", nil])
     }
 
     func testAudioLabels() {

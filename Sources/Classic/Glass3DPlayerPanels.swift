@@ -9,11 +9,11 @@ import AppKit
 // MARK: - Track labels (pure, tested)
 
 enum Glass3DTrackLabel {
-    /// A friendly codec name: SUBRIP → SubRip, PGSSUB → PGS, DVDSUB → VobSub…; anything else capitalised.
+    /// A friendly codec name: SUBRIP → SRT, PGSSUB → PGS, DVDSUB → VobSub…; anything else capitalised.
     static func codecName(_ codec: String?) -> String? {
         guard let c = codec?.trimmingCharacters(in: .whitespaces), !c.isEmpty else { return nil }
         switch c.uppercased() {
-        case "SUBRIP", "SRT": return "SubRip"
+        case "SUBRIP", "SRT": return "SRT"
         case "ASS": return "ASS"
         case "SSA": return "SSA"
         case "PGSSUB", "PGS", "HDMV_PGS_SUBTITLE": return "PGS"
@@ -43,6 +43,7 @@ enum Glass3DTrackLabel {
         var codecs = filler
         if let c = codec?.uppercased() { codecs.insert(c) }
         if let c = codecName(codec)?.uppercased() { codecs.insert(c) }
+        if codecs.contains("SRT") { codecs.insert("SUBRIP") }   // two names of one format
         // Parenthesised parts that are only a codec or filler go
         var s = ""
         var i = d.startIndex
@@ -61,7 +62,7 @@ enum Glass3DTrackLabel {
         return out.isEmpty ? nil : out
     }
 
-    /// One subtitle line: an unnamed track reads "Track 2 · SubRip" (its place in the list, 1-based); a named one
+    /// One subtitle line: an unnamed track reads "Track 2 · SRT" (its place in the list, 1-based); a named one
     /// keeps its name, with the codec as a smaller second line only when another track has the same name.
     static func subtitle(position: Int, title: String?, displayTitle: String?, codec: String?,
                          sameNameElsewhere: Bool) -> (title: String, detail: String?) {
@@ -83,7 +84,7 @@ enum Glass3DTrackLabel {
     }
 
     /// Where a subtitle comes from, after its format: an external file shows its codec as the file type
-    /// ("SRT (file)"), an embedded track the friendly codec name ("SubRip (embedded)", "PGS (embedded)").
+    /// ("SRT (file)"), an embedded track the friendly codec name ("SRT (embedded)", "PGS (embedded)").
     static func subtitleSource(codec: String?, isExternal: Bool) -> String {
         if isExternal {
             let c = (codec ?? "").trimmingCharacters(in: .whitespaces).uppercased()
@@ -93,7 +94,7 @@ enum Glass3DTrackLabel {
         return "\(codecName(codec) ?? "Unknown format") (embedded)"
     }
 
-    /// One subtitle line with its source: "Romanian · SRT (file)", "Romanian · SubRip (embedded)";
+    /// One subtitle line with its source: "Romanian · SRT (file)", "Romanian · SRT (embedded)";
     /// an unnamed track reads "Track 2 · PGS (embedded)".
     static func sourcedSubtitle(position: Int, title: String?, displayTitle: String?, codec: String?,
                                 isExternal: Bool) -> String {

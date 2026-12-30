@@ -48,6 +48,14 @@ final class ClearResumeTests: XCTestCase {
         XCTAssertFalse(s.stopped)
     }
 
+    func testStoppedCheckCountsOlderRows() {
+        func row(_ i: String) -> SubtitleCheckRow { SubtitleCheckRow(itemId: i, title: i, fileName: "f", problem: SubtitleProblem.allCases[0]) }
+        var s = SubtitleCheckStore.Saved(date: Date(), checked: 2, unread: 0, rows: [row("1"), row("2"), row("3")], seen: ["1|f", "9|f"], total: 5)
+        XCTAssertEqual(s.older, 2)
+        s.seen = nil
+        XCTAssertEqual(s.older, 0, "a complete check has no older rows")
+    }
+
     func testNotCalledRepairedBeforeSave() {
         XCTAssertEqual(RepairMethod.badge(nil, unsaved: true), "Backup kept")
         XCTAssertEqual(RepairMethod.badge(.wordList, unsaved: true), "Repaired with word list \u{00B7} backup kept")

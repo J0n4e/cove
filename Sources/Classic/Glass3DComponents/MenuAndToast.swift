@@ -23,6 +23,8 @@ extension Glass3DTokens {
         static let animation: Animation = Glass3DTokens.Motion.spring
         /// Toasts float over the page like menus: they get the level-3 specular top edge
         static let level = 3
+        /// Black under the text, so a message reads over bright posters
+        static let fill = 0.65
     }
 }
 
@@ -41,7 +43,7 @@ struct GlassMenuSurface: ViewModifier {
     }
 }
 
-/// The shared toast look: white text on the search pill's glass capsule, dark scheme. `height` nil = sized by its
+/// The shared toast look: white text on the search pill's glass capsule, darkened, dark scheme. `height` nil = sized by its
 /// (possibly multi-line) text with Space.m above and below.
 struct ToastStyle: ViewModifier {
     var height: CGFloat? = Glass3DTokens.Toast.height
@@ -49,12 +51,14 @@ struct ToastStyle: ViewModifier {
         if let height {
             content.foregroundColor(.white)
                 .padding(.horizontal, Glass3DTokens.Space.xl).frame(height: height)
+                .background(Capsule().fill(Color.black.opacity(Glass3DTokens.Toast.fill)))
                 .searchGlass()
                 .specularEdge(level: Glass3DTokens.Toast.level, in: Capsule())
                 .environment(\.colorScheme, .dark)
         } else {
             content.foregroundColor(.white)
                 .padding(.horizontal, Glass3DTokens.Space.xl).padding(.vertical, Glass3DTokens.Space.m)
+                .background(Capsule().fill(Color.black.opacity(Glass3DTokens.Toast.fill)))
                 .searchGlass()
                 .specularEdge(level: Glass3DTokens.Toast.level, in: Capsule())
                 .environment(\.colorScheme, .dark)

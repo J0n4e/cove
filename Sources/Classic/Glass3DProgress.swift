@@ -54,17 +54,11 @@ struct ThumbnailProgress: View {
     /// The saved position in seconds (the ring's tooltip)
     let resumeAt: Double
     let onResume: () -> Void
-    /// ✕ above the ring while the pointer is on the card (nil: none)
-    var onClear: (() -> Void)? = nil
-    @Environment(\.cardHover) private var cardHover
     var body: some View {
         if let f = ProgressStyle.trimFraction(fraction) {
             ZStack {
                 // Only the Resume ring (owner): no bottom glow line
-                VStack(spacing: Glass3DTokens.Space.s) {
-                    if cardHover, let onClear { ClearResumeButton(action: onClear).reportsThumbnailInnerHover() }
-                    ThumbnailResumeRing(fraction: f, resumeAt: resumeAt, onResume: onResume)
-                }
+                ThumbnailResumeRing(fraction: f, resumeAt: resumeAt, onResume: onResume)
                     .padding(.trailing, ProgressStyle.ringInset)
                     .padding(.bottom, ProgressStyle.ringBottomInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
