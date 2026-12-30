@@ -517,15 +517,18 @@ struct ClassicDetailView: View {
             let total = Double(t.RunTimeTicks ?? 0) / 10_000_000
             if f > 0 && f < 1 && total > 0 {
                 HStack(spacing: Glass3DTokens.Space.m) {
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.25))
-                        Capsule().fill(Theme.accent(accentName)).frame(width: Self.progressWidth * f)
+                    HStack(spacing: Glass3DTokens.Space.m) {
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.25))
+                            Capsule().fill(Theme.accent(accentName)).frame(width: Self.progressWidth * f)
+                        }
+                        .frame(width: Self.progressWidth, height: 4)
+                        Text((item.isBox ? t.Name + " · " : "") + Self.remainingText(seconds: total - emby.resumeAt(t))).cvFont(13, weight: .medium)
+                            .foregroundColor(Glass3DTokens.Grey.secondary)
                     }
-                    .frame(width: Self.progressWidth, height: 4)
-                    Text((item.isBox ? t.Name + " · " : "") + Self.remainingText(seconds: total - emby.resumeAt(t))).cvFont(13, weight: .medium)
-                        .foregroundColor(Glass3DTokens.Grey.secondary)
+                    .accessibilityElement(children: .combine)
+                    ClearResumeButton { emby.clearResume(t) }
                 }
-                .accessibilityElement(children: .combine)
             }
         }
     }
@@ -748,9 +751,9 @@ struct ClassicDetailView: View {
 
     /// The bottom glow line and the Resume ring (resumes from the saved position).
     func epProgress(_ ep: Item, _ pct: Double) -> some View {
-        ThumbnailProgress(fraction: pct / 100, resumeAt: emby.resumeAt(ep)) {
+        ThumbnailProgress(fraction: pct / 100, resumeAt: emby.resumeAt(ep), onResume: {
             model.playEpisode(ep, from: ProgressStyle.ringStart(resumeAt: emby.resumeAt(ep)))
-        }
+        }, onClear: { emby.clearResume(ep) })
     }
 
     /// `grid`: the series page grid's Netflix-style card — a dark level-2 glass panel holding the rounded 16:9 still,

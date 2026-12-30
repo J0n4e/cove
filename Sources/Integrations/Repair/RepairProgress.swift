@@ -108,7 +108,10 @@ enum RepairMethod: String, Codable, Equatable, Sendable {
     }
 
     /// The row badge: "Repaired with Gemini · backup kept".
-    nonisolated static func badge(_ m: RepairMethod?) -> String { label(m) + " \u{00B7} backup kept" }
+    /// `unsaved`: the repair still waits for Save, so only the backup exists.
+    nonisolated static func badge(_ m: RepairMethod?, unsaved: Bool = false) -> String {
+        unsaved && m == nil ? "Backup kept" : label(m) + " \u{00B7} backup kept"
+    }
 }
 
 /// The Subtitles window's height: the measured content, clamped to the screen's free height (and a minimum).

@@ -43,9 +43,16 @@ struct SubtitleCheckFile: Equatable, Sendable {
     var index: Int
     var runtime: Double
     var otherIndex: Int?
+    /// As SubtitleCheckRow.id
+    var id: String { itemId + "|" + fileName }
 }
 
 enum SubtitleCheck {
+    /// The list after `read` files were read: their old rows go, the new ones come at the end.
+    nonisolated static func merge(_ rows: [SubtitleCheckRow], read: Set<String>, new: [SubtitleCheckRow]) -> [SubtitleCheckRow] {
+        rows.filter { !read.contains($0.id) } + new
+    }
+
     nonisolated static let page = 300
 
     nonisolated static func listPath(userId: String, start: Int) -> String {

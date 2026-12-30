@@ -432,7 +432,7 @@ struct ClassicResumeCard: View {
                     }
                     .clipped()
                     // How far you got: glow line along the bottom, Resume ring bottom-right
-                    .overlay { ThumbnailProgress(fraction: progress, resumeAt: emby.resumeAt(item), onResume: resume) }
+                    .overlay { ThumbnailProgress(fraction: progress, resumeAt: emby.resumeAt(item), onResume: resume, onClear: { emby.clearResume(item) }) }
                     // Play button: from the beginning when partly watched; clicking anywhere else on the card opens the page
                     .overlay {
                         if hover {
@@ -473,6 +473,7 @@ struct ClassicResumeCard: View {
             .accessibilityValue(subtitle)
             .accessibilityAction { openPage() }
             .accessibilityAction(named: "Resume") { resume() }
+            .accessibilityAction(named: "Clear resume point") { emby.clearResume(item) }
             .accessibilityAction(named: "Play from the beginning") { playCentre() }
             .accessibilityLabel(item.isEpisode ? "\(item.heroTitle) — \(item.Name)" : item.Name)   // no tooltip on these cards
         }

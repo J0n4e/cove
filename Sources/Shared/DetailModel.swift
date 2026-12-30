@@ -40,12 +40,14 @@ final class DetailModel: ObservableObject {
         liveWatch = ItemChangeWatch { [weak self] fresh in self?.itemsChanged(fresh) }
         // A playback stopped: a series asks again for its next episode and the episodes' progress
         stopWatch = PlaybackStopWatch { [weak self] id, _ in self?.playbackStopped(id) }
+        clearWatch = ResumeClearWatch { [weak self] id in self?.playbackStopped(id) }
         // Marked watched / unwatched (this show, a season or an episode): counts, ticks and Play follow at once
         playedWatch = PlayedChangeWatch { [weak self] id, v in self?.playedChanged(id, v) }
     }
     private var playedWatch: PlayedChangeWatch?
     private var liveWatch: ItemChangeWatch?
     private var stopWatch: PlaybackStopWatch?
+    private var clearWatch: ResumeClearWatch?
     private let liveTask = TaskHolder()
 
     /// Lists on the page that hold a changed item get its new copy; the page's own item reloads its details.

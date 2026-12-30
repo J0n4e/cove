@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// The subtitle check: reads the Romanian files four at a time, waits while someone watches, and keeps the last result on
-/// this Mac. It never changes a file. Goes on when the window closes; Stop ends it.
+/// this Mac. It never changes a file. Goes on when the window closes. Stop keeps what was found; Continue goes on from there.
 @MainActor
 final class SubtitleCheckStore: ObservableObject {
     static let shared = SubtitleCheckStore()
@@ -12,6 +12,10 @@ final class SubtitleCheckStore: ObservableObject {
         var checked: Int
         var unread: Int
         var rows: [SubtitleCheckRow]
+        /// Stopped early: the files already read, and how many there were. nil: the check was complete.
+        var seen: [String]? = nil
+        var total: Int? = nil
+        var stopped: Bool { seen != nil }
     }
 
     @Published private(set) var saved: Saved?
@@ -24,6 +28,10 @@ final class SubtitleCheckStore: ObservableObject {
     private var server = ""
     private var task: Task<Void, Never>?
     private var run = 0
+    /// This run: the files read, those that couldn't be, and the titles repaired meanwhile (checked again on their own)
+    private var seen: Set<String> = []
+    private var unread = 0
+    private var rechecked: Set<String> = []
 
     var rows: [SubtitleCheckRow] { running ? found : saved?.rows ?? [] }
 
@@ -51,18 +59,29 @@ final class SubtitleCheckStore: ObservableObject {
         }
     }
 
+    /// What this run has so far, so Stop, quitting or a lost server never loses it.
+    private func snapshot() {
+        guard running, total > 0, !seen.isEmpty else { return }   // total 0: still reading the list of titles
+        saved = Saved(date: Date(), checked: seen.count, unread: unread, rows: Self.sorted(found), seen: seen.sorted(), total: total)
+        keep()
+    }
+
     func stop() {
+        snapshot()
         run += 1
         task?.cancel(); task = nil
         running = false; waiting = false
     }
 
-    func start(_ emby: Emby) {
+    /// `resume`: go on where the last check stopped. Otherwise every file is read again; a title from the last list stays
+    /// listed until its file was read.
+    func start(_ emby: Emby, resume: Bool = false) {
         guard !running else { return }
         run += 1
         let mine = run, address = emby.server
         server = address
-        running = true; waiting = false; error = nil; found = []; done = 0; total = 0
+        running = true; waiting = false; error = nil; done = 0; total = 0
+        found = saved?.rows ?? []; seen = resume ? Set(saved?.seen ?? []) : []; unread = 0; rechecked = []
         task = Task { @MainActor in
             @MainActor func live() -> Bool {
                 guard !Task.isCancelled, run == mine else { return false }
@@ -81,7 +100,13 @@ final class SubtitleCheckStore: ObservableObject {
             }
             guard live() else { finish(mine, nil); return }
             total = files.count
-            var unread = 0, i = 0
+            // Files that are gone, or have another name since
+            let all = Set(files.map(\.id))
+            found.removeAll { !all.contains($0.id) }
+            seen.formIntersection(all)
+            files.removeAll { seen.contains($0.id) }
+            done = seen.count
+            var i = 0
             while i < files.count {
                 if i % 40 == 0 {
                     while live(), await Self.someoneWatches(emby) {
@@ -94,12 +119,17 @@ final class SubtitleCheckStore: ObservableObject {
                 let part = Array(files[i..<min(i + 4, files.count)])
                 let results = await Self.judge(part, emby)
                 guard live() else { finish(mine, nil); return }
-                for r in results { if r.read { if let row = r.row { found.append(row) } } else { unread += 1 } }
+                // A title repaired meanwhile has its newer answer already
+                let mineToo = results.filter { $0.read && !rechecked.contains($0.itemId) }
+                found = SubtitleCheck.merge(found, read: Set(mineToo.map(\.id)), new: mineToo.compactMap(\.row))
+                seen.formUnion(results.filter(\.read).map(\.id))
+                unread += results.filter { !$0.read }.count
                 i += part.count
-                done = i
+                done += part.count
+                if i % 400 == 0 { snapshot() }
             }
-            saved = Saved(date: Date(), checked: files.count - unread, unread: unread, rows: Self.sorted(found))
-            DebugLog.write("subtitle check: \(files.count) files, \(found.count) with a problem, \(unread) not readable")
+            saved = Saved(date: Date(), checked: seen.count, unread: unread, rows: Self.sorted(found))
+            DebugLog.write("subtitle check: \(total) files, \(found.count) with a problem, \(unread) not readable")
             keep()
             finish(mine, nil)
         }
@@ -112,11 +142,17 @@ final class SubtitleCheckStore: ObservableObject {
 
     /// After a repair, sync or delete in the title's window: only this title again.
     func recheck(_ itemId: String, _ emby: Emby) async {
-        guard !running, server == emby.server, saved != nil else { return }
+        guard server == emby.server, running || saved != nil else { return }
         let (d, st) = await emby.adminCall("GET", SubtitleFilesAPI.itemPath(itemId: itemId, userId: emby.userId))
         guard st == 200, let d, let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
         let results = await Self.judge(SubtitleCheck.files(o), emby)
-        guard !running, server == emby.server, var s = saved, results.allSatisfy(\.read) else { return }
+        guard server == emby.server, results.allSatisfy(\.read) else { return }
+        if running {
+            rechecked.insert(itemId)
+            found = found.filter { $0.itemId != itemId } + results.compactMap(\.row)
+            return
+        }
+        guard var s = saved else { return }
         s.rows = Self.sorted(s.rows.filter { $0.itemId != itemId } + results.compactMap(\.row))
         saved = s
         keep()
@@ -135,7 +171,7 @@ final class SubtitleCheckStore: ObservableObject {
         return (d.flatMap(ServerAdminSessions.activeStreams) ?? 0) > 0
     }
 
-    struct Judged: Sendable { var read: Bool; var row: SubtitleCheckRow? }
+    struct Judged: Sendable { var id: String; var itemId: String; var read: Bool; var row: SubtitleCheckRow? }
 
     private static func request(_ f: SubtitleCheckFile, _ index: Int, _ emby: Emby) -> URLRequest? {
         guard let u = URL(string: Emby.subtitleStreamPath(server: emby.server, itemId: f.itemId, sourceId: f.sourceId, index: index, upTo: nil))
@@ -151,11 +187,11 @@ final class SubtitleCheckStore: ObservableObject {
         return await withTaskGroup(of: Judged.self) { g in
             for (f, own, other) in jobs {
                 g.addTask(priority: .utility) {
-                    guard let own, let d = await read(own) else { return Judged(read: false, row: nil) }
+                    guard let own, let d = await read(own) else { return Judged(id: f.id, itemId: f.itemId, read: false, row: nil) }
                     var second: String?
                     if let other, let o = await read(other) { second = RepairEncoding.decode(o).text }
                     let p = SubtitleCheck.problem(RepairEncoding.decode(d), runtime: f.runtime, other: second)
-                    return Judged(read: true, row: p.map { SubtitleCheckRow(itemId: f.itemId, title: f.title, fileName: f.fileName, problem: $0) })
+                    return Judged(id: f.id, itemId: f.itemId, read: true, row: p.map { SubtitleCheckRow(itemId: f.itemId, title: f.title, fileName: f.fileName, problem: $0) })
                 }
             }
             var out: [Judged] = []

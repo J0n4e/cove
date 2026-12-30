@@ -73,12 +73,14 @@ final class HomeModel: ObservableObject {
         }
         liveWatch = ItemChangeWatch { [weak self] fresh in self?.itemsChanged(fresh) }
         stopWatch = PlaybackStopWatch { [weak self] id, _ in self?.playbackStopped(id) }
+        clearWatch = ResumeClearWatch { [weak self] id in self?.resumeCleared(id) }
     }
 
     // MARK: Live updates
 
     private var liveWatch: ItemChangeWatch?
     private var stopWatch: PlaybackStopWatch?
+    private var clearWatch: ResumeClearWatch?
     private let stopReload = TaskHolder()
     /// How many quiet reloads after a stop have landed (tests)
     private(set) var stopReloads = 0
@@ -94,6 +96,17 @@ final class HomeModel: ObservableObject {
     func playbackStopped(_ id: String) {
         guard !loading else { return }
         if let n = LiveRefresh.movingToFront(id, in: rows) { rows = n }
+        reloadQuietly()
+    }
+
+    /// A resume point was cleared: the title leaves Continue Watching at once, then the rows are read again.
+    func resumeCleared(_ id: String) {
+        guard !loading else { return }
+        if let n = ClearResume.removing(id, from: rows) { rows = n }
+        reloadQuietly()
+    }
+
+    private func reloadQuietly() {
         stopReload.task = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(LiveRefresh.afterStopDelay * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }

@@ -106,7 +106,7 @@ struct HideToolbarTitle: ViewModifier {
     }
 }
 
-/// Confirmation pill at the bottom of the window after a favorite or watched change; fades after 2 s.
+/// Confirmation pill at the bottom of the window after a favorite or watched change; fades after 2 s (7 s with Undo).
 struct ToastOverlay: View {
     @EnvironmentObject var emby: Emby
     var raised = false   // the search box is open at the bottom: sit above it
@@ -121,20 +121,25 @@ private struct ToastOverlayContent: View {
         VStack {
             Spacer()
             if let t = center.toast {
-                Label(t.text, systemImage: t.icon)
-                    .coveFont(size: 14, weight: .semibold).lineLimit(1)
+                HStack(spacing: Glass3DTokens.Space.l) {
+                    Label(t.text, systemImage: t.icon)
+                        .coveFont(size: 14, weight: .semibold).lineLimit(1)
+                    if let undo = t.undo {
+                        Button("Undo") { center.toast = nil; undo.action() }.buttonStyle(GlassButtonStyle(.secondary))
+                    }
+                }
                     .toastStyle()   // the shared toast look
                     .padding(.bottom, raised ? 80 : Glass3DTokens.Space.xxl)
                     .transition(.toast())
                     .id(t.id)
                     .task(id: t.id) {
-                        try? await Task.sleep(for: .seconds(2))
+                        try? await Task.sleep(for: .seconds(t.undo == nil ? 2 : 7))
                         if center.toast?.id == t.id { center.toast = nil }
                     }
             }
         }
         .frame(maxWidth: .infinity)
         .animation(Glass3DTokens.Toast.animation, value: center.toast)
-        .allowsHitTesting(false)
+        .allowsHitTesting(center.toast?.undo != nil)
     }
 }
