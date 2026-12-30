@@ -386,13 +386,14 @@ enum ItemAdminAPI {
 
     // MARK: Menu + messages
 
-    enum Action: String, CaseIterable { case editMetadata, refresh, subtitles, bazarr, identify, images, web, missingPosters, missingBackdrops
+    enum Action: String, CaseIterable { case editMetadata, refresh, subtitles, bazarr, episodeSubtitles, identify, images, web, missingPosters, missingBackdrops
         var title: String {
             switch self {
             case .editMetadata: return "Edit metadata…"
             case .refresh: return "Refresh metadata…"
             case .subtitles: return "Look for new subtitles"
             case .bazarr: return "Subtitles (Bazarr)\u{2026}"
+            case .episodeSubtitles: return "Subtitles\u{2026}"
             case .identify: return "Identify…"
             case .images: return "Edit images…"
             case .web: return "Open in web dashboard"
@@ -413,6 +414,8 @@ enum ItemAdminAPI {
         // where there are video files: movies, episodes, seasons and series (owner)
         var subs: [Action] = type == "BoxSet" ? [] : [.subtitles]
         if type == "Movie" || type == "Episode" { subs.append(.bazarr) }
+        // Shows and seasons: the list of their episodes (Glass3DShowSubtitles.swift)
+        if type == "Series" || type == "Season" { subs.append(.episodeSubtitles) }
         return searchKind(type) != nil ? [.editMetadata, .refresh] + subs + [.identify, .images, .web]
                                        : [.editMetadata, .refresh] + subs + [.images, .web]
     }
