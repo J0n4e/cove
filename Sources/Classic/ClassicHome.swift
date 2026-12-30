@@ -459,36 +459,57 @@ struct ClassicResumeCard: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    var body: some View {
-        Group {
-            // Same card as the series page's episode grid (owner): glass panel with big corners, the picture with its
-            // own rounded corners, and ALL text under the picture. On the picture: only Play (hover) and the Resume ring.
-            VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                picture
-                caption
-            }
-            .modifier(EpisodeGridPanel(active: true))
-            .frame(width: Self.cardWidth, alignment: .leading)
-            .contentShape(Rectangle())
-            .scrollHover($hover)
-            .onChange(of: hover) { _, h in onPlay = ThumbnailHover.innerAfterCardHover(h, inner: onPlay) }   // the controls go with the hover
-            // Play and the Resume ring share one flag: on either, only that control glows, not the card
-            .modifier(ThumbnailInnerHoverScope(flag: $onPlay, value: onPlay))
-            .onTapGesture { openPage() }.handCursor()
-            // Keyboard and VoiceOver: one element that opens the page (Return), with Resume as an action; the
-            // Resume button itself only shows under the pointer
+    /// The glass card with its hover and click
+    private var card: some View {
+        // Same card as the series page's episode grid (owner): glass panel with big corners, the picture with its
+        // own rounded corners, and ALL text under the picture. On the picture: only Play (hover) and the Resume ring.
+        VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
+            picture
+            caption
+        }
+        .modifier(EpisodeGridPanel(active: true))
+        .frame(width: Self.cardWidth, alignment: .leading)
+        .contentShape(Rectangle())
+        .scrollHover($hover)
+        .onChange(of: hover) { _, h in onPlay = ThumbnailHover.innerAfterCardHover(h, inner: onPlay) }   // the controls go with the hover
+        // Play and the Resume ring share one flag: on either, only that control glows, not the card
+        .modifier(ThumbnailInnerHoverScope(flag: $onPlay, value: onPlay))
+        .onTapGesture { openPage() }.handCursor()
+    }
+
+    /// Keyboard: Return opens the page
+    private var keyCard: some View {
+        card
             .focusable()
             .focusEffectDisabled()   // no blue macOS focus ring after a click
             .onKeyPress(.return) { openPage(); return .handled }
+    }
+
+    private var spokenName: String { item.isEpisode ? item.heroTitle + " \u{2014} " + item.Name : item.Name }
+
+    // VoiceOver: one element that opens the page, with Resume as an action; the Resume button itself only shows
+    // under the pointer
+    var body: some View {
+        keyCard
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(spokenName)   // no tooltip on these cards
             .accessibilityValue(subtitle)
             .accessibilityAction { openPage() }
-            .accessibilityAction(named: "Resume") { resume() }
-            .accessibilityAction(named: "Clear resume point") { clearResume() }
-            .accessibilityAction(named: "Play from the beginning") { playCentre() }
-            .accessibilityLabel(item.isEpisode ? "\(item.heroTitle) — \(item.Name)" : item.Name)   // no tooltip on these cards
-        }
+            .modifier(ResumeCardActions(resume: resume, clear: clearResume, fromStart: playCentre))
+    }
+}
+
+/// The card's named VoiceOver actions.
+private struct ResumeCardActions: ViewModifier {
+    let resume: () -> Void
+    let clear: () -> Void
+    let fromStart: () -> Void
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: Text("Resume"), resume)
+            .accessibilityAction(named: Text("Clear resume point"), clear)
+            .accessibilityAction(named: Text("Play from the beginning"), fromStart)
     }
 }
 
