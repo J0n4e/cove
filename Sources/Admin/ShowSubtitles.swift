@@ -12,9 +12,15 @@ struct EpisodeSubtitles: Equatable, Identifiable, Sendable {
     /// Language names, each once, in the server's order
     var files: [String]
     var inside: [String]
+    /// Languages of the sound
+    var audio: [String] = []
 
     func has(_ language: String) -> Bool {
         (files + inside).contains { $0.caseInsensitiveCompare(language) == .orderedSame }
+    }
+
+    func speaks(_ language: String) -> Bool {
+        audio.contains { $0.caseInsensitiveCompare(language) == .orderedSame }
     }
 
     /// "S1·E3 · Manhunt"
@@ -42,17 +48,19 @@ enum ShowSubtitles {
 
     nonisolated static func episode(_ item: [String: Any]) -> EpisodeSubtitles? {
         guard let id = item["Id"] as? String else { return nil }
-        func names(_ t: [ServerSubtitleFile]) -> [String] {
+        func names(_ codes: [String?]) -> [String] {
             var out: [String] = []
-            for f in t {
-                let n = SubtitleFilesAPI.languageName(f.language) ?? unknown
+            for c in codes {
+                let n = SubtitleFilesAPI.languageName(c) ?? unknown
                 if !out.contains(n) { out.append(n) }
             }
             return out
         }
+        let sound = SubtitleFilesAPI.ownStreams(item).filter { ($0["Type"] as? String) == "Audio" }
         return EpisodeSubtitles(id: id, season: item["ParentIndexNumber"] as? Int, number: item["IndexNumber"] as? Int,
-                                name: item["Name"] as? String ?? "", files: names(SubtitleFilesAPI.externalFiles(item)),
-                                inside: names(SubtitleFilesAPI.embedded(item).map(\.track)))
+                                name: item["Name"] as? String ?? "", files: names(SubtitleFilesAPI.externalFiles(item).map(\.language)),
+                                inside: names(SubtitleFilesAPI.embedded(item).map(\.track.language)),
+                                audio: names(sound.map { $0["Language"] as? String }))
     }
 
     /// `language` first, then the server's order; more than `most` are counted: "Romanian, English, Czech +6".
@@ -69,6 +77,29 @@ enum ShowSubtitles {
         if !e.files.isEmpty { parts.append("Files: " + names(e.files, first: language, most: most)) }
         if !e.inside.isEmpty { parts.append("Inside the video: " + names(e.inside, first: language, most: most)) }
         return parts.isEmpty ? "No subtitles" : parts.joined(separator: " · ")
+    }
+
+    /// Spoken in `language`: more than half of the episodes have such sound. The rest then counts too, because files are
+    /// often labelled wrongly or not at all.
+    nonisolated static func spoken(_ all: [EpisodeSubtitles], in language: String) -> Bool {
+        all.filter { $0.speaks(language) }.count * 2 > all.count
+    }
+
+    enum Mark: Equatable { case none, audio, missing }
+
+    /// What the row says about `language`; `spoken`: the whole list is spoken in it.
+    nonisolated static func mark(_ e: EpisodeSubtitles, _ language: String, spoken: Bool) -> Mark {
+        if e.has(language) { return .none }
+        return spoken || e.speaks(language) ? .audio : .missing
+    }
+
+    /// The mouse hint: everything a row can't show in full, else empty (no hint).
+    nonisolated static func hint(_ e: EpisodeSubtitles, first language: String) -> String {
+        let short = line(e, first: language), full = line(e, first: language, most: 99)
+        var parts: [String] = []
+        if e.title.count > 60 { parts.append(e.title) }
+        if full != short || full.count > 65 { parts.append(full) }
+        return parts.joined(separator: "\n")
     }
 
     struct Season: Equatable, Identifiable {

@@ -3,7 +3,7 @@ import SwiftUI
 import AVKit
 
 func classicParseDate(_ s: String?) -> Date? {
-    guard let s, s.count >= 19 else { return nil }
+    guard let s, s.count >= 19, !s.hasPrefix("0001") else { return nil }   // year 1: the server has no date
     return ISO8601DateFormatter().date(from: String(s.prefix(19)) + "Z")
 }
 

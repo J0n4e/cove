@@ -36,7 +36,11 @@ enum SubtitleFilesAPI {
     /// The ⋯ menu entry's name: it says whether Bazarr is connected.
     nonisolated static func menuTitle(bazarr: Bool) -> String { bazarr ? "Subtitles (Bazarr)\u{2026}" : "Subtitles\u{2026}" }
 
-    nonisolated static let connectNote = "Connect Bazarr in Settings \u{2192} Integrations \u{2192} Bazarr for search, sync, translate and repair."
+    /// What needs Bazarr: on Jellyfin Cove syncs and repairs by itself, Emby takes no uploads.
+    nonisolated static func connectNote(jellyfin: Bool) -> String {
+        "To search for \(jellyfin ? "new subtitles or translate them" : "new subtitles, or to translate, sync and repair them"), "
+            + "connect Bazarr in Settings \u{2192} Integrations \u{2192} Bazarr."
+    }
 
     nonisolated static func fileName(_ path: String) -> String {
         let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })

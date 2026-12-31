@@ -120,7 +120,7 @@ final class CollectionTextBazarrTidyTests: XCTestCase {
         XCTAssertEqual(BazarrWindowText.subtitle(name: "Aliens", year: 1986), "Aliens (1986)")
         XCTAssertEqual(BazarrWindowText.subtitle(name: "Aliens", year: nil), "Aliens")
         XCTAssertEqual(BazarrWindowText.subtitle(name: "Pilot", year: 2017, seriesName: "Dark", season: 1, episode: 2),
-                       "Dark · S1:E2 · Pilot")
+                       "Dark · S1·E2 · Pilot")
         XCTAssertLessThan(BazarrWindowText.notFoundHeight(files: 0), BazarrWindowText.notFoundHeight(files: 1))
         XCTAssertLessThan(BazarrWindowText.notFoundHeight(files: 1), 400)
     }

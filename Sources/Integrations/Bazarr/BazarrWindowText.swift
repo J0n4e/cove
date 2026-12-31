@@ -4,12 +4,17 @@ import Foundation
 // one-card 'Not in Bazarr' message. The matcher's technical reason (IMDb id etc.) goes to the debug log only.
 
 enum BazarrWindowText {
-    /// "Aliens (1986)"; episodes: "Show · S1:E2 · Pilot".
+    /// "Aliens (1986)"; episodes: "Show · S1·E2 · Pilot".
+    nonisolated static func subtitle(_ item: Item) -> String {
+        subtitle(name: item.Name, year: item.ProductionYear, seriesName: item.isEpisode ? item.SeriesName : nil,
+                 season: item.ParentIndexNumber, episode: item.IndexNumber)
+    }
+
     nonisolated static func subtitle(name: String, year: Int?, seriesName: String? = nil, season: Int? = nil,
                                      episode: Int? = nil) -> String {
         if let show = seriesName, !show.isEmpty {
             var parts = [show]
-            if let s = season, let e = episode { parts.append("S\(s):E\(e)") }
+            if let s = season, let e = episode { parts.append("S\(s)·E\(e)") }
             if !name.isEmpty && name != show { parts.append(name) }
             return parts.joined(separator: " · ")
         }

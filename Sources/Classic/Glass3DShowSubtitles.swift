@@ -25,8 +25,11 @@ struct ShowSubtitlesView: View {
     @State private var opening: String?
 
     private var language: String { (chosen.isEmpty ? subLang : chosen).capitalized }
-    private var missing: Int { episodes.filter { !$0.has(language) }.count }
-    private var shown: [EpisodeSubtitles] { onlyMissing ? episodes.filter { !$0.has(language) } : episodes }
+    /// The episodes without the language, except those spoken in it
+    private var missing: [EpisodeSubtitles] {
+        let spoken = ShowSubtitles.spoken(episodes, in: language)
+        return episodes.filter { ShowSubtitles.mark($0, language, spoken: spoken) == .missing }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
@@ -49,29 +52,31 @@ struct ShowSubtitlesView: View {
         HStack(spacing: Glass3DTokens.Space.m) {
             CleanupMenu(symbol: "captions.bubble", value: language, options: SeriesSettings.languages.map { ($0, $0) },
                         selected: language, help: "Language to look for") { chosen = $0.lowercased() }
-            Toggle(isOn: $onlyMissing) { Text("Only without \(language) (\(missing))").cvFont(12) }.toggleStyle(.checkbox)
+            Toggle(isOn: $onlyMissing) { Text("Only without \(language) (\(missing.count))").cvFont(12) }.toggleStyle(.checkbox)
             Spacer(minLength: 0)
         }
     }
 
     private var list: some View {
-        ScrollView {
+        let spoken = ShowSubtitles.spoken(episodes, in: language)
+        let shown = onlyMissing ? missing : episodes
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
                 ForEach(ShowSubtitles.seasons(shown)) { s in
                     Text(s.title.uppercased()).cvFont(11, weight: .semibold).foregroundColor(Glass3DTokens.Grey.secondary)
                         .padding(.top, Glass3DTokens.Space.s)
-                    ForEach(s.episodes) { row($0) }
+                    ForEach(s.episodes) { row($0, mark: ShowSubtitles.mark($0, language, spoken: spoken)) }
                 }
                 if shown.isEmpty, error == nil {
                     EmptyState(symbol: episodes.isEmpty ? "captions.bubble" : "checkmark.circle",
-                               title: episodes.isEmpty ? "No episodes." : "Every episode has \(language) subtitles.")
+                               title: episodes.isEmpty ? "No episodes." : "No episode is missing \(language) subtitles.")
                 }
             }
             .padding(.bottom, Glass3DTokens.Space.s)
         }
     }
 
-    private func row(_ e: EpisodeSubtitles) -> some View {
+    private func row(_ e: EpisodeSubtitles, mark: ShowSubtitles.Mark) -> some View {
         Button { open(e) } label: {
             HStack(spacing: Glass3DTokens.Space.m) {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.xs) {
@@ -80,8 +85,10 @@ struct ShowSubtitlesView: View {
                         .lineLimit(1).truncationMode(.tail)
                 }
                 Spacer(minLength: Glass3DTokens.Space.s)
-                if !e.has(language) {
+                if mark == .missing {
                     Text("No \(language)").cvFont(12, weight: .semibold).foregroundColor(Glass3DTokens.Status.warning)
+                } else if mark == .audio {
+                    Text("\(language) audio").cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
                 }
                 if opening == e.id { Spinner().controlSize(.small) }
                 Image(systemName: "chevron.right").cvFont(11, weight: .bold).foregroundColor(Glass3DTokens.Grey.tertiary)
@@ -92,7 +99,7 @@ struct ShowSubtitlesView: View {
         .buttonStyle(.plainHand)
         .focusEffectDisabled()
         .disabled(opening != nil)
-        .help(ShowSubtitles.line(e, first: language, most: 99))
+        .help(ShowSubtitles.hint(e, first: language))
     }
 
     private func load() async {

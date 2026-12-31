@@ -33,6 +33,35 @@ final class ShowSubtitlesTests: XCTestCase {
         XCTAssertNil(ShowSubtitles.decode(Data("x".utf8)))
     }
 
+    private func episode(_ id: String, audio: [String], files: [String] = []) -> EpisodeSubtitles {
+        EpisodeSubtitles(id: id, season: 1, number: 1, name: id, files: files, inside: [], audio: audio)
+    }
+
+    func testSpokenLanguageIsNotMissing() throws {
+        let ro = episode("a", audio: ["Romanian"]), en = episode("b", audio: ["English"]), none = episode("c", audio: [])
+        XCTAssertEqual(ShowSubtitles.mark(ro, "Romanian", spoken: false), .audio)
+        XCTAssertEqual(ShowSubtitles.mark(en, "Romanian", spoken: false), .missing)
+        XCTAssertEqual(ShowSubtitles.mark(en, "Romanian", spoken: true), .audio, "wrongly labelled file of a Romanian show")
+        XCTAssertEqual(ShowSubtitles.mark(episode("d", audio: ["Romanian"], files: ["Romanian"]), "Romanian", spoken: true), .none)
+        XCTAssertTrue(ShowSubtitles.spoken([ro, ro, en], in: "Romanian"))
+        XCTAssertFalse(ShowSubtitles.spoken([ro, en], in: "Romanian"), "half is not enough")
+        XCTAssertFalse(ShowSubtitles.spoken([none], in: "Romanian"))
+        XCTAssertFalse(ShowSubtitles.spoken([], in: "Romanian"))
+        let json = Data(#"{"Items":[{"Id":"x","MediaSources":[{"Id":"x","MediaStreams":[{"Type":"Audio","Language":"ron"},{"Type":"Audio","Language":"eng"}]}]}]}"#.utf8)
+        XCTAssertEqual(try XCTUnwrap(ShowSubtitles.decode(json)).episodes[0].audio, ["Romanian", "English"])
+    }
+
+    func testHintOnlyWhenTheRowIsCut() {
+        XCTAssertEqual(ShowSubtitles.hint(episode("a", audio: [], files: ["Romanian"]), first: "Romanian"), "")
+        XCTAssertEqual(ShowSubtitles.hint(episode("a", audio: [], files: ["English", "Czech", "Danish", "Romanian"]), first: "Romanian"),
+                       "Files: Romanian, English, Czech, Danish")
+    }
+
+    func testBazarrNoteNamesOnlyWhatNeedsIt() {
+        XCTAssertFalse(SubtitleFilesAPI.connectNote(jellyfin: true).contains("repair"))
+        XCTAssertTrue(SubtitleFilesAPI.connectNote(jellyfin: false).contains("repair"))
+    }
+
     func testLongListsAreCounted() {
         XCTAssertEqual(ShowSubtitles.names(["English", "Czech", "Danish", "Romanian", "Greek"], first: "Romanian"), "Romanian, English, Czech +2")
     }
@@ -52,5 +81,12 @@ final class ShowSubtitlesTests: XCTestCase {
         XCTAssertLessThanOrEqual(DropdownHeight.list(rows: 14, headers: [0, 4, 12], window: 380), 380)
         XCTAssertEqual(DropdownHeight.list(rows: 40, headers: [], window: 900), 372, "plain long lists scroll")
         XCTAssertEqual(DropdownHeight.list(rows: 3, headers: [], window: 900), 102, accuracy: 0.01)
+    }
+}
+
+final class EmptyServerDateTests: XCTestCase {
+    func testYearOneIsNoDate() {
+        XCTAssertNil(classicParseDate("0001-01-01T00:00:00.0000000Z"))
+        XCTAssertNotNil(classicParseDate("2026-12-02T10:00:00.0000000Z"))
     }
 }
