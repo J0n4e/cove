@@ -374,8 +374,7 @@ final class BazarrWindowModel: ObservableObject {
 
     /// "Aliens (1986)" / "Show · S1:E2 · Pilot" under the window's title.
     var subtitleLine: String {
-        BazarrWindowText.subtitle(name: item.Name, year: item.ProductionYear, seriesName: item.isEpisode ? item.SeriesName : nil,
-                                  season: item.ParentIndexNumber, episode: item.IndexNumber)
+        BazarrWindowText.subtitle(item)
     }
 
     /// The Not in Bazarr card's line (nexcrate named when it's connected in cove, else Radarr / Sonarr).

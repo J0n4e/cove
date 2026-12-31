@@ -184,11 +184,11 @@ struct SubtitleFilesWindowView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Glass3DTokens.Space.l) {
-                ItemAdminHeader(title: "Subtitles", subtitle: files.item.Name)
+                ItemAdminHeader(title: "Subtitles", subtitle: BazarrWindowText.subtitle(files.item))
                 ServerSubtitleRepairBackupsSection(files: files)
                 ServerSubtitleFilesSection(files: files)
                 HStack(spacing: Glass3DTokens.Space.s) {
-                    Text(SubtitleFilesAPI.connectNote).cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
+                    Text(SubtitleFilesAPI.connectNote(jellyfin: files.emby.isJellyfin)).cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Open Settings") { SettingsLink.open("bazarr") }.buttonStyle(GlassButtonStyle(.secondary))
                 }
