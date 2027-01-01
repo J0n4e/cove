@@ -55,7 +55,7 @@ enum GeminiTranslate {
         if !earlier.isEmpty { p += "The lines before (don't answer them):\n" + earlier.joined(separator: "\n") + "\n" }
         if !later.isEmpty { p += "The lines after (don't answer them):\n" + later.joined(separator: "\n") + "\n" }
         p += "Answer with exactly the same numbered lines, one per line, as NUMBER<TAB>CORRECTED LINE. "
-            + "Then one last line: \(namesMark) every name of a person, animal, place or product in these lines, separated by commas.\n\n"
+            + "Then one last line: \(namesMark) every name of a person, animal, place or product in these lines, separated by commas. An ordinary word (a food, a kind of animal) is not a name.\n\n"
         return p + numbered(batch)
     }
 
@@ -63,7 +63,8 @@ enum GeminiTranslate {
     nonisolated static func prompt(_ c: TranslateContext, names: [String], earlier: [String], batch: [(Int, String)]) -> String {
         var p = """
         You translate film subtitles from \(c.from) to \(c.to). Write natural, spoken \(c.to), as short as the original. \
-        Translate what is meant, not word for word: an idiom becomes the idiom people use in \(c.to).
+        Translate what is meant, not word for word: an idiom becomes the idiom people use in \(c.to). \
+        Work out from the scene who talks to whom, and use the right gender.
         Rules: NEVER translate names. Names of people, characters, animals, places, brands, products, films and shows stay \
         exactly as they are in \(c.from), even when a \(c.to) form exists or the name is also an ordinary word. \
         Keep numbers, <i> tags and the <br> marks. \

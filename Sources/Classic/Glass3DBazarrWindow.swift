@@ -412,6 +412,9 @@ struct BazarrWindowView: View {
                     BazarrFilesSection(model: model)
                     ServerSubtitleFilesSection(files: model.serverFiles, bazarrPaths: model.subs.compactMap(\.path))
                     BazarrTitleActions(model: model)
+                        .onReceive(NotificationCenter.default.publisher(for: .coveBazarrScanned)) { n in
+                            if n.object as? String == model.item.id { Task { await model.reloadTitle() } }
+                        }
                     BazarrManualSearchSection(model: model)
                 }
             }
