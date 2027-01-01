@@ -41,7 +41,8 @@ enum CreatedSubtitle {
             }
             cur = []
         }
-        for w in withoutRepeats(words.sorted { $0.start < $1.start }) {
+        for var w in withoutRepeats(words.sorted { $0.start < $1.start }) {
+            w.end = min(w.end, w.start + max(2, Double(w.text.count) * 0.25))   // a word drawn out over music
             if let l = cur.last, w.start - l.end > pause || endsSentence(l.text) { flush() }
             cur.append(w)
         }
@@ -83,7 +84,14 @@ enum CreatedSubtitle {
         }
     }
 
-    nonisolated static func endsSentence(_ s: String) -> Bool { s.last.map { ".?!\u{2026}".contains($0) } ?? false }
+    nonisolated static let titles: Set<String> = ["mr", "mrs", "ms", "dr", "st", "prof", "sgt", "lt", "col", "gen", "capt"]
+
+    /// "Mr." and "St." are followed by a name, they end nothing.
+    nonisolated static func endsSentence(_ s: String) -> Bool {
+        guard let last = s.last, ".?!\u{2026}".contains(last) else { return false }
+        let word = s.split(separator: " ").last.map { $0.lowercased().filter(\.isLetter) } ?? ""
+        return !(last == "." && titles.contains(word))
+    }
 
     /// "oh oh oh oh oh" → at most three in a row.
     nonisolated static func withoutRepeats(_ words: [HeardWord], limit: Int = 3) -> [HeardWord] {
@@ -133,15 +141,109 @@ enum CreatedSubtitle {
         return Array(out.prefix(limit))
     }
 
-    /// The words of the second listening that fall where nothing was heard the first time.
+    nonisolated static func tokens(_ s: String) -> [String] {
+        s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
+    }
+
+    /// The words of the second listening that fall where nothing was heard the first time. A short piece starts just before
+    /// the silence, so it often hears the last words of the line before again ("for you." + "you."): those go.
     nonisolated static func merged(_ first: [HeardWord], again: [HeardWord], minSure: Double = 0.3) -> [HeardWord] {
-        var out = first.sorted { $0.start < $1.start }
+        let heard = first.sorted { $0.start < $1.start }
+        var fresh: [HeardWord] = []
         for w in again.sorted(by: { $0.start < $1.start }) {
             if let s = w.sure, s < minSure { continue }
-            let free = !out.contains { $0.start < w.end - 0.05 && $0.end > w.start + 0.05 }
-            if free { out.append(w) }
+            let free = !(heard + fresh.suffix(20)).contains { $0.start < w.end - 0.05 && $0.end > w.start + 0.05 }
+            if free { fresh.append(w) }
+        }
+        var out = heard, i = 0, h = 0
+        while i < fresh.count {
+            while h < heard.count, heard[h].start <= fresh[i].start { h += 1 }
+            var j = i
+            while j < fresh.count, h == heard.count || fresh[j].start < heard[h].start { j += 1 }
+            out += withoutEcho(Array(fresh[i..<j]), after: heard[max(0, h - 6)..<h])
+            i = j
         }
         return out.sorted { $0.start < $1.start }
+    }
+
+    nonisolated private static func withoutEcho(_ run: [HeardWord], after before: ArraySlice<HeardWord>) -> [HeardWord] {
+        guard let a = run.first, let b = before.last, a.start - b.end < 1.5 else { return run }
+        for n in stride(from: min(run.count, before.count), to: 0, by: -1) {
+            let stops = n == run.count || run[n].start - run[n - 1].end > 0.25 || endsSentence(run[n - 1].text)
+            if stops, run.prefix(n).flatMap({ tokens($0.text) }) == before.suffix(n).flatMap({ tokens($0.text) }) { return Array(run.dropFirst(n)) }
+        }
+        return run
+    }
+
+    // MARK: The finished lines
+
+    /// Gemini's answer for a line that is sung
+    nonisolated static let song = "\u{266A}"
+    nonisolated static let fastest = 25.0
+    nonisolated static let comfortable = 17.0
+
+    struct Polished: Equatable, Sendable {
+        var before: [RepairCue] = []
+        var after: [RepairCue] = []
+        var songs = 0
+        var echoes = 0
+    }
+
+    private struct Pair { var a: Double; var b: Double; var from: [String]; var to: [String] }
+
+    /// Heard lines and their translation, side by side: sung lines and repeated endings go, a line too short to read joins
+    /// the next one, and every line stays as long as the next one lets it.
+    nonisolated static func polished(_ before: [RepairCue], _ after: [RepairCue]) -> Polished {
+        var r = Polished(), all: [Pair] = []
+        for (x, y) in zip(before, after) {
+            guard let (a, b) = span(x.timing) else { continue }
+            let text = x.lines.joined(separator: " ")
+            if text.contains(song), tokens(text).isEmpty { r.songs += 1; continue }
+            if let p = all.last, a - p.b < 1.5, isEcho(text, of: p.from.joined(separator: " ")) { r.echoes += 1; continue }
+            all.append(Pair(a: a, b: b, from: x.lines, to: y.lines))
+        }
+        var out: [Pair] = []
+        for (i, p) in all.enumerated() {
+            let next = i + 1 < all.count ? all[i + 1].a : .infinity
+            if let l = out.last {
+                let n = count(l.to) + 1 + count(p.to), alone = Double(count(l.to)) / max(0.1, p.a - l.a)
+                let here = Double(count(p.to)) / max(0.1, next - p.a), both = Double(n) / max(0.1, min(next, p.b + 1) - l.a)
+                let fast = max(alone, p.a - l.b < 0.5 ? here : 0)
+                if fast > fastest, both < fast * 0.85, n <= maxLetters, count(l.from) + 1 + count(p.from) <= maxLetters, p.b - l.a <= maxSeconds + 1 {
+                    out[out.count - 1] = Pair(a: l.a, b: p.b, from: joined(l.from, p.from), to: joined(l.to, p.to))
+                    continue
+                }
+            }
+            out.append(p)
+        }
+        for i in out.indices {
+            let next = i + 1 < out.count ? out[i + 1].a - 0.04 : .infinity
+            let want = max(minSeconds, Double(count(out[i].to)) / comfortable)
+            out[i].b = max(out[i].a + 0.05, min(max(out[i].b, out[i].a + want), next))
+            if out[i].b - out[i].a < want {   // a little earlier, when the line before is over
+                let free = i > 0 ? out[i - 1].b + 0.04 : 0
+                out[i].a = min(out[i].a, max(free, out[i].a - 0.4, out[i].b - want))
+            }
+        }
+        for (i, p) in out.enumerated() {
+            r.before.append(RepairCue(number: String(i + 1), timing: timing(p.a, p.b), lines: p.from))
+            r.after.append(RepairCue(number: String(i + 1), timing: timing(p.a, p.b), lines: p.to))
+        }
+        return r
+    }
+
+    nonisolated private static func count(_ rows: [String]) -> Int { rows.reduce(-1) { $0 + $1.count + 1 } }
+
+    /// Two short lines keep a row each
+    nonisolated private static func joined(_ x: [String], _ y: [String]) -> [String] {
+        let a = x.joined(separator: " "), b = y.joined(separator: " ")
+        return a.count <= rowLetters && b.count <= rowLetters ? [a, b] : rows(a + " " + b)
+    }
+
+    /// "you." after "I came here for you."
+    nonisolated static func isEcho(_ s: String, of line: String) -> Bool {
+        let a = tokens(s), b = tokens(line)
+        return !a.isEmpty && a.count <= 4 && b.count > a.count && Array(b.suffix(a.count)) == a
     }
 
     // MARK: Cues

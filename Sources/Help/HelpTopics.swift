@@ -856,7 +856,7 @@ enum HelpTopics {
                                   "Also save the English subtitle (on at first, only for the sound): keeps the English lines as their own file, in the language that is spoken. For another language Cove then starts from that file and doesn't have to listen again.",
                                   "You see every line before anything is saved. Save adds a new file next to the video, with a short line that says it was made with AI; your other files stay.",
                                   "It runs in the background, one title after the other, and you can close the window. If Gemini's free limit is used up, click Create again later: Cove goes on from there, as long as it stays open.",
-                                  "Music, shouting and several people talking at once lose lines. Clear speech works best. Lines that are only a sound (\"Huh?\") are left out."]),
+                                  "Music, shouting and several people talking at once lose lines. Clear speech works best. Lines that are only a sound (\"Huh?\") and song lyrics are left out."]),
                         .place("A movie's or episode's page → ⋯ → Subtitles… → Create subtitles"),
                     ]),
                     HelpSection(heading: "Subtitles on Emby", blocks: [

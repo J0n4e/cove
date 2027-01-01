@@ -28,6 +28,38 @@ final class CreateSubtitlesTests: XCTestCase {
         XCTAssertEqual(CreatedSubtitle.withoutRepeats((0..<9).map { w(Double($0), Double($0) + 0.5, "Flan") }).count, 3)
     }
 
+    func testRepeatedEndingsGo() {
+        let first = [w(1, 1.2, "for"), w(1.2, 1.5, "you.")]
+        XCTAssertEqual(CreatedSubtitle.merged(first, again: [w(1.6, 1.9, "you."), w(4, 4.5, "Wait!")]).map(\.text), ["for", "you.", "Wait!"])
+        XCTAssertEqual(CreatedSubtitle.merged(first, again: [w(1.6, 1.8, "You"), w(1.85, 2.1, "know"), w(2.1, 2.4, "what?")]).count, 5)
+        XCTAssertTrue(CreatedSubtitle.isEcho("go now.", of: "Should be good to go now."))
+        XCTAssertTrue(!CreatedSubtitle.isEcho("No.", of: "No."))
+        XCTAssertTrue(!CreatedSubtitle.isEcho("Just find.", of: "Just find?"))
+    }
+
+    func testTitlesDontEndASentence() {
+        XCTAssertEqual(CreatedSubtitle.lines([w(0, 0.3, "Thanks,"), w(0.3, 0.6, "Mr."), w(0.6, 1, "Hayes."), w(1.1, 1.5, "Goodbye.")]).map(\.text),
+                       ["Thanks, Mr. Hayes.", "Goodbye."])
+        XCTAssertTrue(CreatedSubtitle.endsSentence("No."))
+    }
+
+    func testAWordDrawnOutDoesntSplitTheRest() {
+        let l = CreatedSubtitle.lines([w(0, 9, "Set"), w(9, 9.2, "to"), w(9.2, 9.4, "take"), w(9.4, 9.6, "it"), w(9.6, 9.9, "back")])
+        XCTAssertEqual(l.map(\.text), ["Set", "to take it back"])
+    }
+
+    func testPolishedLines() {
+        func c(_ l: [(Double, Double, String)]) -> [RepairCue] { CreatedSubtitle.cues(l.map { TimedLine(start: $0.0, end: $0.1, text: $0.2) }) }
+        let en = c([(1, 3, "I came here for you."), (3.1, 4, "you."), (5, 9, "\u{266A}"), (10, 10.3, "Is that right, really?"), (10.3, 12, "Sure."), (20, 21, "Bye.")])
+        let ro = c([(1, 3, "Am venit pentru tine."), (3.1, 4, "tine."), (5, 9, "\u{266A}"), (10, 10.3, "Chiar a\u{0219}a e?"), (10.3, 12, "Sigur."), (20, 21, "Pa.")])
+        let p = CreatedSubtitle.polished(en, ro)
+        XCTAssertEqual(p.songs, 1)
+        XCTAssertEqual(p.echoes, 1)
+        XCTAssertEqual(p.after.map(\.lines), [["Am venit pentru tine."], ["Chiar a\u{0219}a e?", "Sigur."], ["Pa."]])
+        XCTAssertEqual(p.before.map(\.timing), p.after.map(\.timing))
+        XCTAssertEqual(p.before.count, 3)
+    }
+
     func testNoLastWordStandsAlone() {
         let words = "Flantasy Flan, Flantasy Flan, and every time you see my face".split(separator: " ").enumerated()
             .map { w(Double($0.offset) * 0.6, Double($0.offset) * 0.6 + 0.5, String($0.element)) }
