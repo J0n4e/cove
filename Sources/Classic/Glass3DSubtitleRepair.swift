@@ -27,6 +27,9 @@ struct RepairPlan: Equatable, Sendable {
     var autoFixes = 0
     /// Gemini / Gemini + word list / word list: kept with the backup after Save ("Repaired with Gemini").
     var kind: RepairMethod = .wordList
+    /// Create subtitles…: what was heard, in its own language, to save as a second file
+    var heardText: String?
+    var heardLanguage = ""
 
     /// The text Save uploads: every change, except the cues in `unticked`, which keep their auto-fixed text.
     /// The encoding (UTF-8) and the automatic fixes always apply.
