@@ -58,6 +58,11 @@ extension ServerSubtitleFilesModel {
     }
 }
 
+extension Notification.Name {
+    /// Bazarr read a title's folder again after Create subtitles; object = the item's id
+    static let coveBazarrScanned = Notification.Name("coveBazarrScanned")
+}
+
 /// What a stopped try already has, so the next one goes on from there (until Cove quits).
 @MainActor
 enum CreateDrafts {
@@ -212,8 +217,11 @@ final class CreateSubtitlesWork: RepairWork {
         progress("Getting macOS ready to listen (the first time it downloads the language)\u{2026}")
         try await SoundListener.install(locale)
         progress("Loading the sound from the server\u{2026}")
-        let sound = try await download(source: src.Id, track: audio.Index)
-        defer { try? FileManager.default.removeItem(at: sound) }
+        let file = try await download(source: src.Id, track: audio.Index, runtime: Double(full?.RunTimeTicks ?? 0) / 10_000_000, progress: progress)
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), let sound = WaveSound(data), sound.seconds > 1 else {
+            throw Stop(text: "The media server sent no usable sound.")
+        }
         let words = try await SoundListener.all(sound, locale: locale, names: names) { line in Task { @MainActor in progress(line) } }
         try Task.checkCancellation()
         let cues = CreatedSubtitle.cues(CreatedSubtitle.lines(words))
@@ -222,21 +230,19 @@ final class CreateSubtitlesWork: RepairWork {
     }
 
     /// Only the sound, into a temporary file (removed after listening).
-    private func download(source: String, track: Int) async throws -> URL {
+    private func download(source: String, track: Int, runtime: Double, progress: @escaping @MainActor (String) -> Void) async throws -> URL {
         guard let u = SoundFile.address(server: files.emby.server, itemId: files.item.id, sourceId: source, track: track, play: UUID().uuidString)
         else { throw Stop(text: "Bad address.") }
-        var r = URLRequest(url: u, timeoutInterval: 900)
+        SoundFile.removeLeftovers()
+        var r = URLRequest(url: u, timeoutInterval: 180)   // no byte for 3 minutes: give up
         files.emby.authorize(&r)
-        let t0 = Date()
+        let t0 = Date(), out = SoundFile.newFile()
         do {
-            let (tmp, resp) = try await Net.session.download(for: r)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
-                try? FileManager.default.removeItem(at: tmp)
-                throw Stop(text: "The media server couldn't send the sound.")
+            let status = try await SoundFile.load(r, to: out, session: Net.session) { n in
+                Task { @MainActor in progress(SoundFile.loading(n, runtime: runtime)) }
             }
-            let out = FileManager.default.temporaryDirectory.appendingPathComponent("CoveSound-\(UUID().uuidString).flac")
-            try FileManager.default.moveItem(at: tmp, to: out)
-            DebugLog.write("create subtitles: sound loaded in \(Int(Date().timeIntervalSince(t0))) s")
+            DebugLog.write("create subtitles: sound HTTP \(status) in \(Int(Date().timeIntervalSince(t0))) s")
+            guard status == 200 else { throw Stop(text: "The media server couldn't send the sound.") }
             return out
         } catch let s as Stop { throw s } catch {
             if Task.isCancelled { throw CancellationError() }
@@ -245,11 +251,24 @@ final class CreateSubtitlesWork: RepairWork {
         }
     }
 
+    /// Bazarr looks at the folder again, or it goes on calling the new languages missing. Runs on its own after Save.
+    private func tellBazarr() {
+        guard BazarrConnection.shared.configured else { return }
+        let (item, emby) = (files.item, files.emby)
+        Task { @MainActor in
+            guard let t = await BazarrStore.shared.match(item, emby: emby).target else { return }
+            let err = await BazarrConnection.shared.run(BazarrAPI.titleAction(t, .scanDisk), .scanDisk)
+            DebugLog.write("create subtitles: Bazarr scanned, \(err == nil ? "ok" : "failed")")
+            if err == nil { NotificationCenter.default.post(name: .coveBazarrScanned, object: item.id) }
+        }
+    }
+
     func save(_ plan: RepairPlan) async -> String? {
         let heard = CreateKeepHeard.isOn() ? plan.heardText : nil   // the tick as it was when Save was clicked
         let (err, fresh) = await files.uploadReplacing(oldPath: nil, language: language, forced: false, hi: false, text: plan.text)
         if let err { return err }
         CreateDrafts.all[draftKey] = nil
+        defer { tellBazarr() }
         DebugLog.write("create subtitles: saved, listed \(fresh != nil)")
         var what = CreateLanguage.name(language) + " subtitle"
         if let heard {

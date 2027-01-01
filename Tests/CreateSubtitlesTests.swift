@@ -28,6 +28,66 @@ final class CreateSubtitlesTests: XCTestCase {
         XCTAssertEqual(CreatedSubtitle.withoutRepeats((0..<9).map { w(Double($0), Double($0) + 0.5, "Flan") }).count, 3)
     }
 
+    func testNoLastWordStandsAlone() {
+        let words = "Flantasy Flan, Flantasy Flan, and every time you see my face".split(separator: " ").enumerated()
+            .map { w(Double($0.offset) * 0.6, Double($0.offset) * 0.6 + 0.5, String($0.element)) }
+        let l = CreatedSubtitle.lines(words)
+        XCTAssertEqual(l.count, 2)
+        XCTAssertTrue(l.allSatisfy { $0.text.split(separator: " ").count > 3 })
+    }
+
+    private func wave(_ samples: [Int16], rate: Int = 1000) -> Data {
+        var d = Data("RIFF".utf8)
+        func add(_ v: Int, _ n: Int) { for k in 0..<n { d.append(UInt8(v >> (8 * k) & 255)) } }
+        add(0, 4); d.append(Data("WAVEfmt ".utf8)); add(16, 4); add(1, 2); add(1, 2); add(rate, 4); add(rate * 2, 4); add(2, 2); add(16, 2)
+        d.append(Data("LIST".utf8)); add(3, 4); d.append(Data([1, 2, 3, 0]))   // a block of odd length before the sound
+        d.append(Data("data".utf8)); add(0, 4)                                  // a streaming server doesn't know the size
+        for s in samples { add(Int(UInt16(bitPattern: s)), 2) }
+        return d
+    }
+
+    func testWaveIsCutAtQuietSpots() throws {
+        var s = [Int16](repeating: 9000, count: 30_000)
+        for i in 9_200..<9_800 { s[i] = 0 }
+        let sound = try XCTUnwrap(WaveSound(wave(s)))
+        XCTAssertEqual(sound.seconds, 30)
+        let p = sound.pieces(length: 10, search: 2)
+        XCTAssertEqual(p.first?.start, 0)
+        XCTAssertEqual(p.last?.end, 30)
+        XCTAssertTrue(zip(p, p.dropFirst()).allSatisfy { $0.end == $1.start })
+        XCTAssertTrue((9.2...9.8).contains(p[0].end))
+        XCTAssertTrue(p.allSatisfy { $0.end - $0.start <= 12.5 })
+        let one = try XCTUnwrap(WaveSound(sound.file(p[0])))
+        XCTAssertEqual(one.samples, Int(p[0].end * 1000))
+        XCTAssertNil(WaveSound(Data("fLaC".utf8) + Data(count: 100)))
+    }
+
+    func testTimeLimitLetsGoOfHangingWork() async throws {
+        let ok = try await TimeLimit.run(5) { 7 }
+        XCTAssertEqual(ok, 7)
+        let t0 = Date()
+        do {
+            _ = try await TimeLimit.run(0.2) { () async -> Int in
+                await withCheckedContinuation { (c: CheckedContinuation<Int, Never>) in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 3) { c.resume(returning: 1) }   // ignores cancelling
+                }
+            }
+            XCTFail("no limit")
+        } catch { XCTAssertTrue(error is TimeLimit.Reached) }
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 2)
+    }
+
+    func testLoadingLineAndLeftovers() throws {
+        XCTAssertEqual(SoundFile.loading(45_000_000, runtime: 6250), "Loading the sound: 45 of 200 MB\u{2026}")
+        XCTAssertEqual(SoundFile.loading(45_000_000, runtime: 0), "Loading the sound: 45 MB\u{2026}")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for n in ["CoveSound-1.flac", "CoveSound-2.wav", "other.wav"] { try Data([1]).write(to: dir.appendingPathComponent(n)) }
+        SoundFile.removeLeftovers(in: dir)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["other.wav"])
+    }
+
     func testQuietPartsAreCutIntoOverlappingPieces() {
         let q = CreatedSubtitle.quietWindows([w(0, 1, "a"), w(2, 3, "b"), w(63, 64, "c")], duration: 66)
         XCTAssertEqual(q.first?.start, 2.5)

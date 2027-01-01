@@ -35,20 +35,39 @@ enum CreatedSubtitle {
         var out: [TimedLine] = []
         var cur: [HeardWord] = []
         func flush() {
-            defer { cur = [] }
-            guard let a = cur.first, let b = cur.last else { return }
-            let t = cur.map(\.text).joined(separator: " ")
-            if !isNoise(t) { out.append(TimedLine(start: a.start, end: b.end, text: t)) }
+            for p in split(cur) {
+                let t = p.map(\.text).joined(separator: " ")
+                if let a = p.first, let b = p.last, !isNoise(t) { out.append(TimedLine(start: a.start, end: b.end, text: t)) }
+            }
+            cur = []
         }
         for w in withoutRepeats(words.sorted { $0.start < $1.start }) {
-            if let f = cur.first, let l = cur.last {
-                let letters = cur.reduce(w.text.count) { $0 + $1.text.count + 1 }
-                if w.start - l.end > pause || endsSentence(l.text) || letters > maxLetters || w.end - f.start > maxSeconds { flush() }
-            }
+            if let l = cur.last, w.start - l.end > pause || endsSentence(l.text) { flush() }
             cur.append(w)
         }
         flush()
         return readable(out)
+    }
+
+    nonisolated private static func letters(_ w: ArraySlice<HeardWord>) -> Int { w.reduce(-1) { $0 + $1.text.count + 1 } }
+
+    /// A sentence too long for one line, in parts of about the same length, so no last word stands alone.
+    nonisolated static func split(_ words: [HeardWord]) -> [ArraySlice<HeardWord>] {
+        guard let a = words.first, let b = words.last else { return [] }
+        let all = letters(words[...])
+        var n = max(1, Int((Double(all) / Double(maxLetters)).rounded(.up)), Int(((b.end - a.start) / maxSeconds).rounded(.up)))
+        while true {
+            n = min(n, words.count)
+            var parts: [ArraySlice<HeardWord>] = [], from = 0, sum = 0
+            for i in words.indices {
+                sum += words[i].text.count + 1
+                if parts.count < n - 1, sum * n >= (all + 1) * (parts.count + 1) { parts.append(words[from...i]); from = i + 1 }
+            }
+            if from < words.count { parts.append(words[from...]) }
+            let fits = parts.allSatisfy { letters($0) <= maxLetters && ($0.last?.end ?? 0) - ($0.first?.start ?? 0) <= maxSeconds }
+            if fits || n == words.count { return parts }
+            n += 1
+        }
     }
 
     /// Sounds that aren't words; repeated letters count once ("Hmmm", "Ooh").
