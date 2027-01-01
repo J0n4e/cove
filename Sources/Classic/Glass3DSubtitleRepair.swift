@@ -551,6 +551,13 @@ final class RepairAnnouncer: ObservableObject {
 
     nonisolated static func readyTitle(_ name: String) -> String { "Subtitle repair ready for \u{201C}\(name)\u{201D}" }
     nonisolated static func failedTitle(_ name: String) -> String { "Subtitle repair failed for \u{201C}\(name)\u{201D}" }
+    /// Create subtitles… runs in the same queue, but it isn't a repair.
+    nonisolated static func readyTitle(_ j: RepairJob) -> String {
+        j.subtitleId == "create" ? "New subtitle ready for \u{201C}\(j.itemName)\u{201D}" : readyTitle(j.itemName)
+    }
+    nonisolated static func failedTitle(_ j: RepairJob) -> String {
+        j.subtitleId == "create" ? "No subtitle created for \u{201C}\(j.itemName)\u{201D}" : failedTitle(j.itemName)
+    }
     nonisolated static func popupText(_ j: RepairJob) -> String {
         if case .ready(let p) = j.state { return p.summary + ". Nothing is saved until you click Save." }
         return ""
@@ -559,11 +566,11 @@ final class RepairAnnouncer: ObservableObject {
     func announce(_ j: RepairJob) {
         switch j.state {
         case .ready:
-            Task { await SystemNotifier.shared.postRepair(title: Self.readyTitle(j.itemName), body: Self.popupText(j), jobId: j.id) }
+            Task { await SystemNotifier.shared.postRepair(title: Self.readyTitle(j), body: Self.popupText(j), jobId: j.id) }
             showPopup(j)
         case .failed(let m):
-            Task { await SystemNotifier.shared.postRepair(title: Self.failedTitle(j.itemName), body: m, jobId: j.id) }
-            let line = Self.failedTitle(j.itemName) + ": " + m
+            Task { await SystemNotifier.shared.postRepair(title: Self.failedTitle(j), body: m, jobId: j.id) }
+            let line = Self.failedTitle(j) + ": " + m
             if let p = PlayerModel.active { p.showInsightToast(line) }
             else { emby?.toast = Emby.Toast(text: line, icon: "exclamationmark.triangle") }
         default: break
@@ -592,7 +599,7 @@ final class RepairAnnouncer: ObservableObject {
         guard let j = RepairQueue.shared.job(id), j.isReady else { nextWindow(); return }
         windowShowing = true
         Task { @MainActor in
-            let (i, _) = await GlassMessage.choose(Self.readyTitle(j.itemName), Self.popupText(j),
+            let (i, _) = await GlassMessage.choose(Self.readyTitle(j), Self.popupText(j),
                                                    choices: ["Review & Save", "Later"], offerDontAsk: false)
             windowShowing = false
             if i == 0 { RepairQueue.shared.openReview(id) }
@@ -610,7 +617,7 @@ struct RepairReadyPlayerCard: View {
             Spacer()
             if let j = announcer.overPlayer.first {
                 VStack(alignment: .leading, spacing: Glass3DTokens.Space.s) {
-                    Label(RepairAnnouncer.readyTitle(j.itemName), systemImage: "wand.and.stars").cvFont(14, weight: .semibold)
+                    Label(RepairAnnouncer.readyTitle(j), systemImage: "wand.and.stars").cvFont(14, weight: .semibold)
                     Text(RepairAnnouncer.popupText(j)).cvFont(12).foregroundColor(Glass3DTokens.Grey.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {

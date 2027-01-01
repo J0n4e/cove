@@ -49,6 +49,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <!-- Google Cast: finding Chromecasts / Google TVs on the local network (Bonjour) -->
   <key>NSLocalNetworkUsageDescription</key><string>Cove looks for Cast devices on your network.</string>
+  <!-- Create subtitles: macOS listens to a title's sound on this Mac -->
+  <key>NSSpeechRecognitionUsageDescription</key><string>Cove listens to the sound of a film or episode to write a subtitle for it. This happens on your Mac.</string>
   <key>NSBonjourServices</key><array><string>_googlecast._tcp</string></array>
   <!-- Many home Emby servers use plain http (e.g. http://host:8096); allow it for the app (see SECURITY.md).
        Web views (YouTube trailers, https only) keep full ATS: with this key present, the one above is ignored for them. -->
