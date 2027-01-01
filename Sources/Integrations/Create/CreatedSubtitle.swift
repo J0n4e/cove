@@ -38,7 +38,7 @@ enum CreatedSubtitle {
             defer { cur = [] }
             guard let a = cur.first, let b = cur.last else { return }
             let t = cur.map(\.text).joined(separator: " ")
-            if t.contains(where: { $0.isLetter || $0.isNumber }) { out.append(TimedLine(start: a.start, end: b.end, text: t)) }
+            if !isNoise(t) { out.append(TimedLine(start: a.start, end: b.end, text: t)) }
         }
         for w in withoutRepeats(words.sorted { $0.start < $1.start }) {
             if let f = cur.first, let l = cur.last {
@@ -49,6 +49,19 @@ enum CreatedSubtitle {
         }
         flush()
         return readable(out)
+    }
+
+    /// Sounds that aren't words; repeated letters count once ("Hmmm", "Ooh").
+    nonisolated static let sounds: Set<String> = ["a", "ah", "ahh", "aha", "o", "oh", "uh", "um", "er", "h", "hm", "m", "hu", "huh", "eh", "ha", "hah", "heh", "ugh", "ow"]
+
+    /// Nothing but a sound ("Huh?", "Oh, oh!") or no letters at all: not worth a line.
+    nonisolated static func isNoise(_ s: String) -> Bool {
+        let words = s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        return words.allSatisfy { w in
+            var k = ""
+            for ch in w where k.last != ch { k.append(ch) }
+            return sounds.contains(k)
+        }
     }
 
     nonisolated static func endsSentence(_ s: String) -> Bool { s.last.map { ".?!\u{2026}".contains($0) } ?? false }
@@ -151,6 +164,9 @@ enum CreatedSubtitle {
     // MARK: The line that says so
 
     nonisolated static func label(_ language: String) -> String { language == "ro" ? "[Subtitrare f\u{0103}cut\u{0103} cu AI]" : "[Subtitle made with AI]" }
+
+    /// The line from `labelled`, when Cove reads such a file again.
+    nonisolated static func isLabel(_ c: RepairCue) -> Bool { [label("ro"), label("en")].contains(c.lines.joined(separator: " ")) }
 
     /// Three seconds in the first free moment, so a made subtitle is never taken for a translator's work.
     nonisolated static func labelled(_ cues: [RepairCue], language: String) -> [RepairCue] {

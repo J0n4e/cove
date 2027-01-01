@@ -22,7 +22,10 @@ final class CreateSubtitlesTests: XCTestCase {
 
     func testRepeatsAndNoiseGo() {
         let l = CreatedSubtitle.lines((0..<9).map { w(Double($0) * 0.4, Double($0) * 0.4 + 0.3, "Oh") } + [w(20, 20.5, "...")])
-        XCTAssertEqual(l.map(\.text), ["Oh Oh Oh"])
+        XCTAssertTrue(l.isEmpty)
+        for s in ["Huh?", "Ooh!", "Hmmm...", "Oh, oh!", "M.", "?!"] { XCTAssertTrue(CreatedSubtitle.isNoise(s), s) }
+        for s in ["No!", "Oh, Muriel!", "Hey!", "Flan?", "4"] { XCTAssertTrue(!CreatedSubtitle.isNoise(s), s) }
+        XCTAssertEqual(CreatedSubtitle.withoutRepeats((0..<9).map { w(Double($0), Double($0) + 0.5, "Flan") }).count, 3)
     }
 
     func testQuietPartsAreCutIntoOverlappingPieces() {
@@ -77,6 +80,23 @@ final class CreateSubtitlesTests: XCTestCase {
         XCTAssertEqual(GeminiAPI.generateRequest(model: "m", key: "k", prompt: "p", timeout: GeminiTranslate.timeout).timeoutInterval, 60)
     }
 
+    func testHeardLinesComeBackCorrectedAndTranslated() {
+        var c = TranslateContext(title: "Courage", plot: "", names: [], from: "English", to: "Romanian", heard: true, ownTitle: "King of Flan")
+        XCTAssertTrue(c.pairs)
+        let p = GeminiTranslate.prompt(c, earlier: [], batch: [(1, "One four plant")])
+        XCTAssertTrue(p.contains("called \u{201C}King of Flan\u{201D}"))
+        XCTAssertTrue(p.contains(GeminiTranslate.pairMark))
+        XCTAssertEqual(GeminiTranslate.pair("Want more flan. ||| Vreți mai mult flan.")?.original, "Want more flan.")
+        XCTAssertEqual(GeminiTranslate.pair("Want more flan. ||| Vreți mai mult flan.")?.translated, "Vreți mai mult flan.")
+        XCTAssertEqual(GeminiTranslate.accepted([(1, "a"), (2, "b")], answer: [1: "x ||| y", 2: "only one"], pairs: true).missing, [2])
+        XCTAssertEqual(GeminiTranslate.correction("Want more flan.", of: "One four plant"), "Want more flan.")
+        XCTAssertEqual(GeminiTranslate.correction(String(repeating: "x", count: 90), of: "Hi"), "Hi")
+        c.to = "English"
+        XCTAssertTrue(!c.pairs)
+        XCTAssertTrue(GeminiTranslate.prompt(c, earlier: [], batch: [(1, "a")]).contains("You correct English"))
+        XCTAssertTrue(CreatedSubtitle.labelled([], language: "en").allSatisfy { CreatedSubtitle.isLabel($0) })
+    }
+
     func testAnswersAreChecked() {
         let r = GeminiTranslate.accepted([(1, "a"), (2, "b"), (3, "c")], answer: [1: "x", 2: " ", 9: "y"])
         XCTAssertEqual(r.ok, [1: "x"])
@@ -91,6 +111,19 @@ final class CreateSubtitlesTests: XCTestCase {
     func testProgressLines() {
         XCTAssertEqual(RepairProgressStep.parse("Listening: minute 3 of 11\u{2026}"), RepairProgressStep(done: 2, total: 11))
         XCTAssertNil(RepairProgressStep.parse("Loading the sound from the server\u{2026}"))
+    }
+
+    func testTheHeardTextIsOnlyKeptForATranslatedSound() {
+        let a = CreatedSubtitle.cues([TimedLine(start: 1, end: 2, text: "Hi")]), b = CreatedSubtitle.cues([TimedLine(start: 1, end: 2, text: "Salut")])
+        let p = CreateSubtitlesWork.plan(before: a, after: b, left: 0, source: .sound, from: "en", to: "ro")
+        XCTAssertEqual(p.heardLanguage, "en")
+        XCTAssertTrue(p.heardText?.contains("Hi") == true)
+        XCTAssertNil(CreateSubtitlesWork.plan(before: a, after: b, left: 0, source: .file("x"), from: "en", to: "ro").heardText)
+        XCTAssertNil(CreateSubtitlesWork.plan(before: a, after: a, left: 0, source: .sound, from: "en", to: "en").heardText)
+        let d = UserDefaults(suiteName: "CreateKeepHeard-\(UUID().uuidString)")!
+        XCTAssertTrue(CreateKeepHeard.isOn(d))
+        d.set(false, forKey: CreateKeepHeard.name)
+        XCTAssertFalse(CreateKeepHeard.isOn(d))
     }
 
     func testSourcesAndLanguage() {

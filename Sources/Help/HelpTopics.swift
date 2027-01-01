@@ -852,10 +852,11 @@ enum HelpTopics {
                         .text("Makes a new subtitle for a title that has none in your language. Cove takes the words from an English text subtitle if there is one, else from the sound, and Gemini translates them."),
                         .bullets(["From: the English subtitle files and the ones inside the video, or The sound. An existing subtitle is faster and more exact, so Cove picks it first.",
                                   "The sound needs macOS 26 or newer. The server sends only the sound, and macOS writes down the words on your Mac; the sound never goes to Google. The first time, macOS downloads the language. Cove then listens a second time, in short pieces, where it heard nothing.",
-                                  "Translating needs a Gemini key (Settings → Subtitles → Repair). Google gets the lines, the title, the plot and the names of the characters, never the times. Names are not translated.",
+                                  "Translating needs a Gemini key (Settings → Subtitles → Repair). Google gets the lines, the title, the plot and the names of the characters, never the times. Names are not translated. Lines from the sound are also checked: Gemini corrects words that were misheard.",
+                                  "Also save the English subtitle (on at first, only for the sound): keeps the English lines as their own file, in the language that is spoken. For another language Cove then starts from that file and doesn't have to listen again.",
                                   "You see every line before anything is saved. Save adds a new file next to the video, with a short line that says it was made with AI; your other files stay.",
                                   "It runs in the background, one title after the other, and you can close the window. If Gemini's free limit is used up, click Create again later: Cove goes on from there, as long as it stays open.",
-                                  "Music, shouting and several people talking at once lose lines. Clear speech works best."]),
+                                  "Music, shouting and several people talking at once lose lines. Clear speech works best. Lines that are only a sound (\"Huh?\") are left out."]),
                         .place("A movie's or episode's page → ⋯ → Subtitles… → Create subtitles"),
                     ]),
                     HelpSection(heading: "Subtitles on Emby", blocks: [

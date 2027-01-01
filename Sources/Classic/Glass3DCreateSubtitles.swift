@@ -23,6 +23,12 @@ enum CreateSource: Hashable, Sendable {
     }
 }
 
+/// "Also save the English subtitle" in the preview of a subtitle made from the sound. On until he unticks it.
+enum CreateKeepHeard {
+    nonisolated static let name = "createKeepHeard"
+    nonisolated static func isOn(_ d: UserDefaults = .standard) -> Bool { d.object(forKey: name) as? Bool ?? true }
+}
+
 enum CreateLanguage {
     static let key = "createSubtitleLanguage"
     /// Two-letter code and English name
@@ -98,41 +104,54 @@ final class CreateSubtitlesWork: RepairWork {
         if let d = CreateDrafts.all[draftKey] {
             draft = d
         } else if source == .sound {
-            draft = try await listen(full, names: names, progress: progress)
+            draft = try await listen(full, names: names + [item.Name], progress: progress)
         } else {
             draft = try await read(progress: progress)
         }
         try Task.checkCancellation()
         CreateDrafts.all[draftKey] = draft
-        let before = draft.cues
-        var after = before, left = 0
-        if draft.from != language {
-            guard let key = GeminiKey.value else { throw Stop(text: "Translating needs a Gemini key (Settings \u{2192} Subtitles \u{2192} Repair).") }
+        var before = draft.cues
+        var after = before, left = 0, checked = false
+        let heard = source == .sound, translating = draft.from != language
+        if translating, !GeminiKey.isSet { throw Stop(text: "Translating needs a Gemini key (Settings \u{2192} Subtitles \u{2192} Repair).") }
+        if translating || heard, let key = GeminiKey.value {
             let title = item.SeriesName.map { "\($0), episode \u{201C}\(item.Name)\u{201D}" } ?? item.Name
             let context = TranslateContext(title: title, plot: item.Overview ?? "", names: names, from: CreateLanguage.name(draft.from),
-                                           to: CreateLanguage.name(language), heard: source == .sound)
+                                           to: CreateLanguage.name(language), heard: heard, ownTitle: item.Name)
             let k = draftKey
             let r = await GeminiClient.translate(before.map(GeminiAPI.cueText), context: context, key: key, done: draft.done,
                                                  keep: { CreateDrafts.all[k]?.done = $0 }, progress: progress)
             try Task.checkCancellation()
-            if let e = r.error { throw Stop(text: e) }
+            if let e = r.error, translating { throw Stop(text: e) }   // without a translation the heard lines are still good
+            checked = r.error == nil
             for i in after.indices {
-                if let t = r.lines[i + 1] { after[i].lines = CreatedSubtitle.rows(t) } else { left += 1 }
+                guard let t = r.lines[i + 1] else { left += 1; continue }
+                if context.pairs, let p = GeminiTranslate.pair(t) {
+                    before[i].lines = CreatedSubtitle.rows(GeminiTranslate.correction(p.original, of: GeminiAPI.cueText(before[i])))
+                    after[i].lines = CreatedSubtitle.rows(p.translated)
+                } else {
+                    after[i].lines = CreatedSubtitle.rows(translating ? t : GeminiTranslate.correction(t, of: GeminiAPI.cueText(after[i])))
+                }
             }
         }
-        return Self.plan(before: before, after: after, left: left, source: source, from: draft.from, to: language)
+        return Self.plan(before: before, after: after, left: translating ? left : 0, source: source, from: draft.from, to: language, checked: checked)
     }
 
-    nonisolated static func plan(before: [RepairCue], after: [RepairCue], left: Int, source: CreateSource, from: String, to: String) -> RepairPlan {
+    nonisolated static func plan(before: [RepairCue], after: [RepairCue], left: Int, source: CreateSource, from: String, to: String, checked: Bool = true) -> RepairPlan {
         var s = "\(after.count) lines in \(CreateLanguage.name(to))"
         if left > 0 { s += ", \(left) left in \(CreateLanguage.name(from)) (Gemini gave no answer)" }
         var how = source == .sound ? "Heard by this Mac" : "From the \(CreateLanguage.name(from)) subtitle"
-        if from != to { how += " \u{00B7} translated by Gemini" }
+        if from != to { how += " \u{00B7} translated by Gemini" } else if source == .sound { how += checked ? " \u{00B7} checked by Gemini" : " \u{00B7} not checked by Gemini" }
         let rows = zip(before, after).enumerated().map { i, c in
             RepairPreviewLine(id: i, before: from == to ? "" : c.0.lines.joined(separator: " "), after: c.1.lines.joined(separator: " "),
                               number: String(i + 1), time: RepairReview.shortTime(c.1.timing))
         }
-        return RepairPlan(text: RepairSRT.serialize(CreatedSubtitle.labelled(after, language: to)), summary: s, preview: rows, method: how)
+        var plan = RepairPlan(text: RepairSRT.serialize(CreatedSubtitle.labelled(after, language: to)), summary: s, preview: rows, method: how)
+        if source == .sound, from != to {
+            plan.heardText = RepairSRT.serialize(CreatedSubtitle.labelled(before, language: from))
+            plan.heardLanguage = from
+        }
+        return plan
     }
 
     /// The subtitle the words are taken from: found again by its path or place, since the server's numbers move.
@@ -150,7 +169,7 @@ final class CreateSubtitlesWork: RepairWork {
         case .failure(.message(let m)): throw Stop(text: m)
         case .success(let d):
             if case .stop(let m) = RepairGuard.afterRead(d.text) { throw Stop(text: m) }
-            let cues = (RepairSRT.parse(d.text) ?? []).filter { !$0.lines.joined().trimmingCharacters(in: .whitespaces).isEmpty }
+            let cues = (RepairSRT.parse(d.text) ?? []).filter { !$0.lines.joined().trimmingCharacters(in: .whitespaces).isEmpty && !CreatedSubtitle.isLabel($0) }
             guard !cues.isEmpty else { throw Stop(text: "The server sent no text for this subtitle.") }
             return .init(cues: cues, from: "en", done: [:])
         }
@@ -206,11 +225,23 @@ final class CreateSubtitlesWork: RepairWork {
     }
 
     func save(_ plan: RepairPlan) async -> String? {
+        let heard = CreateKeepHeard.isOn() ? plan.heardText : nil   // the tick as it was when Save was clicked
         let (err, fresh) = await files.uploadReplacing(oldPath: nil, language: language, forced: false, hi: false, text: plan.text)
         if let err { return err }
         CreateDrafts.all[draftKey] = nil
         DebugLog.write("create subtitles: saved, listed \(fresh != nil)")
-        files.emby.toast = Emby.Toast(text: "\(CreateLanguage.name(language)) subtitle created for \u{201C}\(files.item.Name)\u{201D}", icon: "checkmark.circle.fill")
+        var what = CreateLanguage.name(language) + " subtitle"
+        if let heard {
+            let name = CreateLanguage.name(plan.heardLanguage)
+            let (e, _) = await files.uploadReplacing(oldPath: nil, language: plan.heardLanguage, forced: false, hi: false, text: heard)
+            if let e {   // the first file is safe: a failed job would invite saving it twice
+                DebugLog.write("create subtitles: \(name) not saved")
+                files.emby.toast = Emby.Toast(text: "\(what) created, but the \(name) one wasn't saved: \(e)", icon: "exclamationmark.triangle.fill")
+                return nil
+            }
+            what = "\(CreateLanguage.name(language)) and \(name) subtitles"
+        }
+        files.emby.toast = Emby.Toast(text: "\(what) created for \u{201C}\(files.item.Name)\u{201D}", icon: "checkmark.circle.fill")
         return nil
     }
 
@@ -322,6 +353,7 @@ private struct CreateSubtitlesForm: View {
 
 /// Every line with its time; the original in grey above it. Nothing is on the server yet.
 private struct CreateSubtitlesPreview: View {
+    @AppStorage(CreateKeepHeard.name) private var keepHeard = true
     @ObservedObject var files: ServerSubtitleFilesModel
     let plan: RepairPlan
 
@@ -335,6 +367,13 @@ private struct CreateSubtitlesPreview: View {
             .padding(Glass3DTokens.Space.s)
         }
         .frame(minHeight: Glass3DTokens.Space.xxl * 3, maxHeight: Glass3DTokens.Space.xxl * 12)
+        if plan.heardText != nil {
+            Toggle(isOn: $keepHeard) {
+                Text("Also save the \(CreateLanguage.name(plan.heardLanguage)) subtitle").cvFont(12)
+            }
+            .toggleStyle(.checkbox)
+            .help("Saves the grey lines as their own file, so another language doesn't need the sound again")
+        }
         HStack(spacing: Glass3DTokens.Space.s) {
             Text("Saved as a new file next to the video, with a first line that says it was made with AI.")
                 .cvFont(11).foregroundColor(Glass3DTokens.Grey.tertiary).fixedSize(horizontal: false, vertical: true)
