@@ -17,6 +17,8 @@ struct TranslateContext: Equatable, Sendable {
 
 enum GeminiTranslate {
     nonisolated static let batchSize = 60
+    /// A part is done in seconds; a longer silence means the model is overloaded
+    nonisolated static let timeout: TimeInterval = 60
     /// Lines before the batch, sent along so the translator knows who is talking about what
     nonisolated static let before = 8
 
@@ -88,12 +90,18 @@ extension GeminiClient {
                 while true {
                     if Task.isCancelled { return (out, "Cancelled.") }
                     await progress("Gemini: batch \(bi + 1) of \(ranges.count)\u{2026}")
-                    (c, d, retryAfter) = await sendFull(GeminiAPI.generateRequest(model: model, key: key, prompt: prompt))
+                    (c, d, retryAfter) = await sendFull(GeminiAPI.generateRequest(model: model, key: key, prompt: prompt, timeout: GeminiTranslate.timeout))
                     if c == 404 {   // model retired: the newest flash model, once
                         let (mc, md) = await send(GeminiAPI.modelsRequest(key: key))
                         if (200..<300).contains(mc), let m = GeminiAPI.pickModel(md), m != model { model = m; continue }
                     }
-                    guard let wait = GeminiAPI.retryDelay(status: c, attempt: attempt, retryAfter: retryAfter) else { break }
+                    guard let wait = GeminiAPI.retryDelay(status: c, attempt: attempt, retryAfter: retryAfter) else {
+                        // Still busy or silent: the other model, for this part and the rest
+                        guard GeminiAPI.shouldRetry(status: c), c != 0, model != GeminiAPI.backupModel else { break }
+                        DebugLog.write("gemini: \(model) answered \(c), trying \(GeminiAPI.backupModel)")
+                        model = GeminiAPI.backupModel; attempt = 0
+                        continue
+                    }
                     attempt += 1
                     await progress("Gemini is busy: batch \(bi + 1) of \(ranges.count) again in \(Int(wait)) s\u{2026}")
                     try? await Task.sleep(for: .seconds(wait))

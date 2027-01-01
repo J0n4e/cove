@@ -67,6 +67,16 @@ final class CreateSubtitlesTests: XCTestCase {
         }
     }
 
+    func testGeminiModelAndThinking() {
+        XCTAssertEqual(GeminiAPI.defaultModel, "gemini-3.5-flash-lite")
+        for m in [GeminiAPI.defaultModel, GeminiAPI.backupModel] {
+            XCTAssertEqual(GeminiAPI.thinkingConfig(model: m)?["thinkingLevel"] as? String, "minimal")
+            XCTAssertNil(GeminiAPI.thinkingConfig(model: m)?["thinkingBudget"])
+        }
+        XCTAssertEqual(GeminiAPI.thinkingConfig(model: "gemini-3.8-flash")?["thinkingLevel"] as? String, "low")
+        XCTAssertEqual(GeminiAPI.generateRequest(model: "m", key: "k", prompt: "p", timeout: GeminiTranslate.timeout).timeoutInterval, 60)
+    }
+
     func testAnswersAreChecked() {
         let r = GeminiTranslate.accepted([(1, "a"), (2, "b"), (3, "c")], answer: [1: "x", 2: " ", 9: "y"])
         XCTAssertEqual(r.ok, [1: "x"])
