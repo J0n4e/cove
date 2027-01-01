@@ -38,7 +38,7 @@ enum SettingsIndex {
         e(2, .general, "Hover", "Hover effect", "How the top bar lights up under the mouse", ["top bar", "highlight", "mouse"], anchor: "hoverEffect", adv: true),
         e(3, .general, "Hover", "Pill hover", "Hover look of every pill and button", ["button", "hover"], anchor: "pillHover", adv: true),
         e(4, .general, "Hover", "Soft press", "Pills dip slightly when clicked", ["click", "press"], anchor: "pillHover", adv: true),
-        e(5, .general, "Hover", "Poster hover", "Standard or Living card", ["living card", "zoom"], anchor: "posterHover", adv: true),
+        e(5, .general, "Hover", "Poster hover", "Standard, Living card or Expand", ["living card", "zoom", "expand", "wide", "backdrop"], anchor: "posterHover", adv: true),
         e(6, .general, "Look", "Glass: Follow macOS", "Use the macOS Liquid Glass setting", ["liquid glass", "transparency"], anchor: "glass"),
         e(7, .general, "Look", "Glass: Clear to Tinted", "How frosted the glass is", ["frost", "blur", "transparency"], anchor: "glass"),
         e(8, .general, "Look", "App text size", "Overall text size", ["font size", "bigger", "smaller", "accessibility"], anchor: "textSize"),

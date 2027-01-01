@@ -133,9 +133,11 @@ struct PosterCaptionText: View {
     let item: Item
     let showYear: Bool
     let showRatings: Bool
+    var size: CGFloat = 10
+    var color: Color = .secondary
 
     var body: some View {
-        line.cvFont(10, weight: .regular).foregroundColor(.secondary).lineLimit(1)
+        line.cvFont(size, weight: .regular).foregroundColor(color).lineLimit(1)
     }
 
     private var line: Text {
@@ -165,7 +167,27 @@ struct ClassicPosterCard: View {
     @AppStorage("posterLabelAlign") private var labelAlign = "center"
     // Settings → General → Poster hover: Standard (default) or Living card
     @AppStorage(PosterHoverStyle.key) private var posterHoverStyle = PosterHoverStyle.defaultValue.rawValue
+    /// Home's rows with Poster hover = Expand (ExpandingCard.swift)
+    @Environment(\.posterExpand) private var expand
     var body: some View {
+        if let expand, let wide = item.backdropId { expanding(expand, wide) } else { card }
+    }
+
+    private func expanding(_ expand: PosterExpand, _ wide: String) -> some View {
+        let logoId: String? = item.ImageTags?["Logo"] != nil ? item.Id : item.ParentLogoItemId
+        return NavigationLink(value: item) {
+            ExpandingPosterFace(item: item, played: emby.isPlayed(item),
+                                imageURL: emby.image(item.posterId, width: 360),
+                                backdropURL: emby.image(wide, "Backdrop", width: 800),
+                                logoURL: logoId.flatMap { emby.image($0, "Logo", width: 400) },
+                                resume: emby.showsResume(item) ? emby.progressFraction(item) : nil,
+                                accent: Theme.accent(accentName), showTitle: showTitle, showYear: showYear, showRatings: showRatings,
+                                centered: labelAlign == "center", expand: expand)
+        }.buttonStyle(.plainHand)
+        .frame(width: ExpandMath.poster, alignment: .leading)   // the slot in the row stays as it is
+    }
+
+    private var card: some View {
         NavigationLink(value: item) {
             // Hover lives in the child: hovering redraws only it, not this view's server lookups
             ClassicPosterCardFace(item: item, played: emby.isPlayed(item),
