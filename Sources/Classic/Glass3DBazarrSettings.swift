@@ -162,5 +162,5 @@ struct GeminiKeyRow: View {
 }
 
 enum GeminiSettingsText {
-    static let note = "Used only by Repair to add missing diacritics with AI. Without it, Cove uses its built-in word list. Get a key at aistudio.google.com."
+    static let note = "Used by Repair to add missing diacritics, and by Create subtitles to translate. Without it, Repair uses the built-in word list and Create can't translate. Get a key at aistudio.google.com."
 }

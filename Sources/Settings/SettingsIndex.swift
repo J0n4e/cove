@@ -117,7 +117,7 @@ enum SettingsIndex {
         e(56, .subtitles, "Style extras", "Distance from bottom", "Height of the subtitles", ["captions", "position"], anchor: "subBottom", adv: true),
         e(57, .subtitles, "Style extras", "Restore subtitle defaults", "Resets the style", ["captions", "reset"], anchor: "subRestore", adv: true),
         e(60, .subtitles, "Style extras", "Warn before picture subtitles", "Emby with Cove Helper", ["pgs", "vobsub", "transcode", "captions"], anchor: "insightWarn", adv: true),
-        e(84, .subtitles, "Repair", "Gemini API key", "AI diacritics for subtitle Repair", ["ai", "gemini", "diacritics", "key", "token"], anchor: "gemini", admin: true),
+        e(84, .subtitles, "Repair", "Gemini API key", "AI diacritics and translating for subtitles", ["translate", "create subtitles", "ai", "gemini", "diacritics", "key", "token"], anchor: "gemini", admin: true),
     ]
 
     static let servers: [SettingsEntry] = [

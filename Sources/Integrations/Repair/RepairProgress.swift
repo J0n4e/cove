@@ -19,7 +19,9 @@ struct RepairProgressStep: Equatable, Sendable {
     /// The step a progress line names, or nil (reading, saving, Bazarr's fixes: no bar).
     nonisolated static func parse(_ line: String) -> RepairProgressStep? {
         if line.hasPrefix("Adding diacritics") { return RepairProgressStep(done: 0, total: 1, quick: true) }
-        guard line.hasPrefix("Gemini"), let r = line.range(of: #"batch (\d+) of (\d+)"#, options: .regularExpression) else { return nil }
+        // Create subtitles… also counts the minutes and parts it listens to
+        guard line.hasPrefix("Gemini") || line.hasPrefix("Listening"),
+              let r = line.range(of: #"(batch|minute|part) (\d+) of (\d+)"#, options: .regularExpression) else { return nil }
         let nums = line[r].split(separator: " ").compactMap { Int($0) }
         guard nums.count == 2, nums[1] > 0, nums[0] >= 1 else { return nil }
         return RepairProgressStep(done: min(nums[0] - 1, nums[1]), total: nums[1], waiting: line.hasPrefix("Gemini is busy"))

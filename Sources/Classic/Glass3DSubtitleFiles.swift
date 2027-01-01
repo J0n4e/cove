@@ -108,6 +108,7 @@ struct ServerSubtitleFilesSection: View {
             }
         }
         EmbeddedSubtitlesSection(files: files)
+        CreateSubtitlesSection(files: files)
     }
 }
 
@@ -197,6 +198,7 @@ struct SubtitleFilesWindowView: View {
         }
         .scrollIndicators(.automatic)
         .foregroundColor(.white)
+        .dropdownLayer()
         .keepsWindowOpen(!files.busy.isEmpty || files.confirm != nil || files.repairOpen != nil || files.busyBackup != nil
                          || files.savingTrack != nil || files.confirmTrack != nil)
         .onDisappear { files.coveSync?.cancel() }
