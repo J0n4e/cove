@@ -28,7 +28,10 @@ enum GeminiChoice {
 enum GeminiAPI {
     nonisolated static let base = "https://generativelanguage.googleapis.com/v1beta"
     /// Used until the models list says otherwise (a retired model answers 404 → the newest flash is picked).
-    nonisolated static let defaultModel = "gemini-2.5-flash"
+    /// (gemini-2.5-flash was shut down on 1 December 2026; Google names this one as its replacement.)
+    nonisolated static let defaultModel = "gemini-3.5-flash-lite"
+    /// Asked when the first one stays busy or silent.
+    nonisolated static let backupModel = "gemini-3.6-flash"
     nonisolated static let batchSize = 80
     /// Per batch; one retry on a timeout / no connection / 5xx.
     nonisolated static let batchTimeout: TimeInterval = 150
@@ -42,8 +45,8 @@ enum GeminiAPI {
         return r
     }
 
-    nonisolated static func generateRequest(model: String, key: String, prompt: String) -> URLRequest {
-        var r = URLRequest(url: URL(string: base + "/models/" + model + ":generateContent")!, timeoutInterval: batchTimeout)
+    nonisolated static func generateRequest(model: String, key: String, prompt: String, timeout: TimeInterval = batchTimeout) -> URLRequest {
+        var r = URLRequest(url: URL(string: base + "/models/" + model + ":generateContent")!, timeoutInterval: timeout)
         r.httpMethod = "POST"
         r.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -58,10 +61,13 @@ enum GeminiAPI {
     }
 
     /// Thinking off: 2.5 flash models think by default, which made a 150-line batch take minutes (timeouts).
-    /// Only 2.5 flash accepts a budget of 0 (2.5 pro rejects it); 3.x uses thinkingLevel "low" (its minimum).
+    /// 2.5 flash takes a budget of 0 (2.5 pro rejects it). 3.x has levels instead: "minimal" on the flash-lite models and
+    /// on 3.5 / 3.6 flash, which reject or ignore a budget; newer ones start at "low".
     nonisolated static func thinkingConfig(model: String) -> [String: Any]? {
         if model.hasPrefix("gemini-2.5-flash") { return ["thinkingBudget": 0] }
-        if model.hasPrefix("gemini-3") { return ["thinkingLevel": "low"] }
+        let minimal = model.hasPrefix("gemini-3") && model.contains("flash-lite") || ["gemini-3.5-flash", "gemini-3.6-flash"].contains(model)
+        if minimal { return ["thinkingLevel": "minimal"] }
+        if model.hasPrefix("gemini-3") || model.hasPrefix("gemini-4") { return ["thinkingLevel": "low"] }
         return nil
     }
 
