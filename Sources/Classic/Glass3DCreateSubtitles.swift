@@ -38,7 +38,7 @@ enum CreateLanguage {
 }
 
 extension ServerSubtitleFilesModel {
-    static let createId = "create"
+    nonisolated static let createId = "create"
     var createJob: RepairJob? { RepairQueue.shared.job(key: RepairJob.key(server: emby.server, itemId: item.id, subtitleId: Self.createId)) }
 
     func startCreate(from source: CreateSource, to language: String) {
