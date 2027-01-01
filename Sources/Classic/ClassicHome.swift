@@ -17,6 +17,9 @@ struct ClassicHomeContent: View {
     @State private var pageH: CGFloat = .infinity
     @State private var topInset: CGFloat = 0   // the top bar / title bar the banner runs up under
 
+    @AppStorage(PosterHoverStyle.key) private var posterHover = PosterHoverStyle.defaultValue.rawValue
+    private var posterExpands: Bool { PosterHoverStyle.resolve(posterHover) == .expand }
+
     var body: some View {
         let hero = model.heroItems
         ScrollView {
@@ -46,7 +49,7 @@ struct ClassicHomeContent: View {
                                 ClassicResumeCard(item: row.items[$0])
                             }
                         } else {
-                            ArrowScrollRow(ids: Array(row.items.indices), itemWidth: 150, spacing: Glass3DTokens.Space.l, inset: 32) {
+                            ArrowScrollRow(ids: Array(row.items.indices), itemWidth: 150, spacing: Glass3DTokens.Space.l, inset: 32, expands: posterExpands) {
                                 ClassicPosterCard(item: row.items[$0])
                             }.livingCardGroup()
                         }

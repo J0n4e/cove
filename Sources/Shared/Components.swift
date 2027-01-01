@@ -456,21 +456,32 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
     var inset: CGFloat = 40
     /// Scrolled to (leading edge) on appear and when it changes, e.g. the episode in progress
     var startAt: ID? = nil
+    /// Poster hover = Expand: the cards open sideways (ExpandingCard.swift; ids are the cards' places, 0…)
+    var expands = false
     @ViewBuilder let content: (ID) -> Content
     @StateObject private var finder = ScrollFinder()
     @State private var dragStart: CGFloat?
+    @StateObject private var expandRow = PosterExpandRow()
+    @State private var viewport: CGFloat = 0
     @Environment(\.classicGlass) private var classic   // Classic theme: glass arrow buttons
     /// Glass3D: the arrows show only while the pointer is over the row
     @State private var rowHover = false
     var arrowsShown: Bool { !classic || rowHover }
+    private var expandWidth: CGFloat { max(0, viewport - 2 * inset) }
+
+    private func card(_ id: ID) -> some View {
+        content(id).modifier(PosterExpandSlot(index: expands ? id as? Int : nil, row: expandRow,
+                                              place: ExpandPlace(finder: finder, count: ids.count, spacing: spacing, minWidth: expandWidth)))
+    }
 
     var body: some View {
         // No scrollbar: the arrows page the row; trackpad / wheel scrolling still works.
         ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: spacing) {
-                ForEach(ids, id: \.self) { id in content(id).id(id) }
+                ForEach(ids, id: \.self) { id in card(id).id(id) }
             }
+            .frame(minWidth: expands ? expandWidth : nil, alignment: .leading)   // few posters: room to open
             // Room for a hovered card's glow and zoom (the scroll view clips at its edges); the row is pulled back by
             // the extra 12 pt below, so the layout stays as it was and doesn't reach the section title above
             .padding(.vertical, Glass3DTokens.Space.xl)
@@ -491,6 +502,7 @@ struct ArrowScrollRow<ID: Hashable, Content: View>: View {
             )
         }
         .scrollIndicators(.never)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewport = $0 }
         .onAppear { if let s = startAt { DispatchQueue.main.async { proxy.scrollTo(s, anchor: .leading) } } }
         .onChange(of: startAt) { _, s in if let s { proxy.scrollTo(s, anchor: .leading) } }
         }
