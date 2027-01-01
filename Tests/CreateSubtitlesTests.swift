@@ -62,38 +62,50 @@ final class CreateSubtitlesTests: XCTestCase {
         XCTAssertEqual(l[2].timing, "00:00:04,100 --> 00:00:07,100")
     }
 
+    private let flan = TranslateContext(title: "King of Flan", plot: "A man sells flan.", names: ["Courage", "Muriel"], from: "English", to: "Romanian",
+                                        heard: true, ownTitle: "King of Flan")
+
     func testPromptKeepsNamesAndContext() {
-        let c = TranslateContext(title: "King of Flan", plot: "A man sells flan.", names: ["Courage", "Muriel"], from: "English", to: "Romanian", heard: true)
-        let p = GeminiTranslate.prompt(c, earlier: ["Lovely."], batch: [(7, "Where's my flan?")])
-        for s in ["NEVER translate names", "King of Flan", "Courage, Muriel", "speech recognition", "7\tWhere's my flan?", "Lovely."] {
+        let p = GeminiTranslate.prompt(flan, names: ["Courage", "Muriel"], earlier: ["Lovely. => Minunat."], batch: [(7, "Where's my flan?")])
+        for s in ["NEVER translate names", "called \u{201C}King of Flan\u{201D}", "Courage, Muriel", "7\tWhere's my flan?", "Lovely. => Minunat."] {
             XCTAssertTrue(p.contains(s), s)
         }
-    }
-
-    func testGeminiModelAndThinking() {
-        XCTAssertEqual(GeminiAPI.defaultModel, "gemini-3.5-flash-lite")
-        for m in [GeminiAPI.defaultModel, GeminiAPI.backupModel] {
-            XCTAssertEqual(GeminiAPI.thinkingConfig(model: m)?["thinkingLevel"] as? String, "minimal")
-            XCTAssertNil(GeminiAPI.thinkingConfig(model: m)?["thinkingBudget"])
+        let c = GeminiTranslate.correctPrompt(flan, names: ["Courage"], earlier: ["Before"], later: ["Later"], batch: [(1, "One four plant")])
+        for s in ["speech recognition", "Before", "Later", "1\tOne four plant", GeminiTranslate.namesMark, "Stay in English"] {
+            XCTAssertTrue(c.contains(s), s)
         }
-        XCTAssertEqual(GeminiAPI.thinkingConfig(model: "gemini-3.8-flash")?["thinkingLevel"] as? String, "low")
-        XCTAssertEqual(GeminiAPI.generateRequest(model: "m", key: "k", prompt: "p", timeout: GeminiTranslate.timeout).timeoutInterval, 60)
     }
 
-    func testHeardLinesComeBackCorrectedAndTranslated() {
-        var c = TranslateContext(title: "Courage", plot: "", names: [], from: "English", to: "Romanian", heard: true, ownTitle: "King of Flan")
-        XCTAssertTrue(c.pairs)
-        let p = GeminiTranslate.prompt(c, earlier: [], batch: [(1, "One four plant")])
-        XCTAssertTrue(p.contains("called \u{201C}King of Flan\u{201D}"))
-        XCTAssertTrue(p.contains(GeminiTranslate.pairMark))
-        XCTAssertEqual(GeminiTranslate.pair("Want more flan. ||| Vreți mai mult flan.")?.original, "Want more flan.")
-        XCTAssertEqual(GeminiTranslate.pair("Want more flan. ||| Vreți mai mult flan.")?.translated, "Vreți mai mult flan.")
-        XCTAssertEqual(GeminiTranslate.accepted([(1, "a"), (2, "b")], answer: [1: "x ||| y", 2: "only one"], pairs: true).missing, [2])
+    func testGeminiModelsAndThinking() {
+        XCTAssertEqual(GeminiAPI.defaultModel, "gemini-3.5-flash-lite")
+        XCTAssertEqual(GeminiTranslate.models.first, "gemini-helium")
+        XCTAssertEqual(GeminiTranslate.models.map { GeminiAPI.thinkingConfig(model: $0)?["thinkingLevel"] as? String }, ["medium", "minimal", "minimal"])
+        XCTAssertEqual(GeminiAPI.thinkingConfig(model: "gemini-3.8-flash")?["thinkingLevel"] as? String, "low")
+        for s in [-1, 404, 429, 503, 400] { XCTAssertTrue(GeminiTranslate.nextModel(status: s, body: Data()), "\(s)") }
+        for s in [0, 401, 403] { XCTAssertTrue(!GeminiTranslate.nextModel(status: s, body: Data()), "\(s)") }
+        XCTAssertTrue(!GeminiTranslate.nextModel(status: 400, body: Data("API_KEY_INVALID".utf8)))
+    }
+
+    func testLostNamesAreFound() {
+        let names = ["Nowhere", "King of Flan", "Muriel"]
+        XCTAssertEqual(GeminiTranslate.lostNames("But creepy stuff happens in Nowhere.", "Dar în pustiu se întâmplă lucruri ciudate.", names: names), ["Nowhere"])
+        XCTAssertEqual(GeminiTranslate.lostNames("We've got all of Nowhere.", "Avem tot Nowhere-ul.", names: names), [])
+        XCTAssertEqual(GeminiTranslate.lostNames("I will be the King<br>of Flan.", "Voi fi Regele Flanului.", names: names), ["King of Flan"])
+        XCTAssertEqual(GeminiTranslate.lostNames("It came out of nowhere.", "A apărut din senin.", names: names), [])
+        let p = GeminiTranslate.namesPrompt(flan, lines: [(4, "In Nowhere.", "În pustiu.", ["Nowhere"])])
+        XCTAssertTrue(p.contains("4\tIn Nowhere. => În pustiu. [Nowhere]"))
+    }
+
+    func testListedNamesMustBeInTheText() {
+        let a = "1\tBuy Flantasy Flan.\n2\tIn Nowhere.\nNAMES: Flantasy Flan, Nowhere, Katz, dog."
+        XCTAssertEqual(GeminiTranslate.listedNames(a, in: ["Buy Flantasy Flan.", "In Nowhere.", "dog"]), ["Flantasy Flan", "Nowhere"])
+        XCTAssertEqual(GeminiTranslate.listedNames("1\tHi", in: ["Hi"]), [])
+        XCTAssertEqual(GeminiAPI.parseLines(a).count, 2)
+    }
+
+    func testCorrections() {
         XCTAssertEqual(GeminiTranslate.correction("Want more flan.", of: "One four plant"), "Want more flan.")
         XCTAssertEqual(GeminiTranslate.correction(String(repeating: "x", count: 90), of: "Hi"), "Hi")
-        c.to = "English"
-        XCTAssertTrue(!c.pairs)
-        XCTAssertTrue(GeminiTranslate.prompt(c, earlier: [], batch: [(1, "a")]).contains("You correct English"))
         XCTAssertTrue(CreatedSubtitle.labelled([], language: "en").allSatisfy { CreatedSubtitle.isLabel($0) })
     }
 
@@ -110,6 +122,7 @@ final class CreateSubtitlesTests: XCTestCase {
 
     func testProgressLines() {
         XCTAssertEqual(RepairProgressStep.parse("Listening: minute 3 of 11\u{2026}"), RepairProgressStep(done: 2, total: 11))
+        XCTAssertEqual(RepairProgressStep.parse("Gemini translates: part 2 of 9\u{2026}"), RepairProgressStep(done: 1, total: 9))
         XCTAssertNil(RepairProgressStep.parse("Loading the sound from the server\u{2026}"))
     }
 

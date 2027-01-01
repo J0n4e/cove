@@ -61,7 +61,16 @@ extension ServerSubtitleFilesModel {
 /// What a stopped try already has, so the next one goes on from there (until Cove quits).
 @MainActor
 enum CreateDrafts {
-    struct Draft { var cues: [RepairCue]; var from: String; var done: [Int: String] }
+    struct Draft {
+        var cues: [RepairCue]
+        var from: String
+        /// Translated lines, corrected lines (both by number) and the names found in them
+        var done: [Int: String] = [:]
+        var fixed: [Int: String] = [:]
+        var names: [String] = []
+        /// A smaller Gemini model did some of it
+        var backup = false
+    }
     static var all: [String: Draft] = [:]
 }
 
@@ -111,7 +120,7 @@ final class CreateSubtitlesWork: RepairWork {
         try Task.checkCancellation()
         CreateDrafts.all[draftKey] = draft
         var before = draft.cues
-        var after = before, left = 0, checked = false
+        var after = before, left = 0, checked = false, backup = draft.backup
         let heard = source == .sound, translating = draft.from != language
         if translating, !GeminiKey.isSet { throw Stop(text: "Translating needs a Gemini key (Settings \u{2192} Subtitles \u{2192} Repair).") }
         if translating || heard, let key = GeminiKey.value {
@@ -119,22 +128,34 @@ final class CreateSubtitlesWork: RepairWork {
             let context = TranslateContext(title: title, plot: item.Overview ?? "", names: names, from: CreateLanguage.name(draft.from),
                                            to: CreateLanguage.name(language), heard: heard, ownTitle: item.Name)
             let k = draftKey
-            let r = await GeminiClient.translate(before.map(GeminiAPI.cueText), context: context, key: key, done: draft.done,
-                                                 keep: { CreateDrafts.all[k]?.done = $0 }, progress: progress)
-            try Task.checkCancellation()
-            if let e = r.error, translating { throw Stop(text: e) }   // without a translation the heard lines are still good
-            checked = r.error == nil
-            for i in after.indices {
-                guard let t = r.lines[i + 1] else { left += 1; continue }
-                if context.pairs, let p = GeminiTranslate.pair(t) {
-                    before[i].lines = CreatedSubtitle.rows(GeminiTranslate.correction(p.original, of: GeminiAPI.cueText(before[i])))
-                    after[i].lines = CreatedSubtitle.rows(p.translated)
-                } else {
-                    after[i].lines = CreatedSubtitle.rows(translating ? t : GeminiTranslate.correction(t, of: GeminiAPI.cueText(after[i])))
+            let gemini = GeminiTranslator(context: context, key: key, names: draft.names, progress: progress)
+            if heard {
+                let r = await gemini.correct(before.map(GeminiAPI.cueText), done: draft.fixed, keep: {
+                    CreateDrafts.all[k]?.fixed = $0
+                    CreateDrafts.all[k]?.names = $1
+                })
+                try Task.checkCancellation()
+                if let e = r.error, translating { throw Stop(text: e) }   // without a translation the heard lines are still good
+                checked = r.error == nil
+                for i in before.indices {
+                    if let t = r.lines[i + 1] { before[i].lines = CreatedSubtitle.rows(GeminiTranslate.correction(t, of: GeminiAPI.cueText(before[i]))) }
+                }
+                after = before
+            }
+            if translating {
+                let r = await gemini.translate(before.map(GeminiAPI.cueText), done: draft.done, keep: { CreateDrafts.all[k]?.done = $0 })
+                try Task.checkCancellation()
+                if gemini.usedBackup { CreateDrafts.all[k]?.backup = true }
+                if let e = r.error { throw Stop(text: e) }
+                for i in after.indices {
+                    if let t = r.lines[i + 1] { after[i].lines = CreatedSubtitle.rows(t) } else { left += 1 }
                 }
             }
+            backup = backup || gemini.usedBackup
         }
-        return Self.plan(before: before, after: after, left: translating ? left : 0, source: source, from: draft.from, to: language, checked: checked)
+        var plan = Self.plan(before: before, after: after, left: left, source: source, from: draft.from, to: language, checked: checked)
+        if backup { plan.method += " \u{00B7} partly by a smaller model, the best one was busy" }
+        return plan
     }
 
     nonisolated static func plan(before: [RepairCue], after: [RepairCue], left: Int, source: CreateSource, from: String, to: String, checked: Bool = true) -> RepairPlan {
@@ -171,7 +192,7 @@ final class CreateSubtitlesWork: RepairWork {
             if case .stop(let m) = RepairGuard.afterRead(d.text) { throw Stop(text: m) }
             let cues = (RepairSRT.parse(d.text) ?? []).filter { !$0.lines.joined().trimmingCharacters(in: .whitespaces).isEmpty && !CreatedSubtitle.isLabel($0) }
             guard !cues.isEmpty else { throw Stop(text: "The server sent no text for this subtitle.") }
-            return .init(cues: cues, from: "en", done: [:])
+            return .init(cues: cues, from: "en")
         }
     }
 
@@ -197,7 +218,7 @@ final class CreateSubtitlesWork: RepairWork {
         try Task.checkCancellation()
         let cues = CreatedSubtitle.cues(CreatedSubtitle.lines(words))
         guard !cues.isEmpty else { throw Stop(text: "No speech was found in the sound.") }
-        return .init(cues: cues, from: from, done: [:])
+        return .init(cues: cues, from: from)
     }
 
     /// Only the sound, into a temporary file (removed after listening).

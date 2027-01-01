@@ -15,65 +15,110 @@ struct TranslateContext: Equatable, Sendable {
     var heard: Bool
     /// The film's or episode's own name: it can be somebody's name ("King of Flan")
     var ownTitle = ""
-
-    /// Heard and translated: Gemini sends the corrected line and its translation
-    var pairs: Bool { heard && from != to }
 }
 
 enum GeminiTranslate {
-    nonisolated static let batchSize = 60
-    /// A part is done in seconds; a longer silence means the model is overloaded
-    nonisolated static let timeout: TimeInterval = 60
-    /// Lines before the batch, sent along so the translator knows who is talking about what
-    nonisolated static let before = 8
+    /// Best first; the next one when a model stays busy, is used up (each has its own free limit) or is gone.
+    nonisolated static let models = ["gemini-helium", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    /// Large parts: the free limit counts requests per day
+    nonisolated static let batchSize = 150
+    /// Lines around a part that are sent along, so the model knows the scene
+    nonisolated static let before = 200
+    nonisolated static let after = 100
+    nonisolated static let translatedBefore = 15
+    nonisolated static let namesMark = "NAMES:"
 
-    nonisolated static func prompt(_ c: TranslateContext, earlier: [String], batch: [(Int, String)]) -> String {
-        let job = c.from == c.to ? """
-        You correct \(c.from) film subtitles. Change only what was misheard; keep everything else word for word.
-        Keep names, numbers and the <br> marks. Answer every numbered line by itself: never join, split, skip or explain lines.
-
-        """ : """
-        You translate film subtitles from \(c.from) to \(c.to). Write natural, spoken \(c.to), as short as the original.
-        Rules: NEVER translate names. Names of people, characters, animals, places, brands, products, films and shows stay \
-        exactly as they are in \(c.from), even when a \(c.to) form exists. Keep numbers, <i> tags and the <br> marks. \
-        Translate every numbered line by itself: never join, split, skip or explain lines.
-
-        """
-        var p = job
-        if c.to == "Romanian" { p += "Use correct diacritics (\u{0103}, \u{00E2}, \u{00EE}, \u{0219}, \u{021B}, with a comma below).\n" }
-        if c.heard {
-            p += "The lines were written down by speech recognition. A word that makes no sense is probably misheard: use the title, "
-                + "the plot, the names and the lines around it to work out what was said, and write that. A slogan or a name that comes back "
-                + "is said the same way each time. When you can't tell, keep what is there.\n"
-        }
-        p += "Title: \(c.title)\n"
+    nonisolated private static func about(_ c: TranslateContext, names: [String]) -> String {
+        var p = "Title: \(c.title)\n"
         if c.ownTitle.split(separator: " ").count > 1 {
             p += "When somebody is called \u{201C}\(c.ownTitle)\u{201D} in a line, that is a name: keep it exactly like that.\n"
         }
         if !c.plot.isEmpty { p += "Plot: \(c.plot.prefix(700).replacingOccurrences(of: "\n", with: " "))\n" }
-        if !c.names.isEmpty { p += "Names: \(c.names.joined(separator: ", "))\n" }
-        if !earlier.isEmpty { p += "The lines just before, only so you know the scene (don't answer them):\n" + earlier.joined(separator: "\n") + "\n" }
-        let form = c.pairs ? "CORRECTED \(c.from) LINE \(pairMark) \(c.to) TRANSLATION" : c.from == c.to ? "CORRECTED LINE" : "TRANSLATION"
-        p += "Answer with exactly the same numbered lines, one per line, as NUMBER<TAB>\(form), and nothing else.\n\n"
-        return p + batch.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n")
+        if !names.isEmpty { p += "Names: \(names.joined(separator: ", "))\n" }
+        return p
     }
 
-    nonisolated static let pairMark = "|||"
+    nonisolated private static func numbered(_ batch: [(Int, String)]) -> String { batch.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n") }
 
-    /// "Want more flan. ||| Vreți mai mult flan." → both; nil when one of them is missing.
-    nonisolated static func pair(_ s: String) -> (original: String, translated: String)? {
-        let p = s.components(separatedBy: pairMark).map { $0.trimmingCharacters(in: .whitespaces) }
-        return p.count == 2 && !p[0].isEmpty && !p[1].isEmpty ? (p[0], p[1]) : nil
+    /// Step 1, only for lines from the sound: what was really said, in the same language.
+    nonisolated static func correctPrompt(_ c: TranslateContext, names: [String], earlier: [String], later: [String], batch: [(Int, String)]) -> String {
+        var p = """
+        These \(c.from) film lines were written down by speech recognition, which makes many mistakes. Write what was really said.
+        Read all the lines first and work out the story. Then look at every line: if it makes no sense in its scene, find the words \
+        that SOUND alike and do make sense ("bye" for "buy", "plan" for a product name that rhymes with it). A name, a product or a \
+        slogan that comes back is the same each time: write it the same way each time. Write names with their right spelling and a capital \
+        letter. A line that is right stays word for word. When you can't tell, keep what is there; never make up new content.
+        Stay in \(c.from). Keep the <br> marks. Answer every numbered line by itself: never join, split, skip or explain lines.
+
+        """
+        p += about(c, names: names)
+        if !earlier.isEmpty { p += "The lines before (don't answer them):\n" + earlier.joined(separator: "\n") + "\n" }
+        if !later.isEmpty { p += "The lines after (don't answer them):\n" + later.joined(separator: "\n") + "\n" }
+        p += "Answer with exactly the same numbered lines, one per line, as NUMBER<TAB>CORRECTED LINE. "
+            + "Then one last line: \(namesMark) every name of a person, animal, place or product in these lines, separated by commas.\n\n"
+        return p + numbered(batch)
+    }
+
+    /// Step 2. `earlier`: the lines just before with their translation.
+    nonisolated static func prompt(_ c: TranslateContext, names: [String], earlier: [String], batch: [(Int, String)]) -> String {
+        var p = """
+        You translate film subtitles from \(c.from) to \(c.to). Write natural, spoken \(c.to), as short as the original. \
+        Translate what is meant, not word for word: an idiom becomes the idiom people use in \(c.to).
+        Rules: NEVER translate names. Names of people, characters, animals, places, brands, products, films and shows stay \
+        exactly as they are in \(c.from), even when a \(c.to) form exists or the name is also an ordinary word. \
+        Keep numbers, <i> tags and the <br> marks. \
+        Translate every numbered line by itself: never join, split, skip or explain lines.
+
+        """
+        if c.to == "Romanian" { p += "Use correct diacritics (\u{0103}, \u{00E2}, \u{00EE}, \u{0219}, \u{021B}, with a comma below).\n" }
+        p += about(c, names: names)
+        if !earlier.isEmpty { p += "The lines just before and their translation, so you go on in the same way (don't answer them):\n" + earlier.joined(separator: "\n") + "\n" }
+        p += "Answer with exactly the same numbered lines, one per line, as NUMBER<TAB>TRANSLATION, and nothing else.\n\n"
+        return p + numbered(batch)
+    }
+
+    /// Lines whose translation lost a name, asked once more.
+    nonisolated static func namesPrompt(_ c: TranslateContext, lines: [(Int, String, String, [String])]) -> String {
+        "In these \(c.to) subtitle lines a name from the \(c.from) line is missing or was translated. Write the \(c.to) line again with "
+            + "the name exactly as in \(c.from) (an ending after a hyphen is fine). If the word is no name in that line, repeat the \(c.to) line unchanged.\n"
+            + "Title: \(c.title)\nEach line: NUMBER<TAB>\(c.from) => \(c.to) [names]. Answer with the same numbers, one per line, as NUMBER<TAB>\(c.to) LINE, and nothing else.\n\n"
+            + lines.map { "\($0.0)\t\($0.1) => \($0.2) [\($0.3.joined(separator: ", "))]" }.joined(separator: "\n")
+    }
+
+    /// The names Gemini listed after the corrected lines; only ones that are really in the text.
+    nonisolated static func listedNames(_ answer: String, in text: [String]) -> [String] {
+        guard let l = answer.components(separatedBy: "\n").last(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(namesMark) }) else { return [] }
+        let all = text.joined(separator: "\n")
+        return l.trimmingCharacters(in: .whitespaces).dropFirst(namesMark.count).components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "."))) }
+            .filter { $0.count > 2 && $0.first?.isUppercase == true && holds(all, $0) }
+    }
+
+    /// `name` as whole words, capital letters as written.
+    nonisolated static func holds(_ line: String, _ name: String) -> Bool {
+        line.range(of: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: name) + "(?![\\p{L}\\p{N}])", options: .regularExpression) != nil
+    }
+
+    /// Names in the original that the translation doesn't have. Endings are fine ("Nowhere-ul").
+    nonisolated static func lostNames(_ original: String, _ translated: String, names: [String]) -> [String] {
+        let o = original.replacingOccurrences(of: GeminiAPI.lineBreak, with: " "), t = translated.replacingOccurrences(of: GeminiAPI.lineBreak, with: " ")
+        return names.filter { holds(o, $0) && t.range(of: $0, options: .caseInsensitive) == nil }
+    }
+
+    /// Worth asking another model: busy, silent, used up, gone or not taking this request. A refused key isn't, nor no connection.
+    nonisolated static func nextModel(status: Int, body: Data) -> Bool {
+        if status == 400 { return !GeminiAPI.message(status: status, body: body).contains("refused the key") }
+        return status != 0 && (status == 404 || GeminiAPI.shouldRetry(status: status))
     }
 
     /// A correction much longer than the line isn't one: then the heard line stays.
     nonisolated static func correction(_ new: String, of old: String) -> String { new.count <= old.count * 2 + 20 ? new : old }
 
     /// The answers that can be used, and the numbers that are missing.
-    nonisolated static func accepted(_ batch: [(Int, String)], answer: [Int: String], pairs: Bool = false) -> (ok: [Int: String], missing: [Int]) {
+    nonisolated static func accepted(_ batch: [(Int, String)], answer: [Int: String]) -> (ok: [Int: String], missing: [Int]) {
         var ok: [Int: String] = [:], missing: [Int] = []
         for (n, _) in batch {
-            if let t = answer[n]?.trimmingCharacters(in: .whitespaces), !t.isEmpty, !t.contains("\u{FFFD}"), !pairs || pair(t) != nil { ok[n] = t } else { missing.append(n) }
+            if let t = answer[n]?.trimmingCharacters(in: .whitespaces), !t.isEmpty, !t.contains("\u{FFFD}") { ok[n] = t } else { missing.append(n) }
         }
         return (ok, missing)
     }
@@ -95,55 +140,110 @@ enum GeminiTranslate {
     }
 }
 
-extension GeminiClient {
-    /// All lines in order. `done`: what an earlier try already has (by number); `keep` gets every finished part.
-    static func translate(_ lines: [String], context: TranslateContext, key: String, done: [Int: String],
-                          keep: @MainActor ([Int: String]) -> Void,
-                          progress: @MainActor (String) -> Void) async -> (lines: [Int: String], error: String?) {
+/// One title's talk with Gemini: the model in use and the names learned on the way.
+@MainActor
+final class GeminiTranslator {
+    let context: TranslateContext
+    let key: String
+    private(set) var names: [String]
+    private var models = GeminiTranslate.models
+    /// A smaller model did some of it
+    private(set) var usedBackup = false
+    private let progress: @MainActor (String) -> Void
+
+    init(context: TranslateContext, key: String, names: [String], progress: @escaping @MainActor (String) -> Void) {
+        self.context = context; self.key = key; self.progress = progress
+        self.names = context.names
+        learn(names)
+    }
+
+    private func learn(_ more: [String]) {
+        for n in more where !names.contains(where: { $0.lowercased() == n.lowercased() }) && names.count < 80 { names.append(n) }
+    }
+
+    /// One question; `step` is "Gemini translates: part 2 of 9".
+    private func ask(_ prompt: String, step: String) async -> (Int, Data) {
+        var attempt = 0
+        while true {
+            if Task.isCancelled { return (0, Data()) }
+            progress(step + "\u{2026}")
+            let model = models[0], t0 = Date()
+            let (c, d, retryAfter) = await GeminiClient.sendFull(GeminiAPI.generateRequest(model: model, key: key, prompt: prompt))
+            DebugLog.write("gemini: \(step), \(model) HTTP \(c) in \(Int(Date().timeIntervalSince(t0))) s")
+            if (200..<300).contains(c) {
+                if model != GeminiTranslate.models[0] { usedBackup = true }
+                return (c, d)
+            }
+            if let wait = GeminiAPI.retryDelay(status: c, attempt: attempt, retryAfter: retryAfter) {
+                attempt += 1
+                progress("Gemini is busy, again in \(Int(wait)) s (\(step.replacingOccurrences(of: "Gemini ", with: "")))\u{2026}")
+                try? await Task.sleep(for: .seconds(wait))
+                continue
+            }
+            guard models.count > 1, GeminiTranslate.nextModel(status: c, body: d) else { return (c, d) }
+            models.removeFirst()
+            attempt = 0
+        }
+    }
+
+    /// Every part in order; the second round asks only for lines the first answer left out.
+    private func parts(_ lines: [String], label: String, done: [Int: String], prompt: ([Int: String], Range<Int>, [(Int, String)]) -> String,
+                       finish: (String, [(Int, String)], inout [Int: String]) async -> Void) async -> (lines: [Int: String], error: String?) {
         var out = done
-        var model = GeminiAPI.defaultModel
         let ranges = GeminiAPI.batches(count: lines.count, size: GeminiTranslate.batchSize)
-        DebugLog.write("gemini: translate \(lines.count) lines in \(ranges.count) batches, \(done.count) already done")
         for (bi, range) in ranges.enumerated() {
             var open = range.map { ($0 + 1, lines[$0]) }.filter { out[$0.0] == nil }
-            let earlier = Array(lines[max(0, range.lowerBound - GeminiTranslate.before)..<range.lowerBound])
             var round = 0
-            while !open.isEmpty, round < 2 {   // the second round asks only for lines the first answer left out
+            while !open.isEmpty, round < 2 {
                 round += 1
-                let prompt = GeminiTranslate.prompt(context, earlier: earlier, batch: open)
-                var attempt = 0
-                var c = 0, d = Data(), retryAfter: String?
-                while true {
-                    if Task.isCancelled { return (out, "Cancelled.") }
-                    await progress("Gemini: batch \(bi + 1) of \(ranges.count)\u{2026}")
-                    (c, d, retryAfter) = await sendFull(GeminiAPI.generateRequest(model: model, key: key, prompt: prompt, timeout: GeminiTranslate.timeout))
-                    if c == 404 {   // model retired: the newest flash model, once
-                        let (mc, md) = await send(GeminiAPI.modelsRequest(key: key))
-                        if (200..<300).contains(mc), let m = GeminiAPI.pickModel(md), m != model { model = m; continue }
-                    }
-                    guard let wait = GeminiAPI.retryDelay(status: c, attempt: attempt, retryAfter: retryAfter) else {
-                        // Still busy or silent: the other model, for this part and the rest
-                        guard GeminiAPI.shouldRetry(status: c), c != 0, model != GeminiAPI.backupModel else { break }
-                        DebugLog.write("gemini: \(model) answered \(c), trying \(GeminiAPI.backupModel)")
-                        model = GeminiAPI.backupModel; attempt = 0
-                        continue
-                    }
-                    attempt += 1
-                    await progress("Gemini is busy: batch \(bi + 1) of \(ranges.count) again in \(Int(wait)) s\u{2026}")
-                    try? await Task.sleep(for: .seconds(wait))
-                }
-                DebugLog.write("gemini: translate batch \(bi + 1)/\(ranges.count) HTTP \(c)")
-                guard (200..<300).contains(c) else {
-                    return (out, GeminiTranslate.message(status: c, body: d, done: bi, of: ranges.count))
-                }
-                let r = GeminiTranslate.accepted(open, answer: GeminiAPI.parseLines(GeminiAPI.responseText(d) ?? ""), pairs: context.pairs)
+                let (c, d) = await ask(prompt(out, range, open), step: "\(label): part \(bi + 1) of \(ranges.count)")
+                if Task.isCancelled { return (out, "Cancelled.") }
+                guard (200..<300).contains(c) else { return (out, GeminiTranslate.message(status: c, body: d, done: bi, of: ranges.count)) }
+                let text = GeminiAPI.responseText(d) ?? ""
+                let r = GeminiTranslate.accepted(open, answer: GeminiAPI.parseLines(text))
                 out.merge(r.ok) { $1 }
-                await keep(out)
+                await finish(text, open, &out)
                 let missing = Set(r.missing)
                 open = open.filter { missing.contains($0.0) }
             }
-            if !open.isEmpty { DebugLog.write("gemini: translate batch \(bi + 1): \(open.count) lines without an answer") }
+            if !open.isEmpty { DebugLog.write("gemini: \(label), part \(bi + 1): \(open.count) lines without an answer") }
         }
         return (out, nil)
+    }
+
+    /// Step 1: the heard lines, corrected. `keep` gets the lines and the names after every part.
+    func correct(_ lines: [String], done: [Int: String], keep: @MainActor ([Int: String], [String]) -> Void) async -> (lines: [Int: String], error: String?) {
+        await parts(lines, label: "Gemini corrects the \(context.from)", done: done, prompt: { out, range, open in
+            func line(_ i: Int) -> String { out[i + 1] ?? lines[i] }
+            return GeminiTranslate.correctPrompt(context, names: names,
+                                                 earlier: (max(0, range.lowerBound - GeminiTranslate.before)..<range.lowerBound).map(line),
+                                                 later: (range.upperBound..<min(lines.count, range.upperBound + GeminiTranslate.after)).map(line), batch: open)
+        }, finish: { text, _, out in
+            learn(GeminiTranslate.listedNames(text, in: Array(out.values)))
+            keep(out, names)
+        })
+    }
+
+    /// Step 2: the translation. A line that lost a name is asked once more.
+    func translate(_ lines: [String], done: [Int: String], keep: @MainActor ([Int: String]) -> Void) async -> (lines: [Int: String], error: String?) {
+        await parts(lines, label: "Gemini translates", done: done, prompt: { out, range, open in
+            let earlier = (max(0, range.lowerBound - GeminiTranslate.translatedBefore)..<range.lowerBound).compactMap { i in out[i + 1].map { "\(lines[i]) => \($0)" } }
+            return GeminiTranslate.prompt(context, names: names, earlier: earlier, batch: open)
+        }, finish: { _, open, out in
+            let lost = open.compactMap { n, s -> (Int, String, String, [String])? in
+                guard let t = out[n] else { return nil }
+                let l = GeminiTranslate.lostNames(s, t, names: names)
+                return l.isEmpty ? nil : (n, s, t, l)
+            }
+            if !lost.isEmpty {
+                let (c, d) = await ask(GeminiTranslate.namesPrompt(context, lines: lost), step: "Gemini checks the names")
+                if (200..<300).contains(c) {
+                    let r = GeminiTranslate.accepted(lost.map { ($0.0, $0.1) }, answer: GeminiAPI.parseLines(GeminiAPI.responseText(d) ?? ""))
+                    out.merge(r.ok) { $1 }
+                }
+                DebugLog.write("gemini: \(lost.count) lines asked again for a name, HTTP \(c)")
+            }
+            keep(out)
+        })
     }
 }
