@@ -158,7 +158,15 @@ final class CreateSubtitlesWork: RepairWork {
             }
             backup = backup || gemini.usedBackup
         }
+        var songs = 0
+        if heard {
+            let p = CreatedSubtitle.polished(before, after)
+            (before, after, songs) = (p.before, p.after, p.songs)
+            DebugLog.write("create subtitles: \(p.songs) sung lines and \(p.echoes) repeated endings left out, \(after.count) lines")
+            guard !after.isEmpty else { throw Stop(text: "No speech was found in the sound.") }
+        }
         var plan = Self.plan(before: before, after: after, left: left, source: source, from: draft.from, to: language, checked: checked)
+        if songs > 0 { plan.summary += ", \(songs) sung \(songs == 1 ? "line" : "lines") left out" }
         if backup { plan.method += " \u{00B7} partly by a smaller model, the best one was busy" }
         return plan
     }

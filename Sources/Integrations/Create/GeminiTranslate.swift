@@ -48,6 +48,7 @@ enum GeminiTranslate {
         that SOUND alike and do make sense ("bye" for "buy", "plan" for a product name that rhymes with it). A name, a product or a \
         slogan that comes back is the same each time: write it the same way each time. Write names with their right spelling and a capital \
         letter. A line that is right stays word for word. When you can't tell, keep what is there; never make up new content.
+        A line that is sung (song lyrics, not somebody talking) gets only \(CreatedSubtitle.song) as its answer. \
         Stay in \(c.from). Keep the <br> marks. Answer every numbered line by itself: never join, split, skip or explain lines.
 
         """
