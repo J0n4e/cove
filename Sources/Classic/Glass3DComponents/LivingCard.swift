@@ -10,8 +10,6 @@ import SwiftUI
 /// Settings → General → Poster hover (key "posterHoverStyle").
 enum PosterHoverStyle: String, CaseIterable {
     case standard, living
-    /// Home's poster rows open the poster into its wide picture (ExpandingCard.swift); as Standard elsewhere
-    case expand
 
     static let key = "posterHoverStyle"
     static let defaultValue: PosterHoverStyle = .standard
@@ -24,7 +22,6 @@ enum PosterHoverStyle: String, CaseIterable {
         switch self {
         case .standard: return "Standard"
         case .living: return "Living card"
-        case .expand: return "Expand"
         }
     }
     static var options: [(String, String)] { allCases.map { ($0.rawValue, $0.title) } }
@@ -34,7 +31,7 @@ enum PosterHoverStyle: String, CaseIterable {
     static func zoom(_ s: PosterHoverStyle, hover: Bool, reduceMotion: Bool) -> CGFloat {
         guard hover else { return 1 }
         switch s {
-        case .standard, .expand: return PosterBadgeHit.zoom
+        case .standard: return PosterBadgeHit.zoom
         case .living: return reduceMotion ? 1 : Glass3DTokens.LivingCard.scale
         }
     }

@@ -17,7 +17,7 @@ final class LivingCardHoverTests: XCTestCase {
         XCTAssertEqual(PosterHoverStyle.defaultValue, .standard)
         XCTAssertEqual(PosterHoverStyle.resolve(nil), .standard)
         XCTAssertEqual(PosterHoverStyle.options.first?.0, "standard")
-        XCTAssertEqual(PosterHoverStyle.options.map(\.1), ["Standard", "Living card", "Expand"])
+        XCTAssertEqual(PosterHoverStyle.options.map(\.1), ["Standard", "Living card"])
     }
 
     func testUnknownValueFallsBackToStandard() {
@@ -25,8 +25,6 @@ final class LivingCardHoverTests: XCTestCase {
         XCTAssertEqual(PosterHoverStyle.resolve("fog"), .standard)
         XCTAssertEqual(PosterHoverStyle.resolve("Living"), .standard)
         XCTAssertEqual(PosterHoverStyle.resolve("living"), .living)
-        XCTAssertEqual(PosterHoverStyle.resolve("expand"), .expand)
-        XCTAssertEqual(PosterHoverStyle.zoom(.expand, hover: true, reduceMotion: false), 1.06, "as Standard outside Home's rows")
     }
 
     func testZoom() {
