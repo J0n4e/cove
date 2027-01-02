@@ -232,6 +232,23 @@ enum CreatedSubtitle {
         return r
     }
 
+    /// Time to read: a line stays half a second after the words and at least 1.5 s (longer for more letters), when the next one
+    /// leaves room. It never goes earlier than before, and no line starts at another time.
+    nonisolated static func unhurried(_ before: [RepairCue], _ after: [RepairCue]) -> (before: [RepairCue], after: [RepairCue]) {
+        var x = before, y = after
+        let times = after.map { span($0.timing) }
+        for i in after.indices where i < before.count {
+            guard let (a, b) = times[i] else { continue }
+            let later = times[(i + 1)...].lazy.compactMap { $0?.0 }.first ?? .infinity
+            let want = max(1.5, Double(count(after[i].lines)) / 14)
+            let end = min(max(b + 0.5, a + want), later - 0.08, a + 7)
+            guard end > b else { continue }
+            x[i].timing = timing(a, end)
+            y[i].timing = timing(a, end)
+        }
+        return (x, y)
+    }
+
     nonisolated private static func count(_ rows: [String]) -> Int { rows.reduce(-1) { $0 + $1.count + 1 } }
 
     /// Two short lines keep a row each

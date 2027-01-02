@@ -60,6 +60,18 @@ final class CreateSubtitlesTests: XCTestCase {
         XCTAssertEqual(p.before.count, 3)
     }
 
+    func testLinesStayLongEnoughToRead() {
+        func c(_ l: [(Double, Double, String)]) -> [RepairCue] { CreatedSubtitle.cues(l.map { TimedLine(start: $0.0, end: $0.1, text: $0.2) }) }
+        let t = c([(1, 1.8, "Da."), (10, 11, "Nu e loc de tandre\u{021B}e, nu \u{00EE}n Sparta."), (12, 12.5, "Hai."), (12.6, 14, "Acum."), (20, 29, "Lung.")])
+        let r = CreatedSubtitle.unhurried(t, t).after.map { CreatedSubtitle.span($0.timing)! }
+        XCTAssertEqual(r.map(\.0), [1, 10, 12, 12.6, 20])              // nothing starts at another time
+        XCTAssertEqual(r[0].1, 2.5)
+        XCTAssertEqual(r[1].1, 11.92)                                    // as long as the next one allows
+        XCTAssertEqual(r[2].1, 12.52)
+        XCTAssertEqual(r[3].1, 14.5)
+        XCTAssertEqual(r[4].1, 29)
+    }
+
     func testNoLastWordStandsAlone() {
         let words = "Flantasy Flan, Flantasy Flan, and every time you see my face".split(separator: " ").enumerated()
             .map { w(Double($0.offset) * 0.6, Double($0.offset) * 0.6 + 0.5, String($0.element)) }
