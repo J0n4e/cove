@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // "Create subtitles…" in the Subtitles window (admins, Jellyfin): a new subtitle in the language you pick, out of a
@@ -69,6 +70,26 @@ extension ServerSubtitleFilesModel {
 extension Notification.Name {
     /// Bazarr read a title's folder again after Create subtitles; object = the item's id
     static let coveBazarrScanned = Notification.Name("coveBazarrScanned")
+}
+
+/// Misspelled words by the Mac's own dictionary. Without one for the language, nothing is checked.
+@MainActor
+enum CreateSpelling {
+    static func wrong(_ line: String, language: String, names: [String]) -> [String] {
+        let c = NSSpellChecker.shared
+        guard let l = c.availableLanguages.first(where: { $0 == language || $0.hasPrefix(language + "_") || $0.hasPrefix(language + "-") }) else { return [] }
+        let s = line.replacingOccurrences(of: "<[^>]*>", with: " ", options: .regularExpression) as NSString
+        let skip = Set(names.flatMap(GeminiTranslate.words))
+        var out: [String] = [], at = 0
+        while at < s.length {
+            let r = c.checkSpelling(of: s as String, startingAt: at, language: l, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
+            guard r.length > 0, r.location >= at, r.location != NSNotFound else { break }
+            let w = s.substring(with: r)
+            if !GeminiTranslate.words(w).contains(where: skip.contains) { out.append(w) }
+            at = r.location + r.length
+        }
+        return out
+    }
 }
 
 /// How a stopped try can go on, for the button next to its message (by job key).
@@ -171,6 +192,8 @@ final class CreateSubtitlesWork: RepairWork {
                 after = before
             }
             if translating {
+                let to = language, known = gemini.names
+                gemini.misspelled = { CreateSpelling.wrong($0, language: to, names: known) }
                 let r = await gemini.translate(before.map(GeminiAPI.cueText), done: draft.done, keep: { CreateDrafts.all[k]?.done = $0 })
                 try Task.checkCancellation()
                 if gemini.usedBackup { CreateDrafts.all[k]?.backup = true }

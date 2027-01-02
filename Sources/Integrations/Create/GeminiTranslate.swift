@@ -92,8 +92,9 @@ enum GeminiTranslate {
     nonisolated static func namesPrompt(_ c: TranslateContext, lines: [(Int, String, String, [String])]) -> String {
         var all: [String] = []
         for n in lines.flatMap({ $0.3 }) where !all.contains(n) { all.append(n) }
-        return "In these \(c.to) subtitle lines a name from the \(c.from) line is missing or was translated. Write the \(c.to) line again with "
-            + "the name exactly as in \(c.from) (an ending after a hyphen is fine). If the word is no name in that line, repeat the \(c.to) line unchanged.\n"
+        return "Something is wrong in these \(c.to) subtitle lines: a name from the \(c.from) line is missing or was translated, a title or a people "
+            + "(captain, king, Persian) was left in \(c.from), or a word is misspelled. Write the \(c.to) line again without that mistake. Names of people, "
+            + "cities and countries stand exactly as in \(c.from) (an ending after a hyphen is fine). If a line is right as it is, repeat it unchanged.\n"
             + "Title: \(c.title)\nNames: \(all.joined(separator: ", "))\nEach line: NUMBER<TAB>\(c.from) => \(c.to). "
             + "Answer with the same numbers, one per line, as NUMBER<TAB>\(c.to) LINE, without the \(c.from), and nothing else.\n\n"
             + lines.map { "\($0.0)\t\($0.1) => \($0.2)" }.joined(separator: "\n")
@@ -111,12 +112,19 @@ enum GeminiTranslate {
     nonisolated static let ordinary: Set<String> = [
         "captain", "king", "queen", "prince", "princess", "lord", "lady", "sir", "councilman", "general", "colonel", "major", "sergeant",
         "lieutenant", "doctor", "professor", "president", "detective", "officer", "father", "mother", "god", "gods", "oracle",
-        "spartan", "greek", "thespian", "german", "french", "dutch", "arab", "turk", "swede", "dane", "pole", "czech", "viking", "goth", "celt"]
+        "spartan", "greek", "thespian", "german", "french", "dutch", "arab", "turk", "swede", "dane", "pole", "czech", "viking", "goth", "celt",
+        "director", "writer", "screenplay", "producer", "narrator", "self", "messenger", "partisan", "loyalist", "sentry", "child", "potter", "baker",
+        "sculptor", "emissary", "immortal", "dancer", "guard", "soldier", "nurse", "cop", "policeman", "waiter", "waitress", "driver", "reporter",
+        "bartender", "priest", "judge", "lawyer", "man", "woman", "girl", "kid", "voice", "elder", "villager"]
+    /// Names that end like a people
+    nonisolated static let given: Set<String> = [
+        "vivian", "julian", "adrian", "damian", "christian", "cristian", "lillian", "fabian", "sebastian", "bastian", "florian", "dorian", "gillian",
+        "marian", "octavian", "killian", "cillian", "lucian", "valerian", "hamish", "parrish", "cassian", "maximilian"]
 
-    /// Peoples and titles that Gemini lists as names all the same: they are translated. Roles from the server don't come through here.
+    /// Peoples and titles that Gemini lists as names all the same: they are translated.
     nonisolated static func isOrdinary(_ name: String) -> Bool {
         let w = name.lowercased()
-        guard !w.contains(" ") else { return false }
+        guard !w.contains(" "), !given.contains(w) else { return false }
         if ordinary.contains(w) || w.hasSuffix("s") && ordinary.contains(String(w.dropLast())) { return true }
         return ["ian", "ians", "ish", "ese"].contains { w.hasSuffix($0) && w.count > $0.count + 2 }
     }
@@ -129,7 +137,59 @@ enum GeminiTranslate {
     /// Names in the original that the translation doesn't have. Endings are fine ("Nowhere-ul").
     nonisolated static func lostNames(_ original: String, _ translated: String, names: [String]) -> [String] {
         let o = original.replacingOccurrences(of: GeminiAPI.lineBreak, with: " "), t = translated.replacingOccurrences(of: GeminiAPI.lineBreak, with: " ")
-        return names.filter { holds(o, $0) && t.range(of: $0, options: .caseInsensitive) == nil }
+        return names.filter { holds(o, $0) && t.range(of: $0, options: .caseInsensitive) == nil && !declined(t, $0) }
+    }
+
+    /// "Spartei" for Sparta: a case ending, not another name
+    nonisolated private static func declined(_ t: String, _ name: String) -> Bool {
+        name.count > 3 && name.hasSuffix("a") && ["ei", "\u{0103}", "o"].contains { holds(t, String(name.dropLast()) + $0) }
+    }
+
+    /// English words that have no business in a translation, unless they are part of a name in that line
+    nonisolated static let leftovers: Set<String> = ["captain", "king", "queen", "councilman", "father", "mother", "persian", "persians", "greek", "greeks"]
+
+    /// What a second look should put right: lost names, titles left in English, misspelled words.
+    nonisolated static func problems(_ original: String, _ t: String, names: [String], misspelled: [String] = []) -> Int {
+        let held = Set(names.filter { holds(original, $0) }.flatMap(words)), o = Set(words(original))
+        let english = Set(words(t)).filter { leftovers.contains($0) && o.contains($0) && !held.contains($0) }.count
+        return lostNames(original, t, names: names).count + english + misspelled.filter { !o.contains($0.lowercased()) }.count
+    }
+
+    /// Countries and big cities, as they are called in English (from macOS itself)
+    nonisolated static let places: Set<String> = {
+        let en = Locale(identifier: "en_US")
+        var out: Set<String> = ["America", "England", "Scotland", "Wales", "Britain", "Turkey", "Persia", "Sparta", "Troy", "Hollywood", "Washington", "Boston"]
+        for r in Locale.Region.isoRegions where r.identifier.allSatisfy(\.isLetter) {   // the numbers are "world", "Asia"
+            if let n = en.localizedString(forRegionCode: r.identifier), n.count > 3 { out.insert(n) }
+        }
+        for z in TimeZone.knownTimeZoneIdentifiers where ["Europe/", "America/", "Asia/", "Africa/", "Australia/"].contains(where: { z.hasPrefix($0) }) {
+            if let n = z.components(separatedBy: "/").last?.replacingOccurrences(of: "_", with: " "), n.count > 3, n != "Center" { out.insert(n) }
+        }
+        return out
+    }()
+    nonisolated static let notPlaces: Set<String> = [
+        "heaven", "hell", "earth", "english", "latin", "christmas", "easter", "january", "february", "march", "april", "june", "july", "august", "september",
+        "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "europe", "asia", "africa"]
+
+    /// The places in the lines: known ones, and "at Marathon", "called Plataea". A word that is also written small isn't one.
+    nonisolated static func places(in lines: [String]) -> [String] {
+        let all = lines.joined(separator: "\n").replacingOccurrences(of: GeminiAPI.lineBreak, with: " ")
+        var out = places.filter { all.contains($0) && holds(all, $0) }
+        if let re = try? NSRegularExpression(pattern: "\\b(?:in|at|from|near|called) ([A-Z][a-z]{3,})\\b") {
+            for m in re.matches(in: all, range: NSRange(all.startIndex..., in: all)) {
+                guard let r = Range(m.range(at: 1), in: all) else { continue }
+                let w = String(all[r])
+                if !isOrdinary(w), !notPlaces.contains(w.lowercased()), !holds(all, w.lowercased()) { out.insert(w) }
+            }
+        }
+        return out.sorted()
+    }
+
+    /// Romanian with the right letters: \u{0219} \u{021B} instead of the old \u{015F} \u{0163}
+    nonisolated static func letters(_ t: String, to: String) -> String {
+        guard to == "Romanian" else { return t }
+        return [("\u{015F}", "\u{0219}"), ("\u{0163}", "\u{021B}"), ("\u{015E}", "\u{0218}"), ("\u{0162}", "\u{021A}")]
+            .reduce(t) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
 
     /// Worth asking another model: busy, silent, used up, gone or not taking this request. A refused key isn't, nor no connection.
@@ -234,11 +294,11 @@ enum GeminiTranslate {
     /// More than a few lines still in the original language: not a subtitle to save.
     nonisolated static func unfinished(left: Int, of total: Int) -> Bool { left > max(5, total / 50) }
 
-    /// A line written again for its names: only when it has them now and is still just the translation.
-    nonisolated static func renamed(_ new: String, was old: String, original: String, lost: [String], names: [String]) -> String? {
+    /// A line written again: only when it has fewer problems now and is still just the translation.
+    nonisolated static func renamed(_ new: String, was old: String, original: String, names: [String], misspelled: (String) -> [String] = { _ in [] }) -> String? {
         let t = cleaned(new, original: original)
-        guard !t.contains("=>"), !t.contains(pairMark), t.count <= old.count * 3 / 2 + 15, !untranslated(original, t, names: names),
-              lostNames(original, t, names: lost).count < lost.count else { return nil }
+        guard !t.isEmpty, !t.contains("=>"), !t.contains(pairMark), t.count <= old.count * 3 / 2 + 15, !untranslated(original, t, names: names),
+              problems(original, t, names: names, misspelled: misspelled(t)) < problems(original, old, names: names, misspelled: misspelled(old)) else { return nil }
         return t
     }
 
@@ -261,12 +321,33 @@ enum GeminiTranslate {
         status == 404 || status == 400 || status == 429 && String(decoding: body, as: UTF8.self).contains("PerDay")
     }
 
+    nonisolated static let crowns: Set<String> = ["king", "queen", "prince", "princess", "lord", "lady", "sir", "general", "colonel", "sergeant", "detective",
+                                                  "officer", "councilman", "young", "old", "little", "mr", "mrs", "ms"]
+
+    /// The name in a role from the server: "King Leonidas" is Leonidas, "Anna's Father" is Anna; "Captain", "Persian General" and "Ephor #1" are nobody's
+    /// name. "King of Flan" and "Captain America" stay whole.
+    nonisolated static func nameIn(role: String) -> String? {
+        if role.contains("#") { return nil }
+        var w = role.components(separatedBy: " ").filter { !$0.isEmpty }
+        if let i = w.firstIndex(where: { ["at", "with", "in"].contains($0) }) { w = Array(w[..<i]) }
+        if let i = w.firstIndex(where: { $0.hasSuffix("'s") || $0.hasSuffix("s'") }) {
+            w = Array(w[...i])
+            w[i] = w[i].hasSuffix("'s") ? String(w[i].dropLast(2)) : String(w[i].dropLast())
+        }
+        while w.count > 1, crowns.contains(w[0].lowercased().filter(\.isLetter)), w[1].first?.isUppercase == true { w.removeFirst() }
+        let last = w.last?.components(separatedBy: "-").last ?? ""
+        guard !w.isEmpty, !isOrdinary(last) else { return nil }
+        return w.joined(separator: " ")
+    }
+
     /// The characters and the show, for the translator and the recogniser.
     nonisolated static func names(series: String?, roles: [String], limit: Int = 30) -> [String] {
         var out: [String] = [], seen = Set<String>()
-        for r in [series ?? ""] + roles.flatMap({ $0.components(separatedBy: "/") }) {
-            let n = r.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-            if n.count > 1, seen.insert(n.lowercased()).inserted { out.append(n) }
+        func add(_ n: String) { if n.count > 1, seen.insert(n.lowercased()).inserted { out.append(n) } }
+        add(series ?? "")
+        for r in roles.flatMap({ $0.components(separatedBy: "/") }) {
+            let n = r.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression).replacingOccurrences(of: "\u{2019}", with: "'")
+            if let n = nameIn(role: n.trimmingCharacters(in: .whitespaces)) { add(n) }
         }
         return Array(out.prefix(limit))
     }
@@ -296,6 +377,8 @@ final class GeminiTranslator {
     /// A smaller model did some of it
     private(set) var usedBackup = false
     private let progress: @MainActor (String) -> Void
+    /// Misspelled words of a translated line (the Mac's own spelling dictionary)
+    var misspelled: (String) -> [String] = { _ in [] }
 
     init(context: TranslateContext, key: String, names: [String], allowSmallest: Bool = false, progress: @escaping @MainActor (String) -> Void) {
         self.context = context; self.key = key; self.progress = progress; self.allowSmallest = allowSmallest
@@ -401,29 +484,35 @@ final class GeminiTranslator {
         })
     }
 
-    /// Step 2: the translation. A line that lost a name is asked once more.
+    /// Step 2: the translation. A line that lost a name, kept an English title or has a misspelled word is asked once more.
     func translate(_ lines: [String], done: [Int: String], keep: @MainActor ([Int: String]) -> Void) async -> (lines: [Int: String], error: String?) {
-        await parts(lines, label: "Gemini translates", size: GeminiTranslate.translateSize, done: done,
+        learn(GeminiTranslate.places(in: lines))
+        return await parts(lines, label: "Gemini translates", size: GeminiTranslate.translateSize, done: done,
                     check: { GeminiTranslate.aligned($0, answer: $1, names: names) }, prompt: { out, range, open in
             // Lines asked again also get their neighbours
             let near = range.filter { i in open.count < range.count && open.contains { abs($0.0 - 1 - i) <= 3 } }
             let earlier = (Array(max(0, range.lowerBound - GeminiTranslate.translatedBefore)..<range.lowerBound) + near).compactMap { i in out[i + 1].map { "\(lines[i]) => \($0)" } }
             return GeminiTranslate.prompt(context, names: names, earlier: earlier, batch: open)
         }, finish: { _, open, out in
+            for (n, _) in open { if let t = out[n] { out[n] = GeminiTranslate.letters(t, to: context.to) } }
             let lost = open.compactMap { n, s -> (Int, String, String, [String])? in
-                guard let t = out[n] else { return nil }
-                let l = GeminiTranslate.lostNames(s, t, names: names)
-                return l.isEmpty ? nil : (n, s, t, l)
+                guard let t = out[n], GeminiTranslate.problems(s, t, names: names, misspelled: misspelled(t)) > 0 else { return nil }
+                return (n, s, t, GeminiTranslate.lostNames(s, t, names: names))
             }
             if !lost.isEmpty {
-                let (c, d) = await ask(GeminiTranslate.namesPrompt(context, lines: lost), step: "Gemini checks the names")
+                let (c, d) = await ask(GeminiTranslate.namesPrompt(context, lines: lost), step: "Gemini checks names and spelling")
                 if (200..<300).contains(c) {
                     let again = GeminiAPI.parseLines(GeminiAPI.responseText(d) ?? "")
-                    for (n, s, t, l) in lost {
-                        if let a = again[n], let new = GeminiTranslate.renamed(a, was: t, original: s, lost: l, names: names) { out[n] = new }
+                    var better = 0
+                    for (n, s, t, _) in lost {
+                        guard let a = again[n].map({ GeminiTranslate.letters($0, to: context.to) }),
+                              let new = GeminiTranslate.renamed(a, was: t, original: s, names: names, misspelled: misspelled) else { continue }
+                        out[n] = new
+                        better += 1
                     }
+                    DebugLog.write("gemini: \(better) of \(lost.count) lines better after a second look")
                 }
-                DebugLog.write("gemini: \(lost.count) lines asked again for a name, HTTP \(c)")
+                DebugLog.write("gemini: \(lost.count) lines looked at again, HTTP \(c)")
             }
             keep(out)
         })
