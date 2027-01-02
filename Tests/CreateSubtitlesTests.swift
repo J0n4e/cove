@@ -171,7 +171,8 @@ final class CreateSubtitlesTests: XCTestCase {
     func testGeminiModelsAndThinking() {
         XCTAssertEqual(GeminiAPI.defaultModel, "gemini-3.5-flash-lite")
         XCTAssertEqual(GeminiTranslate.models.first, "gemini-helium")
-        XCTAssertEqual(GeminiTranslate.models.map { GeminiAPI.thinkingConfig(model: $0)?["thinkingLevel"] as? String }, ["medium", "minimal", "minimal"])
+        XCTAssertEqual(GeminiTranslate.models.map { GeminiAPI.thinkingConfig(model: $0)?["thinkingLevel"] as? String }, ["medium", "medium", "low", "minimal", "minimal"])
+        XCTAssertEqual(GeminiTranslate.models.last, "gemini-3.5-flash-lite")   // the one he has to choose
         XCTAssertEqual(GeminiAPI.thinkingConfig(model: "gemini-3.8-flash")?["thinkingLevel"] as? String, "low")
         for s in [-1, 404, 429, 503, 400] { XCTAssertTrue(GeminiTranslate.nextModel(status: s, body: Data()), "\(s)") }
         for s in [0, 401, 403] { XCTAssertTrue(!GeminiTranslate.nextModel(status: s, body: Data()), "\(s)") }

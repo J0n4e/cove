@@ -65,7 +65,7 @@ enum GeminiAPI {
         if model.hasPrefix("gemini-2.5-flash") { return ["thinkingBudget": 0] }
         let minimal = model.hasPrefix("gemini-3") && model.contains("flash-lite") || ["gemini-3.5-flash", "gemini-3.6-flash"].contains(model)
         if minimal { return ["thinkingLevel": "minimal"] }
-        if model == "gemini-helium" { return ["thinkingLevel": "medium"] }   // Create subtitles: working out misheard lines
+        if ["gemini-helium", "gemini-4-hydrogen"].contains(model) { return ["thinkingLevel": "medium"] }   // Create subtitles: working out misheard lines
         if model.hasPrefix("gemini-3") || model.hasPrefix("gemini-4") { return ["thinkingLevel": "low"] }
         return nil
     }
