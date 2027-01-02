@@ -213,6 +213,28 @@ final class CreateSubtitlesTests: XCTestCase {
                                                answer: [1: "I will kill many of them.", 2: "I will kill many of them."]).missing, [1])
     }
 
+    func testWhyAnAnswerIsRejected() {
+        func v(_ a: String?) -> GeminiTranslate.Verdict { GeminiTranslate.verdict("As you ordered.", answer: a, names: []) }
+        XCTAssertEqual(v("As you ordered. ||| Cum ai poruncit."), .good("Cum ai poruncit."))
+        XCTAssertEqual(v(nil), .noAnswer)
+        XCTAssertEqual(v("Cum ai poruncit."), .notRepeated)
+        XCTAssertEqual(v("Is this all of them? ||| Ăștia sunt toți?"), .otherLine)
+        XCTAssertEqual(v("As you ordered. ||| As you ordered."), .notTranslated)
+        XCTAssertEqual(GeminiTranslate.reasons([(1, "As you ordered."), (2, "Who?")], answer: [1: "Cum ai poruncit."], names: []),
+                       "1 no answer, 1 original not repeated, 0 other line, 0 not translated")
+    }
+
+    func testDailyLimitAndUnfinished() {
+        let f = ISO8601DateFormatter()
+        XCTAssertEqual(GeminiTranslate.nextReset(after: f.date(from: "2027-01-02T02:08:00Z")!), f.date(from: "2027-01-02T08:00:00Z")!)
+        XCTAssertEqual(GeminiTranslate.nextReset(after: f.date(from: "2027-07-02T08:00:00Z")!), f.date(from: "2027-07-03T07:00:00Z")!)
+        XCTAssertTrue(GeminiTranslate.limitMessage().contains("starts again at"))
+        XCTAssertTrue(GeminiTranslate.unfinished(left: 364, of: 1029))
+        XCTAssertTrue(!GeminiTranslate.unfinished(left: 8, of: 1029))
+        XCTAssertTrue(!GeminiTranslate.unfinished(left: 3, of: 60))
+        XCTAssertEqual([1, 2, 3].map { GeminiTranslate.groupSize(round: $0, first: 100) }, [100, 25, 10])
+    }
+
     func testLeftoversGo() {
         XCTAssertEqual(GeminiTranslate.cleaned("790\tCăpitanul meu...", original: "My Captain..."), "Căpitanul meu...")
         XCTAssertEqual(GeminiTranslate.cleaned("Nemuritori. [Immortals]", original: "Immortals."), "Nemuritori.")

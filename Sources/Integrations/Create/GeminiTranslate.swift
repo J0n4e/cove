@@ -24,6 +24,8 @@ enum GeminiTranslate {
     nonisolated static let batchSize = 150
     /// Translating writes every line twice (see `aligned`), so its parts are smaller
     nonisolated static let translateSize = 100
+    /// Lines per question in each round: what wasn't usable is asked again in small groups, where nothing can slip far
+    nonisolated static func groupSize(round: Int, first: Int) -> Int { round == 1 ? first : round == 2 ? 25 : 10 }
     /// Lines around a part that are sent along, so the model knows the scene
     nonisolated static let before = 200
     nonisolated static let after = 100
@@ -186,14 +188,7 @@ enum GeminiTranslate {
     /// two lines and went on counting, and everything after sat one line too early until the numbers met again.
     nonisolated static func aligned(_ batch: [(Int, String)], answer: [Int: String], names: [String]) -> (ok: [Int: String], missing: [Int]) {
         var ok: [Int: String] = [:]
-        for (n, s) in batch {
-            if words(s).isEmpty { ok[n] = s; continue }   // "♪", "…"
-            guard let a = answer[n], !a.contains("\u{FFFD}"), let m = [pairMark, "\t", " | ", " => "].compactMap({ a.range(of: $0) }).first,
-                  sameLine(String(a[..<m.lowerBound]), s) else { continue }
-            let t = cleaned(String(a[m.upperBound...]).trimmingCharacters(in: .whitespaces), original: s)
-            if t.isEmpty || t.contains(pairMark) || untranslated(s, t, names: names) { continue }
-            ok[n] = t
-        }
+        for (n, s) in batch { if case .good(let t) = verdict(s, answer: answer[n], names: names) { ok[n] = t } }
         // One translation on two different lines: joined
         for (a, b) in zip(batch, batch.dropFirst()) where b.0 == a.0 + 1 {
             guard let x = ok[a.0], let y = ok[b.0], words(x).count > 2, words(x) == words(y), words(a.1) != words(b.1) else { continue }
@@ -202,6 +197,42 @@ enum GeminiTranslate {
         }
         return (ok, batch.map(\.0).filter { ok[$0] == nil })
     }
+
+    enum Verdict: Equatable, Sendable { case good(String), noAnswer, notRepeated, otherLine, notTranslated }
+
+    nonisolated static func verdict(_ s: String, answer: String?, names: [String]) -> Verdict {
+        if words(s).isEmpty { return .good(s) }   // "♪", "…"
+        guard let a = answer, !a.isEmpty, !a.contains("\u{FFFD}") else { return .noAnswer }
+        guard let m = [pairMark, "\t", " | ", " => "].compactMap({ a.range(of: $0) }).first else { return .notRepeated }
+        guard sameLine(String(a[..<m.lowerBound]), s) else { return .otherLine }
+        let t = cleaned(String(a[m.upperBound...]).trimmingCharacters(in: .whitespaces), original: s)
+        return t.isEmpty || t.contains(pairMark) || untranslated(s, t, names: names) ? .notTranslated : .good(t)
+    }
+
+    /// For the debug log, counts only: "3 no answer, 90 original not repeated, 5 other line, 2 not translated"
+    nonisolated static func reasons(_ batch: [(Int, String)], answer: [Int: String], names: [String]) -> String {
+        let v = batch.map { verdict($0.1, answer: answer[$0.0], names: names) }
+        func n(_ x: Verdict) -> Int { v.filter { $0 == x }.count }
+        return "\(n(.noAnswer)) no answer, \(n(.notRepeated)) original not repeated, \(n(.otherLine)) other line, \(n(.notTranslated)) not translated"
+    }
+
+    /// Google counts a day from midnight to midnight in California.
+    nonisolated static func nextReset(after now: Date = Date()) -> Date {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        return c.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(86_400)
+    }
+
+    nonisolated static func limitMessage(now: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return "Today's free limit of Gemini's better models is used up. It starts again at \(f.string(from: nextReset(after: now))). "
+            + "Click Create then: Cove goes on from here, as long as it stays open. The smaller model works now, but it makes more mistakes."
+    }
+
+    /// More than a few lines still in the original language: not a subtitle to save.
+    nonisolated static func unfinished(left: Int, of total: Int) -> Bool { left > max(5, total / 50) }
 
     /// A line written again for its names: only when it has them now and is still just the translation.
     nonisolated static func renamed(_ new: String, was old: String, original: String, lost: [String], names: [String]) -> String? {
@@ -257,12 +288,17 @@ final class GeminiTranslator {
     /// The best model was busy the last time: one short wait, until it answers again
     private var tired = false
     private var refused: (Int, Data) = (0, Data())
+    /// He chose the smallest model for everything
+    private let allowSmallest: Bool
+    private var dailyLimit = false
+    /// Stopped: only the smallest model has anything left today
+    private(set) var limited = false
     /// A smaller model did some of it
     private(set) var usedBackup = false
     private let progress: @MainActor (String) -> Void
 
-    init(context: TranslateContext, key: String, names: [String], progress: @escaping @MainActor (String) -> Void) {
-        self.context = context; self.key = key; self.progress = progress
+    init(context: TranslateContext, key: String, names: [String], allowSmallest: Bool = false, progress: @escaping @MainActor (String) -> Void) {
+        self.context = context; self.key = key; self.progress = progress; self.allowSmallest = allowSmallest
         self.names = context.names
         learn(names)
     }
@@ -274,6 +310,11 @@ final class GeminiTranslator {
     /// One question; `step` is "Gemini translates: part 2 of 9".
     private func ask(_ prompt: String, step: String) async -> (Int, Data) {
         for model in models {   // the best one first, every time
+            if dailyLimit, !allowSmallest, models.count == 1, model == GeminiTranslate.models.last {
+                if !limited { DebugLog.write("gemini: daily limit of the better models is used up, stopped") }
+                limited = true
+                return (429, Data())
+            }
             let best = model == GeminiTranslate.models[0], waits = GeminiTranslate.waits(best: best, tired: tired)
             var attempt = 0
             while true {
@@ -297,6 +338,7 @@ final class GeminiTranslator {
                     continue
                 }
                 guard GeminiTranslate.nextModel(status: c, body: d) else { return (c, d) }
+                if over, c == 429 { dailyLimit = true }
                 if over { models.removeAll { $0 == model } } else if best { tired = true }
                 break
             }
@@ -309,25 +351,38 @@ final class GeminiTranslator {
                        check: ([(Int, String)], [Int: String]) -> (ok: [Int: String], missing: [Int]),
                        prompt: ([Int: String], Range<Int>, [(Int, String)]) -> String,
                        finish: (String, [(Int, String)], inout [Int: String]) async -> Void) async -> (lines: [Int: String], error: String?) {
-        var out = done
+        var out = done, useless = 0
         let ranges = GeminiAPI.batches(count: lines.count, size: size)
         for (bi, range) in ranges.enumerated() {
             var open = range.map { ($0 + 1, lines[$0]) }.filter { out[$0.0] == nil }
+            let asked = open.count
             var round = 0
             while !open.isEmpty, round < 3 {
                 round += 1
-                let (c, d) = await ask(prompt(out, range, open), step: "\(label): part \(bi + 1) of \(ranges.count)")
-                if Task.isCancelled { return (out, "Cancelled.") }
-                guard (200..<300).contains(c) else { return (out, GeminiTranslate.message(status: c, body: d, done: bi, of: ranges.count)) }
-                let text = GeminiAPI.responseText(d) ?? ""
-                let r = check(open, GeminiAPI.parseLines(text))
-                if !r.missing.isEmpty { DebugLog.write("gemini: \(label), part \(bi + 1): \(r.missing.count) of \(open.count) lines not usable") }
-                out.merge(r.ok) { $1 }
-                await finish(text, open, &out)
-                let missing = Set(r.missing)
+                var missing = Set<Int>()
+                for g in GeminiAPI.batches(count: open.count, size: GeminiTranslate.groupSize(round: round, first: size)) {
+                    let group = Array(open[g])
+                    let (c, d) = await ask(prompt(out, range, group), step: "\(label): part \(bi + 1) of \(ranges.count)")
+                    if Task.isCancelled { return (out, "Cancelled.") }
+                    guard (200..<300).contains(c) else {
+                        return (out, limited ? GeminiTranslate.limitMessage() : GeminiTranslate.message(status: c, body: d, done: bi, of: ranges.count))
+                    }
+                    let text = GeminiAPI.responseText(d) ?? "", answer = GeminiAPI.parseLines(text)
+                    let r = check(group, answer)
+                    if !r.missing.isEmpty {
+                        DebugLog.write("gemini: \(label), part \(bi + 1), round \(round): \(r.missing.count) of \(group.count) lines not usable"
+                                       + (size == GeminiTranslate.translateSize ? " (\(GeminiTranslate.reasons(group, answer: answer, names: names)))" : ""))
+                    }
+                    out.merge(r.ok) { $1 }
+                    await finish(text, group, &out)
+                    missing.formUnion(r.missing)
+                }
+                if round == 2, missing.count == open.count { break }   // small groups didn't help either: don't burn the daily limit
                 open = open.filter { missing.contains($0.0) }
             }
             if !open.isEmpty { DebugLog.write("gemini: \(label), part \(bi + 1): \(open.count) lines without an answer") }
+            if asked > 0 { useless = open.count == asked ? useless + 1 : 0 }
+            if useless == 2 { DebugLog.write("gemini: \(label): two parts without one usable line, stopped"); break }
         }
         return (out, nil)
     }
