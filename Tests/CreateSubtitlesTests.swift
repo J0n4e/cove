@@ -246,8 +246,8 @@ final class CreateSubtitlesTests: XCTestCase {
         XCTAssertTrue(!GeminiTranslate.untranslated("No, Captain.", "Nu, căpitane.", names: []))
         XCTAssertTrue(GeminiTranslate.isOrdinary("Persians") && GeminiTranslate.isOrdinary("Spartans") && GeminiTranslate.isOrdinary("Captain"))
         XCTAssertTrue(!GeminiTranslate.isOrdinary("Leonidas") && !GeminiTranslate.isOrdinary("Sparta") && !GeminiTranslate.isOrdinary("King of Flan"))
-        XCTAssertNil(GeminiTranslate.renamed("Fugi. Run along and tell your Xerxes.", was: "Fugi.", original: "Run along and tell your Xerxes.", lost: ["Xerxes"], names: ["Xerxes"]))
-        XCTAssertEqual(GeminiTranslate.renamed("Sunt în Nowhere.", was: "Sunt în pustiu.", original: "I'm in Nowhere.", lost: ["Nowhere"], names: ["Nowhere"]), "Sunt în Nowhere.")
+        XCTAssertNil(GeminiTranslate.renamed("Fugi. Run along and tell your Xerxes.", was: "Fugi.", original: "Run along and tell your Xerxes.", names: ["Xerxes"]))
+        XCTAssertEqual(GeminiTranslate.renamed("Sunt în Nowhere.", was: "Sunt în pustiu.", original: "I'm in Nowhere.", names: ["Nowhere"]), "Sunt în Nowhere.")
     }
 
     func testTheBestModelGetsPatience() {
@@ -273,6 +273,31 @@ final class CreateSubtitlesTests: XCTestCase {
     func testNames() {
         XCTAssertEqual(GeminiTranslate.names(series: "Courage the Cowardly Dog", roles: ["Muriel Bagge (voice)", "Courage / Katz", "muriel bagge"]),
                        ["Courage the Cowardly Dog", "Muriel Bagge", "Courage", "Katz"])
+    }
+
+    func testRolesThatAreNoNames() {
+        XCTAssertEqual(GeminiTranslate.names(series: nil, roles: ["King Leonidas", "Queen Gorgo", "Captain", "Ephor #1", "Leonidas at 15 yrs", "Leonidas' Father", "Persian",
+                                                                  "Elder councilman", "Free Greek-Potter", "Persian General", "Director", "Stelios", "Spartan with Stick"]),
+                       ["Leonidas", "Gorgo", "Stelios"])
+        XCTAssertEqual(GeminiTranslate.names(series: nil, roles: ["King of Flan", "Captain America", "Anna's Father", "Billy Boy", "Vivian", "Joe Athens"]),
+                       ["King of Flan", "Captain America", "Anna", "Billy Boy", "Vivian", "Joe Athens"])
+    }
+
+    func testPlacesKeepTheirName() {
+        let p = GeminiTranslate.places(in: ["I'm from Bucharest.", "He died at Marathon.", "We burn in Hell.", "Never in Greece,", "nor in London.", "Look at March.", "All the world, all of Asia."])
+        XCTAssertEqual(p, ["Bucharest", "Greece", "London", "Marathon"])
+        XCTAssertEqual(GeminiTranslate.lostNames("All of Greece", "Toată Grecia", names: p), ["Greece"])
+        XCTAssertEqual(GeminiTranslate.lostNames("Queen of Sparta", "Regina Spartei", names: ["Sparta"]), [])
+    }
+
+    func testSecondLook() {
+        XCTAssertEqual(GeminiTranslate.problems("Councilman Theron.", "Councilman Theron.", names: ["Theron"]), 1)
+        XCTAssertEqual(GeminiTranslate.problems("The King of Flan!", "King of Flan!", names: ["King of Flan"]), 0)
+        XCTAssertEqual(GeminiTranslate.renamed("Consilierul Theron.", was: "Councilman Theron.", original: "Councilman Theron.", names: ["Theron"]), "Consilierul Theron.")
+        let wrong: (String) -> [String] = { $0.contains("omeni") ? ["omeni"] : [] }
+        XCTAssertEqual(GeminiTranslate.renamed("Pentru oameni!", was: "Pentru omeni!", original: "To the men!", names: [], misspelled: wrong), "Pentru oameni!")
+        XCTAssertNil(GeminiTranslate.renamed("Pentru bărbați!", was: "Pentru oameni!", original: "To the men!", names: [], misspelled: wrong))
+        XCTAssertEqual(GeminiTranslate.letters("supu\u{015F}i", to: "Romanian"), "supu\u{0219}i")
     }
 
     func testProgressLines() {
