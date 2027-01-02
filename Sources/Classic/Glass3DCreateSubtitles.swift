@@ -47,9 +47,17 @@ extension ServerSubtitleFilesModel {
     nonisolated static let createId = "create"
     var createJob: RepairJob? { RepairQueue.shared.job(key: RepairJob.key(server: emby.server, itemId: item.id, subtitleId: Self.createId)) }
 
-    func startCreate(from source: CreateSource, to language: String) {
+    var createKey: String { RepairJob.key(server: emby.server, itemId: item.id, subtitleId: Self.createId) }
+
+    func startCreate(from source: CreateSource, to language: String, smallest: Bool = false) {
         RepairQueue.shared.enqueue(server: emby.server, itemId: item.id, itemName: item.Name, subtitleId: Self.createId,
-                                   work: CreateSubtitlesWork(files: self, source: source, language: language))
+                                   work: CreateSubtitlesWork(files: self, source: source, language: language, smallest: smallest))
+    }
+
+    /// The same title, source and language once more; what is done stays done.
+    func createAgain(_ t: CreateAgain.Try) {
+        closeCreate()
+        startCreate(from: t.source, to: t.language, smallest: t.smallest)
     }
 
     func closeCreate() {
@@ -61,6 +69,13 @@ extension ServerSubtitleFilesModel {
 extension Notification.Name {
     /// Bazarr read a title's folder again after Create subtitles; object = the item's id
     static let coveBazarrScanned = Notification.Name("coveBazarrScanned")
+}
+
+/// How a stopped try can go on, for the button next to its message (by job key).
+@MainActor
+enum CreateAgain {
+    struct Try { var source: CreateSource; var language: String; var smallest: Bool }
+    static var all: [String: Try] = [:]
 }
 
 /// What a stopped try already has, so the next one goes on from there (until Cove quits).
@@ -84,19 +99,27 @@ final class CreateSubtitlesWork: RepairWork {
     let files: ServerSubtitleFilesModel
     let source: CreateSource
     let language: String
+    /// Only the smallest Gemini model is left today, and he wants it anyway
+    let smallest: Bool
 
-    init(files: ServerSubtitleFilesModel, source: CreateSource, language: String) {
-        self.files = files; self.source = source; self.language = language
+    init(files: ServerSubtitleFilesModel, source: CreateSource, language: String, smallest: Bool = false) {
+        self.files = files; self.source = source; self.language = language; self.smallest = smallest
         RepairAnnouncer.shared.emby = files.emby
     }
 
-    private struct Stop: Error { let text: String }
+    private struct Stop: Error {
+        let text: String
+        /// Offer to go on: true = with the smallest model
+        var again: Bool?
+    }
     private var draftKey: String { "\(files.emby.server)|\(files.item.id)|\(source)|\(language)" }
 
     func run(progress: @escaping @MainActor (String) -> Void) async -> RepairOutcome {
+        CreateAgain.all[files.createKey] = nil
         do {
             return .ready(try await make(progress: progress))
         } catch let s as Stop {
+            if let small = s.again { CreateAgain.all[files.createKey] = .init(source: source, language: language, smallest: small || smallest) }
             return .failed(s.text)
         } catch ListenError.message(let m) {
             return .failed(m)
@@ -133,14 +156,14 @@ final class CreateSubtitlesWork: RepairWork {
             let context = TranslateContext(title: title, plot: item.Overview ?? "", names: names, from: CreateLanguage.name(draft.from),
                                            to: CreateLanguage.name(language), heard: heard, ownTitle: item.Name)
             let k = draftKey
-            let gemini = GeminiTranslator(context: context, key: key, names: draft.names, progress: progress)
+            let gemini = GeminiTranslator(context: context, key: key, names: draft.names, allowSmallest: smallest, progress: progress)
             if heard {
                 let r = await gemini.correct(before.map(GeminiAPI.cueText), done: draft.fixed, keep: {
                     CreateDrafts.all[k]?.fixed = $0
                     CreateDrafts.all[k]?.names = $1
                 })
                 try Task.checkCancellation()
-                if let e = r.error, translating { throw Stop(text: e) }   // without a translation the heard lines are still good
+                if let e = r.error, translating { throw Stop(text: e, again: gemini.limited) }   // without a translation the heard lines are still good
                 checked = r.error == nil
                 for i in before.indices {
                     if let t = r.lines[i + 1] { before[i].lines = CreatedSubtitle.rows(GeminiTranslate.correction(t, of: GeminiAPI.cueText(before[i]))) }
@@ -151,9 +174,14 @@ final class CreateSubtitlesWork: RepairWork {
                 let r = await gemini.translate(before.map(GeminiAPI.cueText), done: draft.done, keep: { CreateDrafts.all[k]?.done = $0 })
                 try Task.checkCancellation()
                 if gemini.usedBackup { CreateDrafts.all[k]?.backup = true }
-                if let e = r.error { throw Stop(text: e) }
+                if let e = r.error { throw Stop(text: e, again: gemini.limited) }
                 for i in after.indices {
                     if let t = r.lines[i + 1] { after[i].lines = CreatedSubtitle.rows(t) } else { left += 1 }
+                }
+                if GeminiTranslate.unfinished(left: left, of: after.count) {
+                    DebugLog.write("create subtitles: \(left) of \(after.count) lines not translated, not offered")
+                    throw Stop(text: "Not finished: \(left) of \(after.count) lines are still in \(CreateLanguage.name(draft.from)), because Gemini's answers didn't fit. "
+                               + "Try again asks only for those, as long as Cove stays open.", again: false)
                 }
             }
             backup = backup || gemini.usedBackup
@@ -328,17 +356,20 @@ struct CreateSubtitlesSection: View {
             switch files.createJob?.state {
             case nil: CreateSubtitlesForm(files: files)
             case .ready(let plan)?: CreateSubtitlesPreview(files: files, plan: plan)
-            case .failed(let m)?: ending(m, color: Glass3DTokens.Status.warning)
+            case .failed(let m)?: ending(m, color: Glass3DTokens.Status.warning, again: CreateAgain.all[files.createKey])
             case .finished(let m)?: ending(m, color: Glass3DTokens.Grey.secondary)
             case let state?: working(state)
             }
         }
     }
 
-    private func ending(_ text: String, color: Color) -> some View {
+    private func ending(_ text: String, color: Color, again: CreateAgain.Try? = nil) -> some View {
         HStack(spacing: Glass3DTokens.Space.s) {
             Text(text).cvFont(12).foregroundColor(color).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: Glass3DTokens.Space.s)
+            if let again {
+                Button(again.smallest ? "Use the smaller model" : "Try again") { files.createAgain(again) }.buttonStyle(GlassButtonStyle(.secondary))
+            }
             Button("Close") { files.closeCreate() }.buttonStyle(GlassButtonStyle(.secondary))
         }
     }
