@@ -185,7 +185,8 @@ final class CreateSubtitlesTests: XCTestCase {
         XCTAssertEqual(GeminiTranslate.lostNames("I will be the King<br>of Flan.", "Voi fi Regele Flanului.", names: names), ["King of Flan"])
         XCTAssertEqual(GeminiTranslate.lostNames("It came out of nowhere.", "A apărut din senin.", names: names), [])
         let p = GeminiTranslate.namesPrompt(flan, lines: [(4, "In Nowhere.", "În pustiu.", ["Nowhere"])])
-        XCTAssertTrue(p.contains("4\tIn Nowhere. => În pustiu. [Nowhere]"))
+        XCTAssertTrue(p.contains("Names: Nowhere\n"))
+        XCTAssertTrue(p.hasSuffix("4\tIn Nowhere. => În pustiu."))
     }
 
     func testListedNamesMustBeInTheText() {
@@ -193,6 +194,46 @@ final class CreateSubtitlesTests: XCTestCase {
         XCTAssertEqual(GeminiTranslate.listedNames(a, in: ["Buy Flantasy Flan.", "In Nowhere.", "dog"]), ["Flantasy Flan", "Nowhere"])
         XCTAssertEqual(GeminiTranslate.listedNames("1\tHi", in: ["Hi"]), [])
         XCTAssertEqual(GeminiAPI.parseLines(a).count, 2)
+    }
+
+    func testTranslationsMustBelongToTheirLine() {
+        let b = [(1, "Is this all of them?"), (2, "As you ordered."), (3, "300."), (4, "All with born sons."), (5, "\u{266A}")]
+        let good = GeminiTranslate.aligned(b, answer: [1: "Is this all of them? ||| Ăștia sunt toți?", 2: "As you ordered. ||| Cum ai poruncit.",
+                                                       3: "300. ||| 300.", 4: "All with born sons ||| Toți au fii."], names: [])
+        XCTAssertEqual(good.ok[1], "Ăștia sunt toți?")
+        XCTAssertEqual(good.ok[5], "\u{266A}")
+        XCTAssertEqual(good.missing, [])
+        // one line early, as on a whole film
+        let slipped = GeminiTranslate.aligned(b, answer: [1: "As you ordered. ||| Cum ai poruncit.", 2: "300. ||| 300.", 3: "All with born sons. ||| Toți au fii.", 4: "Toți au fii."], names: [])
+        XCTAssertEqual(slipped.missing, [1, 2, 3, 4])
+        let joined = GeminiTranslate.aligned([(1, "We will block it by"), (2, "rebuilding the wall.")],
+                                             answer: [1: "We will block it by ||| Îl blocăm refăcând zidul.", 2: "rebuilding the wall. ||| Îl blocăm refăcând zidul."], names: [])
+        XCTAssertEqual(joined.missing, [1, 2])
+        XCTAssertEqual(GeminiTranslate.inPlace([(1, "My father's armor, sir."), (2, "I will kill many of them.")],
+                                               answer: [1: "I will kill many of them.", 2: "I will kill many of them."]).missing, [1])
+    }
+
+    func testLeftoversGo() {
+        XCTAssertEqual(GeminiTranslate.cleaned("790\tCăpitanul meu...", original: "My Captain..."), "Căpitanul meu...")
+        XCTAssertEqual(GeminiTranslate.cleaned("Nemuritori. [Immortals]", original: "Immortals."), "Nemuritori.")
+        XCTAssertEqual(GeminiTranslate.cleaned("spre< deosebire <i>de</i><br>el", original: "x"), "spre deosebire <i>de</i><br>el")
+        XCTAssertEqual(GeminiTranslate.cleaned("300 de oameni", original: "300 men"), "300 de oameni")
+        XCTAssertTrue(GeminiTranslate.untranslated("Spartans never surrender.", "Spartans never surrender.", names: []))
+        XCTAssertTrue(GeminiTranslate.untranslated("Go now. Run along and tell your Xerxes.", "Fugi și spune-i. Run along and tell your Xerxes.", names: ["Xerxes"]))
+        XCTAssertTrue(!GeminiTranslate.untranslated("Lucas Hayes.", "Lucas Hayes.", names: ["Lucas Hayes"]))
+        XCTAssertTrue(!GeminiTranslate.untranslated("No, Captain.", "Nu, căpitane.", names: []))
+        XCTAssertTrue(GeminiTranslate.isOrdinary("Persians") && GeminiTranslate.isOrdinary("Spartans") && GeminiTranslate.isOrdinary("Captain"))
+        XCTAssertTrue(!GeminiTranslate.isOrdinary("Leonidas") && !GeminiTranslate.isOrdinary("Sparta") && !GeminiTranslate.isOrdinary("King of Flan"))
+        XCTAssertNil(GeminiTranslate.renamed("Fugi. Run along and tell your Xerxes.", was: "Fugi.", original: "Run along and tell your Xerxes.", lost: ["Xerxes"], names: ["Xerxes"]))
+        XCTAssertEqual(GeminiTranslate.renamed("Sunt în Nowhere.", was: "Sunt în pustiu.", original: "I'm in Nowhere.", lost: ["Nowhere"], names: ["Nowhere"]), "Sunt în Nowhere.")
+    }
+
+    func testTheBestModelGetsPatience() {
+        XCTAssertEqual(GeminiTranslate.waits(best: true, tired: false).reduce(0, +), 110)
+        XCTAssertEqual(GeminiTranslate.waits(best: true, tired: true), [10])
+        XCTAssertTrue(GeminiTranslate.finished(status: 429, body: Data("GenerateRequestsPerDayPerProject".utf8)))
+        XCTAssertTrue(!GeminiTranslate.finished(status: 429, body: Data("PerMinute".utf8)))
+        XCTAssertTrue(!GeminiTranslate.finished(status: 503, body: Data()))
     }
 
     func testCorrections() {
