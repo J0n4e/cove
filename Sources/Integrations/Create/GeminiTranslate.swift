@@ -19,7 +19,7 @@ struct TranslateContext: Equatable, Sendable {
 
 enum GeminiTranslate {
     /// Best first; the next one when a model stays busy, is used up (each has its own free limit) or is gone.
-    nonisolated static let models = ["gemini-helium", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    nonisolated static let models = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
     /// Large parts: the free limit counts requests per day
     nonisolated static let batchSize = 150
     /// Translating writes every line twice (see `aligned`), so its parts are smaller

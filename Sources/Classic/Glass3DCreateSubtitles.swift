@@ -218,7 +218,7 @@ final class CreateSubtitlesWork: RepairWork {
         }
         var plan = Self.plan(before: before, after: after, left: left, source: source, from: draft.from, to: language, checked: checked)
         if songs > 0 { plan.summary += ", \(songs) sung \(songs == 1 ? "line" : "lines") left out" }
-        if backup { plan.method += " \u{00B7} partly by a smaller model, the best one was busy" }
+        if backup { plan.method += " \u{00B7} partly by another Gemini model, the best one was busy" }
         return plan
     }
 
